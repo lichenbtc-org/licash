@@ -606,6 +606,11 @@ impl<T: Transport> Provider<T> {
         }
         let fund_by = tip.saturating_add(terms.window);
         let pays = terms.offered().pays(request.amount);
+        // What its sweep would pay now: a later rate is measured by it.
+        let rate = match split {
+            Some(_) => Some(self.deadline_rate(chain, blocks).await),
+            None => None,
+        };
         let at = now();
         let max_open = i64::try_from(terms.max_open).unwrap_or(i64::MAX);
         let claim_key = random_key();
@@ -666,6 +671,9 @@ impl<T: Transport> Provider<T> {
                         }
                         None => request.address.to_bytes().to_vec(),
                     };
+                    if let Some(rate) = rate {
+                        split::record_rate(tx, &hash, rate)?;
+                    }
                     tx.execute(
                         "INSERT INTO provider_deposits (hash, hub, address, amount, pays, refund,
                             claim_key, timeout, fund_by, state, source, created_at, updated_at)

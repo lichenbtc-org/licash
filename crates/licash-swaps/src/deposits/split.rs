@@ -24,6 +24,48 @@ pub(super) fn record(c: &Connection, id: &[u8; 32], plan: &SplitDeposit) -> Resu
     Ok(())
 }
 
+/// The component of the rates splits were quoted at, and its version.
+const RATES: &str = "provider_split_rates";
+const RATES_VERSION: i64 = 1;
+
+const RATES_SCHEMA: &str = "
+-- The fee rate a split's sweep would have paid when its deposit `id` was
+-- quoted, in satoshis per 1,000 weight units.
+CREATE TABLE provider_split_rates (
+    id BLOB PRIMARY KEY REFERENCES provider_ptlcs(id) ON DELETE CASCADE,
+    sat_per_kwu INTEGER NOT NULL CHECK (sat_per_kwu >= 0)
+) STRICT;
+";
+
+/// Record that the split `id`, recorded before, was quoted at `rate`.
+pub(super) fn record_rate(c: &Connection, id: &[u8; 32], rate: FeeRate) -> Result<(), Error> {
+    licash_store::component_in(c, RATES, RATES_VERSION, RATES_SCHEMA).map_err(store::setup)?;
+    c.execute(
+        "INSERT INTO provider_split_rates (id, sat_per_kwu) VALUES (?1, ?2)",
+        params![id, store::sat(rate.to_sat_per_kwu())?],
+    )?;
+    Ok(())
+}
+
+/// The rate the split `id` was quoted at: none if it was quoted before
+/// rates were recorded.
+fn quoted_rate(c: &Connection, id: &[u8; 32]) -> Result<Option<FeeRate>, Error> {
+    if licash_store::component_version(c, RATES)
+        .map_err(store::setup)?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let rate: Option<i64> = c
+        .query_row(
+            "SELECT sat_per_kwu FROM provider_split_rates WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(rate.map(|rate| FeeRate::from_sat_per_kwu(rate as u64)))
+}
+
 struct Leg {
     address: Address,
     amount: Msat,
@@ -164,6 +206,10 @@ impl<T: Transport> Provider<T> {
         let rate = self.deadline_rate(chain, left).await;
         let terms = d.htlc().map_err(unavailable)?;
         let key = d.claim_secret().map_err(unavailable)?;
+        let quoted = self
+            .store
+            .read(|c| quoted_rate(c, id))
+            .map_err(unavailable)?;
         let reply = self.sign_ptlc(
             ptlc::Signing {
                 id,
@@ -184,12 +230,15 @@ impl<T: Transport> Provider<T> {
                     )
                     .map_err(unavailable)?;
                 // Past the fee the deposit was quoted, the provider pays the
-                // rest, while the sweep could still pay for a child as heavy
-                // as itself at this rate.
+                // rest: at twice the rate of the quote at most, and while the
+                // sweep could still pay for a child as heavy as itself.
                 let left = tx.output[0].value;
                 let child = value.checked_sub(left).unwrap_or(value)
                     + tx.output[0].script_pubkey.minimal_non_dust();
-                if left < Amount::from_sat(d.amount) && left < child {
+                let risen = quoted.is_none_or(|quoted| {
+                    rate.to_sat_per_kwu() > quoted.to_sat_per_kwu().saturating_mul(2)
+                });
+                if left < Amount::from_sat(d.amount) && (risen || left < child) {
                     return Err(declined("deposit fees do not cover the sweep"));
                 }
                 Ok(tx)

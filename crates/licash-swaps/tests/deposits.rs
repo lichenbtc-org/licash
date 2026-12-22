@@ -2476,21 +2476,23 @@ async fn fee_spike_many_deposits_claimed_concurrently_all_confirm_before_their_t
     assert!(alerts.iter().all(|a| !a.contains("lost")), "{alerts:?}");
 }
 
-#[tokio::test]
-async fn a_split_funded_before_a_fee_rise_is_signed_while_its_sweep_affords_a_child() {
+/// The point of the splits of [`split_quoted_at`].
+fn split_point() -> [u8; 33] {
     use licash::crypto::{generator_mul, Point, ScalarBytes};
-    use licash_api::swaps::{PtlcReply, PtlcSign, SplitDeposit, SplitPayment};
-    use licash_onchain::ptlc::{start, Spend};
+    let scalar = ScalarBytes([7; 32]).to_scalar().unwrap();
+    Point::from_projective(&generator_mul(&scalar)).0
+}
 
-    let eco = Eco::new(TERMS).await;
+/// A split of 1,500 in three, quoted at `vb` sat/vB and funded at depth:
+/// its id.
+async fn split_quoted_at(eco: &Eco, vb: u32) -> [u8; 32] {
+    use licash_api::swaps::{SplitDeposit, SplitPayment};
     eco.net.open_point_locks(A);
     eco.mine(0).await;
-    let scalar = ScalarBytes([7; 32]).to_scalar().unwrap();
-    let point = Point::from_projective(&generator_mul(&scalar)).0;
     let plan = SplitDeposit {
         hub: eco.request(100, 1).hub,
         refund: Hex(refund_key().to_vec()),
-        point: Hex(point.to_vec()),
+        point: Hex(split_point().to_vec()),
         blocks: 15,
         payments: [400, 500, 600]
             .into_iter()
@@ -2501,6 +2503,7 @@ async fn a_split_funded_before_a_fee_rise_is_signed_while_its_sweep_affords_a_ch
             .collect(),
     };
     let id = plan.id().unwrap();
+    *eco.pool.estimate.lock().unwrap() = Ok(Some(FeeRate::from_sat_per_vb_u32(vb)));
     let quote = eco
         .provider
         .split_deposit(&plan, None, &eco.pool)
@@ -2512,30 +2515,53 @@ async fn a_split_funded_before_a_fee_rise_is_signed_while_its_sweep_affords_a_ch
         .deposit_funded(&id, &funding, &eco.pool)
         .await
         .unwrap();
-    let ask_at = |vb| {
-        *eco.pool.estimate.lock().unwrap() = Ok(Some(FeeRate::from_sat_per_vb_u32(vb)));
-        eco.provider
-            .sign_ptlc_deposit(&id, &PtlcSign::Start { tx: None }, &eco.pool)
-    };
-    // The sweep would leave its child nothing to pay with.
-    let problem = ask_at(50).await.err().unwrap();
-    assert_eq!(problem.code, Code::Declined, "{problem:?}");
-    assert!(problem.message.contains("do not cover"), "{problem:?}");
-    for vb in [1, 2, 3] {
-        assert!(ask_at(vb).await.is_ok(), "at {vb} sat/vB");
+    id
+}
+
+/// Whether the split's sweep is offered to sign at `vb` sat/vB.
+async fn split_offered_at(eco: &Eco, id: &[u8; 32], vb: u32) -> bool {
+    use licash_api::swaps::PtlcSign;
+    *eco.pool.estimate.lock().unwrap() = Ok(Some(FeeRate::from_sat_per_vb_u32(vb)));
+    let start = PtlcSign::Start { tx: None };
+    match eco.provider.sign_ptlc_deposit(id, &start, &eco.pool).await {
+        Ok(_) => true,
+        Err(problem) => {
+            assert_eq!(problem.code, Code::Declined, "{problem:?}");
+            assert!(problem.message.contains("do not cover"), "{problem:?}");
+            false
+        }
     }
-    let PtlcReply::Offer { session, tx, nonce } = ask_at(5).await.unwrap() else {
+}
+
+#[tokio::test]
+async fn a_split_funded_before_a_fee_rise_is_signed_up_to_twice_the_rate_of_its_quote() {
+    use licash_api::swaps::{PtlcReply, PtlcSign};
+    use licash_onchain::ptlc::{start, Spend};
+
+    let eco = Eco::new(TERMS).await;
+    let id = split_quoted_at(&eco, 2).await;
+    // At 5 its sweep could yet pay for a child.
+    for (vb, offered) in [(1, true), (2, true), (3, true), (4, true), (5, false)] {
+        assert_eq!(split_offered_at(&eco, &id, vb).await, offered, "at {vb}");
+    }
+    *eco.pool.estimate.lock().unwrap() = Ok(Some(FeeRate::from_sat_per_vb_u32(4)));
+    let PtlcReply::Offer { session, tx, nonce } = eco
+        .provider
+        .sign_ptlc_deposit(&id, &PtlcSign::Start { tx: None }, &eco.pool)
+        .await
+        .unwrap()
+    else {
         panic!("no offer")
     };
     let tx: Transaction = bitcoin::consensus::deserialize(&tx.0).unwrap();
     let deposit = eco.provider.deposit_record(&id).unwrap().unwrap();
-    let value = Amount::from_sat(deposit.pays);
+    assert!(tx.output[0].value < Amount::from_sat(deposit.amount));
     let spend = Spend {
         terms: &deposit.htlc().unwrap(),
         tx: &tx,
         funding: deposit.funding.unwrap().0,
-        value,
-        point,
+        value: Amount::from_sat(deposit.pays),
+        point: split_point(),
     };
     let key = SecretKey::from_slice(&REFUND).unwrap();
     let (client, public) = start(&key);
@@ -2552,15 +2578,42 @@ async fn a_split_funded_before_a_fee_rise_is_signed_while_its_sweep_affords_a_ch
         .await
         .unwrap();
     assert_eq!(eco.state(&id), DepositState::Locked);
-    // Signed for more than the quote's fee, and a child still brings both
-    // to that rate or above.
-    assert!(tx.output[0].value < Amount::from_sat(deposit.amount));
-    let mut signed = tx.clone();
-    signed.input[0].witness = bitcoin::Witness::from_slice(&[[1; 64]]);
-    let wallet = eco.provider.wallet();
-    let rate = FeeRate::from_sat_per_vb_u32(6);
-    assert!(wallet
-        .fallback_child(&signed, value, rate)
-        .unwrap()
-        .is_some());
+}
+
+#[tokio::test]
+async fn a_split_whose_sweep_affords_no_child_is_not_signed_within_twice_its_quote() {
+    let eco = Eco::new(TERMS).await;
+    let id = split_quoted_at(&eco, 5).await;
+    assert!(split_offered_at(&eco, &id, 6).await);
+    assert!(!split_offered_at(&eco, &id, 8).await);
+}
+
+#[tokio::test]
+async fn a_split_whose_fee_covers_the_sweep_is_signed_past_twice_its_quote() {
+    let eco = Eco::new(DepositTerms {
+        miner: 500,
+        ..TERMS
+    })
+    .await;
+    let id = split_quoted_at(&eco, 1).await;
+    assert!(split_offered_at(&eco, &id, 4).await);
+    assert!(!split_offered_at(&eco, &id, 5).await);
+}
+
+#[tokio::test]
+async fn a_split_quoted_before_rates_were_recorded_is_signed_only_within_its_fee() {
+    let eco = Eco::new(TERMS).await;
+    let id = split_quoted_at(&eco, 2).await;
+    let db = rusqlite::Connection::open(eco._dir.path().join("wallet.sqlite")).unwrap();
+    db.execute_batch("DELETE FROM provider_split_rates")
+        .unwrap();
+    assert!(split_offered_at(&eco, &id, 1).await);
+    assert!(!split_offered_at(&eco, &id, 2).await);
+    db.execute_batch(
+        "DROP TABLE provider_split_rates;
+         DELETE FROM schema_versions WHERE component = 'provider_split_rates';",
+    )
+    .unwrap();
+    assert!(split_offered_at(&eco, &id, 1).await);
+    assert!(!split_offered_at(&eco, &id, 2).await);
 }
