@@ -653,7 +653,12 @@ nor refunded after it expired, the height after which the request is owed
 and the height it must confirm by, `--confirm` blocks after the alert. The
 alert comes 2 blocks after the hub's refund is due (the hub refunds on its
 own tick after the block), unless that leaves fewer than `--confirm`
-blocks. It fires on the highest height any hub the provider's wallet knows (or its
+blocks: then sooner, though never before the lock expired at depth. Where no
+request confirmed after that height could bring the preimage out in time, as
+of most locks at a hub the provider trusts, the alert comes 2 blocks after
+the lock expired at depth and asks for no request: it says that none can
+force the preimage out in time, and to ask the hub's operator for the refund
+or the preimage. It fires on the highest height any hub the provider's wallet knows (or its
 own node) reports, not the suspect hub's alone, and no later than the last
 height leaving `--confirm` blocks before the client's lock (the soonest to
 expire, of a swap paid by several) needs the preimage, whatever the hub

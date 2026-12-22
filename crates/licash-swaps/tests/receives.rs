@@ -444,6 +444,59 @@ async fn a_hub_neither_paying_nor_refunding_a_receipts_lock_is_alerted_never_can
     assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Canceled);
 }
 
+/// A trusted hub's lock leaves no time to force the preimage out on
+/// Bitcoin: its own refund, on its tick after the block, is not raced by an
+/// alert, and one keeping the preimage is told of with no request asked.
+#[tokio::test]
+async fn a_trusted_hub_is_given_the_grace_to_refund_and_no_refund_request_is_asked() {
+    let mut eco = Eco::new().await;
+    eco.net.retime(
+        A,
+        licash_hub::Timing {
+            window: 60,
+            ..net::TIMING
+        },
+    );
+    drop(eco.provider.take());
+    let wallet = Wallet::open(&eco.path(), Link(eco.net.clone())).unwrap();
+    let provider = Provider::open(wallet, Config::default())
+        .unwrap()
+        .take_receives(eco.node.clone(), TERMS)
+        .unwrap()
+        .trust_hub(A, 0);
+    eco.provider = Some(Arc::new(provider));
+    eco.mine(0).await;
+    let cltv = SETTLE_MARGIN + 33 + 1 + 12 + 1 + RECEIVE_BLOCKS + 3;
+    let (_, hash) = eco.receive(100, 5).await;
+    eco.pay(hash, cltv);
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), ReceiptState::Locked);
+    let expiry = eco.provider().receipt(&hash).unwrap().unwrap().expiry;
+    let at_depth = expiry.unwrap() + 1;
+    eco.mine(at_depth - eco.height()).await;
+    for _ in 0..2 {
+        eco.net.fail(licash_api::REFUND, Fault::Lost);
+        assert_eq!(eco.provider().follow_receives().await.unwrap().len(), 1);
+        assert!(eco.alerts().is_empty(), "{:?}", eco.alerts());
+        eco.mine(1).await;
+    }
+    eco.net.fail(licash_api::REFUND, Fault::Lost);
+    assert_eq!(eco.provider().follow_receives().await.unwrap().len(), 1);
+    let alerts = eco.alerts();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    for says in [
+        "may keep the preimage",
+        "cannot force",
+        "settle the invoice",
+    ] {
+        assert!(alerts[0].contains(says), "{alerts:?}");
+    }
+    assert!(!alerts[0].contains("Request the lock's"), "{alerts:?}");
+    assert_eq!(eco.state(&hash), ReceiptState::Locked);
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), ReceiptState::Canceled);
+}
+
 /// A hub that stops reporting a rising height is alerted on all the same,
 /// by the node's tip (as the reporter of F-301, Argus, found it was not).
 #[tokio::test]

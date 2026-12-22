@@ -1011,14 +1011,11 @@ impl<T: Transport> Provider<T> {
         let message =
             format!(
             "Hub {} has neither paid nor refunded the provider's lock {} of receipt {}, expired \
-             at {expiry}: it may keep the preimage. Request the lock's refund on Bitcoin, \
-             confirmed after height {} and by height {}, for the hub to publish the preimage, \
-             and {} with it {} height {settle_by}.",
+             at {expiry}: it may keep the preimage. {}, and {} with it {} height {settle_by}.",
             receipt.hub,
             hex::encode(lock),
             hex::encode(receipt.hash),
-            due.request_after,
-            due.deadline,
+            due.advice(),
             if in_notes {
                 "claim the client's lock paying it"
             } else {

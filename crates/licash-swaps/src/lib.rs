@@ -237,8 +237,10 @@ pub(crate) struct Withheld {
     /// The lock's expiry at depth: a refund request confirmed at or before
     /// it is owed nothing.
     pub request_after: u32,
-    /// The height by which the refund request must confirm.
-    pub deadline: u32,
+    /// The height by which the refund request must confirm. None if no
+    /// request can help: one confirmed after `request_after` leaves no time
+    /// to claim with the preimage it forces out.
+    pub deadline: Option<u32>,
 }
 
 impl Withheld {
@@ -251,17 +253,46 @@ impl Withheld {
     /// the hub's depth and reaction are now, the grace cut short. Never
     /// before the lock's expiry at depth: a refund requested then is owed,
     /// one confirmed before would have been given up.
+    ///
+    /// With any block left for the request, though fewer than `confirm`,
+    /// it is told at the expiry at depth: each block waited is one lost.
+    /// With none left, as of a lock at a trusted hub of a long window
+    /// ([`Provider::trust_hub`]), hurrying gains nothing: told a
+    /// `REFUND_GRACE` after the expiry at depth, not to race the hub's own
+    /// refund, whatever reaction the hub announces.
     fn of(expiry: u32, depth: u32, reaction: u32, confirm: u32, last: u32) -> Self {
         let request_after = expiry.saturating_add(depth);
-        let decided = request_after.saturating_add(reaction);
-        let alert_at = decided
+        if last <= request_after {
+            return Self {
+                alert_at: request_after.saturating_add(REFUND_GRACE),
+                request_after,
+                deadline: None,
+            };
+        }
+        let alert_at = request_after
+            .saturating_add(reaction)
             .saturating_add(REFUND_GRACE)
             .min(last.saturating_sub(confirm))
             .max(request_after);
         Self {
             alert_at,
             request_after,
-            deadline: alert_at.saturating_add(confirm).min(last).max(alert_at),
+            deadline: Some(alert_at.saturating_add(confirm).min(last)),
+        }
+    }
+
+    /// What the operator is to do to have the preimage, to be followed by
+    /// what to do with it.
+    pub fn advice(&self) -> String {
+        match self.deadline {
+            Some(deadline) => format!(
+                "Request the lock's refund on Bitcoin, confirmed after height {} and by height \
+                 {deadline}, for the hub to publish the preimage",
+                self.request_after
+            ),
+            None => "A refund request on Bitcoin cannot force the preimage out in time: ask the \
+                     hub's operator to refund the lock or give the preimage"
+                .into(),
         }
     }
 }
@@ -1834,7 +1865,9 @@ impl<T: Transport> Provider<T> {
     /// now, not recorded: a hub that raises it since cannot delay the alert
     /// past the last height at which `confirm` blocks still fit before
     /// `settle_by`. A hub that lowers it, or follows no chain (no reaction),
-    /// is alerted on earlier: told early rather than late.
+    /// is alerted on earlier: told early rather than late. A lock that never
+    /// left the refund request a block, as at a trusted hub, is told of by
+    /// its expiry at depth alone ([`Withheld::deadline`]).
     ///
     /// The height is the highest any hub the wallet knows reports, and
     /// `own`, the provider's own chain source if it has one: not the
@@ -1894,15 +1927,13 @@ impl<T: Transport> Provider<T> {
         }
         let message = format!(
             "Hub {} has neither paid nor refunded the provider's lock {} of swap {}, expired \
-             at {}: it may keep the preimage. Request the lock's refund on Bitcoin, confirmed \
-             after height {} and by height {}, for the hub to publish the preimage, \
-             and claim the client's lock at {} with it before it expires at {}.",
+             at {}: it may keep the preimage. {}, and claim the client's lock at {} with it \
+             before it expires at {}.",
             row.to,
             hex::encode(lock),
             hex::encode(id),
             row.expiry,
-            due.request_after,
-            due.deadline,
+            due.advice(),
             from,
             settle_by
         );
@@ -2299,8 +2330,8 @@ mod tests {
             assert_eq!(due.request_after, expiry + depth);
             assert_eq!(due.alert_at, expiry + depth + reaction + REFUND_GRACE);
             assert_eq!(
-                due.deadline - due.alert_at,
-                config.confirm,
+                due.deadline,
+                Some(due.alert_at + config.confirm),
                 "({depth}, {reaction})"
             );
         }
@@ -2361,20 +2392,22 @@ mod tests {
         let kept = Withheld::of(expiry, 3, 6, config.confirm, last);
         assert_eq!(
             (kept.alert_at, kept.deadline),
-            (expiry + 9 + REFUND_GRACE, last)
+            (expiry + 9 + REFUND_GRACE, Some(last))
         );
         // Raised since to 100: told at the same height, not 91 blocks later,
         // the deadline unmoved.
         let raised = Withheld::of(expiry, 3, 100, config.confirm, last);
         assert_eq!(raised.alert_at, kept.alert_at);
-        assert_eq!(raised.deadline, last);
-        assert!(raised.deadline - raised.alert_at >= config.confirm);
+        assert_eq!(raised.deadline, Some(last));
+        assert!(last - raised.alert_at >= config.confirm);
         // Lowered since: told earlier, a grace after the refund is due, never
         // before the lock's expiry at depth.
         let lowered = Withheld::of(expiry, 3, 0, config.confirm, last);
         assert_eq!(lowered.alert_at, expiry + 3 + REFUND_GRACE);
+        // No request can help: the grace is given all the same.
         let none = Withheld::of(expiry, 3, 0, config.confirm, expiry);
-        assert_eq!(none.alert_at, expiry + 3);
+        assert_eq!(none.alert_at, expiry + 3 + REFUND_GRACE);
+        assert_eq!(none.deadline, None);
     }
 
     #[test]
@@ -2385,16 +2418,42 @@ mod tests {
         let roomy = Withheld::of(expiry, depth, reaction, confirm, due + 100);
         assert_eq!(roomy.alert_at, due + REFUND_GRACE);
         assert_eq!(roomy.request_after, expiry + depth);
-        assert_eq!(roomy.deadline, due + REFUND_GRACE + confirm);
+        assert_eq!(roomy.deadline, Some(due + REFUND_GRACE + confirm));
         // The grace is cut to what leaves `confirm` blocks before `last`.
         for cut in 0..REFUND_GRACE {
             let tight = Withheld::of(expiry, depth, reaction, confirm, due + confirm + cut);
             assert_eq!(tight.alert_at, due + cut);
-            assert_eq!(tight.deadline, due + confirm + cut);
+            assert_eq!(tight.deadline, Some(due + confirm + cut));
         }
         // A hub that follows no chain is given the grace all the same.
         let plain = Withheld::of(expiry, 1, 0, confirm, u32::MAX);
         assert_eq!(plain.alert_at, expiry + 1 + REFUND_GRACE);
+    }
+
+    #[test]
+    fn a_lock_no_refund_request_can_help_is_told_of_after_the_grace_asking_for_none() {
+        let config = Config::default();
+        let (expiry, depth) = (3_693_837, 3);
+        let at_depth = expiry + depth;
+        // As seen on Mutinynet: a trusted hub of a window of 432.
+        let locks = announced(depth, 6);
+        let settle_by = expiry + config.own_lead(&locks).unwrap();
+        assert_eq!(settle_by, 3_693_884);
+        let last = settle_by - config.hop(&locks).forced_tail(432).unwrap();
+        for (reaction, last) in [(6, last), (0, last), (1_000, last), (6, at_depth)] {
+            let none = Withheld::of(expiry, depth, reaction, config.confirm, last);
+            assert_eq!(none.alert_at, at_depth + REFUND_GRACE);
+            assert_eq!(none.deadline, None);
+            assert!(!none.advice().contains("height"), "{}", none.advice());
+        }
+        // Any block left for the request: told at once, asking for it.
+        for left in [1, 2, config.confirm - 1, config.confirm] {
+            let some = Withheld::of(expiry, depth, 6, config.confirm, at_depth + left);
+            assert_eq!(some.alert_at, at_depth);
+            assert_eq!(some.deadline, Some(at_depth + left));
+            let asked = format!("after height {at_depth} and by height {},", at_depth + left);
+            assert!(some.advice().contains(&asked), "{}", some.advice());
+        }
     }
 
     #[test]

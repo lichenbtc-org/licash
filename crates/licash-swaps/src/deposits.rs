@@ -1132,14 +1132,12 @@ impl<T: Transport> Provider<T> {
         };
         let message = format!(
             "Hub {} has neither paid nor refunded the provider's lock {} of deposit {}, expired \
-             at {expiry}: it may keep the preimage. Request the lock's refund on Bitcoin, \
-             confirmed after height {} and by height {}, for the hub to publish the preimage, \
-             and claim the deposit's coin with it by height {}.",
+             at {expiry}: it may keep the preimage. {}, and claim the deposit's coin with it by \
+             height {}.",
             deposit.hub,
             hex::encode(lock),
             hex::encode(deposit.hash),
-            due.request_after,
-            due.deadline,
+            due.advice(),
             deposit.timeout,
         );
         self.alert_deposit(taker, format!("withheld {}", hex::encode(lock)), &message)
