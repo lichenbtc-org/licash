@@ -136,20 +136,14 @@ const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "obj
 const isText = (x: unknown): x is string => typeof x === "string";
 const isCount = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
 
-let known = 0;
 const toldBy = new Map<string, number>();
 const heightListeners = new Set<() => void>();
 
-/** The highest chain height any receipt answer has said this session; 0 until one has. */
-export const knownHeight = (): number => known;
-
 /** Takes the `height` an answer may carry (missing, null or not a count: ignored, as an older core says none), said of the hub at `url`; tells whoever shows time of a new one. */
 export function learnHeight(x: unknown, url: unknown = isObject(x) ? x.url : undefined): void {
-  if (!isObject(x) || !isCount(x.height)) return;
-  const changed = x.height > known || (isText(url) && toldBy.get(url) !== x.height);
-  known = Math.max(known, x.height);
-  if (isText(url)) toldBy.set(url, x.height);
-  if (changed) heightListeners.forEach((listener) => listener());
+  if (!isObject(x) || !isCount(x.height) || !isText(url) || toldBy.get(url) === x.height) return;
+  toldBy.set(url, x.height);
+  heightListeners.forEach((listener) => listener());
 }
 
 /** The height an expiry at the hub at `url` is read at: the wallet's `own` where it has one, whatever a hub says, else the last said of that hub alone; 0 while neither is known. */

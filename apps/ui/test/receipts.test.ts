@@ -19,7 +19,6 @@ import {
   fitsQr,
   heightAt,
   invoiceRequest,
-  knownHeight,
   leftWords,
   notOfferedWords,
   ordered,
@@ -274,17 +273,18 @@ describe("when something expires is said in time, not in blocks", () => {
 describe("the chain's height is learned from what the receipt answers say", () => {
   const terms = { fee_msat: 3, locked_msat: 1_003, expiry: 77, amount_msat: 1_000, url: both.url };
 
-  test("a preview, a hub list, an inspection and an issued invoice each carry it, the highest kept", async () => {
+  test("a preview, a hub list, an inspection and an issued invoice each carry it, the last said of the hub kept", async () => {
+    const said = () => heightAt(undefined, both.url);
     await receipts.preview(core(() => ({ ...terms, height: 9_000_010 })), "x");
-    expect(knownHeight()).toBeGreaterThanOrEqual(9_000_010);
+    expect(said()).toBe(9_000_010);
     await receipts.hubs(core(() => [{ ...both, height: 9_000_020 }]));
-    expect(knownHeight()).toBeGreaterThanOrEqual(9_000_020);
+    expect(said()).toBe(9_000_020);
     await receipts.invoice(core(() => ({ text: "inv", expiry: 10, height: 9_000_030 })), both.url, 1, "d");
-    expect(knownHeight()).toBeGreaterThanOrEqual(9_000_030);
-    await receipts.inspect(core(() => ({ amount_msat: 1, description: "", expiry: 1, kind: "invoice", url: "u", id: null, attribution: "invoice", height: 9_000_040 })), "x");
-    expect(knownHeight()).toBeGreaterThanOrEqual(9_000_040);
+    expect(said()).toBe(9_000_030);
+    await receipts.inspect(core(() => ({ amount_msat: 1, description: "", expiry: 1, kind: "invoice", url: both.url, id: null, attribution: "invoice", height: 9_000_040 })), "x");
+    expect(said()).toBe(9_000_040);
     await receipts.preview(core(() => ({ ...terms, height: 5 })), "x");
-    expect(knownHeight()).toBeGreaterThanOrEqual(9_000_040);
+    expect(said()).toBe(5);
   });
 
   test("a hub ahead of the wallet's own height does not make its expiries nearer, nor another hub's", async () => {
@@ -311,12 +311,12 @@ describe("the chain's height is learned from what the receipt answers say", () =
   });
 
   test("an older core says none: missing, null or not a count is ignored, and the answer still reads", async () => {
-    const before = knownHeight();
+    const before = heightAt(undefined, both.url);
     for (const height of [undefined, null, "12", -1, 1.5]) {
       expect(await receipts.preview(core(() => ({ ...terms, height })), "x")).toEqual(terms);
     }
     expect(await receipts.hubs(core(() => [both, { ...both, height: null }]))).toEqual([both, both]);
-    expect(knownHeight()).toBe(before);
+    expect(heightAt(undefined, both.url)).toBe(before);
   });
 });
 
