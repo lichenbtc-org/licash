@@ -2241,7 +2241,9 @@ impl Named {
     /// its filing shows it, signed by the owners of the notes it spends: an
     /// [`Evidence::Spend`] of them, which the Hub may never have served.
     ///
-    /// Under a lean format the statement verifies no hold signature of a
+    /// None from [`SIGNED_INPUTS_FROM`]: such a refund is owed nothing, and
+    /// a note no hold key signed for is not given up. Before it, under a
+    /// lean format, the statement verifies no hold signature of a
     /// lock's inputs: one not its note's neither voids the claim nor is
     /// flagged, and the refund is owed all the same. Such an input is given
     /// up for the claim by its owner's word, the lock, where the others are
@@ -2292,7 +2294,9 @@ pub fn named(base: &Base, filed: &[u8]) -> Result<Named, Error> {
         })
     };
     let sources = claim.parts().sources.iter().zip(&filing.witness.sources);
+    let by_lock = !signed_inputs(base.parts().graph.id);
     let locks = sources
+        .filter(|_| by_lock)
         .filter_map(|(source, witness)| {
             let (Source::OwnInputs { id, .. }, SourceWitness::Signed { signed, notes }) =
                 (source, witness)

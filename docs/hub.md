@@ -918,7 +918,7 @@ reads her filing as the contract's statement does
 leaves the rest a claim, which the hub answers and whose notes it records,
 each that its hold key signed for, the one never issued too. A note named
 with a signature that is not its hold key's is nobody's to give up, and is
-not recorded. One exception, of the lean filing: the statement verifies no
+not recorded. One exception, of the lean filing before graph 24: the statement verifies no
 hold signature of the notes a lock of hers spends, so it owes her the refund
 of a lock the hub never certified whether or not their hold keys signed her
 claim. The lock in her filing is signed by their owners all the same, so a

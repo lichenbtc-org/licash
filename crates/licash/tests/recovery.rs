@@ -6524,6 +6524,8 @@ impl OneLock {
         for j in before {
             let (_, other) = self.file(*j, forged);
             let named = recovery::named(&self.contracts[*j].base, &other).unwrap();
+            let by_lock = forged > 0 && !recovery::signed_inputs(base.parts().graph.id);
+            assert_eq!(named.locks().is_empty(), !by_lock);
             pieces.extend(named.locks().iter().cloned());
             let held = named.held();
             pieces.extend(held.records().iter().map(|r| Evidence::SecondClaim {

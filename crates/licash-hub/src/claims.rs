@@ -8,7 +8,8 @@
 //! A note named with a signature that is not its hold key's is not claimed:
 //! nobody gave it up, and the row would cite nothing.
 //!
-//! One exception, of a lean contract, whose statement verifies no hold
+//! One exception, of a lean contract before
+//! [`licash::recovery::SIGNED_INPUTS_FROM`], whose statement verifies no hold
 //! signature of the inputs of a lock of her own notes
 //! ([`licash::claim::Source::OwnInputs`]): it owes her the refund of a lock
 //! the hub never served whether or not their hold keys signed her claim.
