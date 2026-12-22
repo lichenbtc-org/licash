@@ -2955,22 +2955,125 @@ impl Chain {
     /// Mine a block that publishes `signature` in an activation output: its
     /// height.
     fn activate_signature(&mut self, hub: &Hub, signature: &licash::crypto::Signature) -> u32 {
+        let block = self.block_of(std::slice::from_ref(signature));
+        hub.observe(self.height() + 1, &block).unwrap();
+        self.blocks.push(block);
+        self.height()
+    }
+
+    /// A block after the last that publishes each of `signatures` in an
+    /// activation output.
+    fn block_of(&mut self, signatures: &[licash::crypto::Signature]) -> Block {
         let mut block = self.block(None);
-        block.txdata[0].output.push(TxOut {
-            value: Amount::ZERO,
-            script_pubkey: ScriptBuf::from_bytes(licash::chain::signature_activation_script(
-                signature,
-            )),
-        });
+        block.txdata[0]
+            .output
+            .extend(signatures.iter().map(|signature| TxOut {
+                value: Amount::ZERO,
+                script_pubkey: ScriptBuf::from_bytes(licash::chain::signature_activation_script(
+                    signature,
+                )),
+            }));
         block.header.merkle_root = block.compute_merkle_root().unwrap();
         block.header.nonce = 0;
         while block.header.validate_pow(block.header.target()).is_err() {
             block.header.nonce += 1;
         }
-        hub.observe(self.height() + 1, &block).unwrap();
-        self.blocks.push(block);
-        self.height()
+        block
     }
+}
+
+/// `n` signatures of no lock, each well formed and different.
+fn unrelated(n: u32) -> Vec<licash::crypto::Signature> {
+    (0..n)
+        .map(|i| {
+            let mut signature = sign_as(SIGNER, &[9; 32]);
+            signature.0[60..].copy_from_slice(&i.to_be_bytes());
+            signature
+        })
+        .collect()
+}
+
+/// The ledger is free while the signatures of a block are checked against
+/// the locks, refunded ones too: it answers, and admits a lock that one of
+/// them pays, before the block counts as scanned.
+#[test]
+fn the_ledger_serves_while_a_block_of_signatures_is_checked() {
+    let (files, hub, mut chain) = signing();
+    let keyset = issuer(&files).keyset().clone();
+    let terms = signature_terms(&hub, chain.height() + 30, 1);
+    for _ in 0..4 {
+        let l = shared_pay(&files, terms.clone());
+        hub.lock(&l.signed, &l.witness).unwrap();
+        let releases = [
+            released_by(&keyset, &l, &owner(2)),
+            released_by(&keyset, &l, &owner(3)),
+        ];
+        hub.refund_released(&l.id(), &releases).unwrap();
+    }
+    let (live, live_signature) = signed_lock(&files, &terms);
+    hub.lock(&live.signed, &live.witness).unwrap();
+    let (paid, paid_signature) = signed_lock(&files, &terms);
+    hub.lock(&paid.signed, &paid.witness).unwrap();
+    let (late, late_signature) = signed_lock(&files, &terms);
+
+    let mut signatures = unrelated(20_000);
+    signatures.extend([live_signature, paid_signature, late_signature]);
+    let block = chain.block_of(&signatures);
+    let (before, height) = (hub.scanned().unwrap(), chain.height() + 1);
+    std::thread::scope(|s| {
+        let scan = s.spawn(|| hub.observe(height, &block).unwrap());
+        while rows(&files.db, "signature_activations") == 0 {
+            assert!(!scan.is_finished(), "the signatures are kept first");
+            std::thread::yield_now();
+        }
+        hub.settle_signature(&paid.id(), &paid_signature).unwrap();
+        assert_eq!(hub.scanned().unwrap(), before, "not scanned until checked");
+        assert_eq!(rows(&files.db, "signature_records"), 0);
+        hub.lock(&late.signed, &late.witness).unwrap();
+        scan.join().unwrap();
+    });
+    assert_eq!(hub.scanned().unwrap().unwrap().0, height);
+    for (l, signature) in [(&live, live_signature), (&late, late_signature)] {
+        assert_eq!(hub.locked(&l.id()).unwrap().signature, Some(signature));
+    }
+    assert_eq!(
+        activations(&hub),
+        [(hex::encode(live.id().as_bytes()), false)],
+        "neither the one paid meanwhile nor the one admitted since"
+    );
+    assert_eq!(rows(&files.db, "signature_records"), 2);
+}
+
+/// A hub stopped after it kept a block's signatures and before the block
+/// counted as scanned records its activations when it scans it again.
+#[test]
+fn a_block_whose_signatures_were_kept_before_a_stop_activates_its_locks_when_scanned() {
+    let (files, hub, mut chain) = signing();
+    let terms = signature_terms(&hub, chain.height() + 10, 1);
+    let (l, signature) = signed_lock(&files, &terms);
+    hub.lock(&l.signed, &l.witness).unwrap();
+    let block = chain.block_of(&[signature]);
+    let height = chain.height() + 1;
+    drop(hub);
+    sql(&files.db)
+        .execute(
+            "INSERT INTO signature_activations (block, txid, output, height, signature)
+             VALUES (?1, ?2, 1, ?3, ?4)",
+            rusqlite::params![
+                block.block_hash().to_byte_array(),
+                block.txdata[0].compute_txid().to_byte_array(),
+                height,
+                &signature.0[..]
+            ],
+        )
+        .unwrap();
+    let hub = open(&files, policy());
+    hub.observe(height, &block).unwrap();
+    assert_eq!(activations(&hub), [(hex::encode(l.id().as_bytes()), false)]);
+    assert_eq!(hub.locked(&l.id()).unwrap().signature, Some(signature));
+    hub.rewind(height).unwrap();
+    hub.observe(height, &block).unwrap();
+    assert_eq!(activations(&hub).len(), 1, "told once");
 }
 
 #[test]

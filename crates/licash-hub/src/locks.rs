@@ -17,7 +17,13 @@
 
 use std::time::{Duration, Instant};
 
-use bitcoin::{block::Header, consensus::deserialize, hashes::Hash, Block};
+use bitcoin::{
+    block::Header,
+    consensus::deserialize,
+    hashes::Hash,
+    secp256k1::{self, Secp256k1, VerifyOnly, XOnlyPublicKey},
+    Block,
+};
 use licash::{
     address::{self, Ephemeral, REFUND_INDEX},
     amount::Msat,
@@ -288,116 +294,186 @@ fn read_points(tx: &Savepoint<'_>) -> Result<(), Error> {
     Ok(())
 }
 
-/// Keep the signature that the activation output `txid:output` of block
-/// `block`, scanned at `height`, publishes, and for each signature lock
-/// unpaid whose window `height` is in whose terms it satisfies for its
-/// proposal, the record of it ([`Hub::observe`]). An activation names no
-/// lock: the terms decide which it is for. Those the owners of its Pay
-/// outputs did not give up are returned, with whether each was refunded.
-fn observe_signature(
-    tx: &Savepoint<'_>,
-    height: u32,
-    block: &[u8; 32],
-    txid: &[u8; 32],
+/// A signature an activation output published, as scanned.
+struct Published {
+    block: [u8; 32],
+    txid: [u8; 32],
     output: u32,
-    signature: &Signature,
-) -> Result<Vec<([u8; 32], bool)>, Error> {
-    let new = tx.execute(
-        "INSERT INTO signature_activations (block, txid, output, height, signature)
-         VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
-        params![block, txid, output, height, &signature.0[..]],
-    )?;
-    if new == 0 {
-        return Ok(Vec::new());
+    height: u32,
+    signature: Signature,
+}
+
+/// Whether signatures pay one signature lock. An activation names no lock, so
+/// each is checked against every lock whose window it is in: libsecp256k1
+/// tells the many that do not pay it, and the terms decide the rest
+/// ([`SignatureTerms::pays`]).
+struct Payable {
+    id: ProposalId,
+    terms: SignatureTerms,
+    key: XOnlyPublicKey,
+    digest: secp256k1::Message,
+}
+
+impl Payable {
+    fn new(id: ProposalId, terms: SignatureTerms) -> Result<Self, Error> {
+        Ok(Self {
+            key: XOnlyPublicKey::from_slice(terms.key()).map_err(|_| Error::Halted)?,
+            digest: secp256k1::Message::from_digest(terms.digest(&id)),
+            id,
+            terms,
+        })
     }
-    type Candidate = ([u8; 32], Vec<u8>, bool, bool);
-    let candidates: Vec<Candidate> = tx
+
+    fn by(&self, secp: &Secp256k1<VerifyOnly>, signature: &Signature) -> bool {
+        secp256k1::schnorr::Signature::from_slice(&signature.0)
+            .is_ok_and(|s| secp.verify_schnorr(&s, &self.digest, &self.key).is_ok())
+            && self.terms.pays(&self.id, signature)
+    }
+}
+
+/// A signature lock not paid: its id and its terms' bytes.
+type Unpaid = ([u8; 32], Vec<u8>);
+
+/// Keep `signed`, the signatures a block at `height` publishes, before the
+/// block counts as scanned: a lock admitted from now on reads them itself
+/// ([`unread_signatures`]). The signature locks admitted so far, unpaid,
+/// whose window `height` is in are returned, to check them against.
+fn publish(tx: &Savepoint<'_>, height: u32, signed: &[Published]) -> Result<Vec<Unpaid>, Error> {
+    for p in signed {
+        tx.execute(
+            "INSERT INTO signature_activations (block, txid, output, height, signature)
+             VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
+            params![p.block, p.txid, p.output, p.height, &p.signature.0[..]],
+        )?;
+    }
+    let locks = tx
         .prepare(
-            "SELECT l.id, s.terms, s.settled IS 'refund',
-                    EXISTS (SELECT 1 FROM releases r WHERE r.lock = l.id)
+            "SELECT l.id, s.terms
              FROM signature_locks s JOIN locks l ON l.id = s.id
              JOIN checkpoints c ON c.commitment = l.checkpoint
              WHERE c.height < ?1 AND ?1 < l.expiry_height AND s.settled IS NOT 'pay'",
         )?
-        .query_map([height], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })?
+        .query_map([height], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    let mut activated = Vec::new();
-    for (id, terms, refunded, released) in candidates {
-        let terms = SignatureTerms::from_bytes(&terms).map_err(|_| Error::Halted)?;
-        if !terms.pays(&ProposalId::from_bytes(id), signature) {
-            continue;
-        }
-        keep_signature(tx, &id, (block, txid, output, height), signature)?;
-        if released {
-            continue;
-        }
-        notify(
-            tx,
-            &Notice::Activated {
-                proposal: hex::encode(id),
-                height,
-                refunded,
-            },
-        )?;
-        activated.push((id, refunded));
-    }
-    Ok(activated)
+    Ok(locks)
 }
 
-/// Keep `signature`, published at `at` (block, txid, output, height), as one
-/// of lock `id`'s, which is then known to it.
+/// Record that `published` pays signature lock `id`, unless it was paid since
+/// it was read. Whether the lock was refunded, if this is new and the owners
+/// of its Pay outputs did not give them up: it is then told
+/// ([`Hub::observe`]).
+fn activate_signature(
+    tx: &Savepoint<'_>,
+    id: &ProposalId,
+    published: &Published,
+) -> Result<Option<bool>, Error> {
+    let settled = settled_of(tx, id)?;
+    if settled == Some(Settled::Pay) || !keep_signature(tx, id, published)? {
+        return Ok(None);
+    }
+    let released: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM releases WHERE lock = ?1)",
+        [id.as_bytes()],
+        |r| r.get(0),
+    )?;
+    if released {
+        return Ok(None);
+    }
+    let refunded = settled == Some(Settled::Refund);
+    notify(
+        tx,
+        &Notice::Activated {
+            proposal: hex::encode(id.as_bytes()),
+            height: published.height,
+            refunded,
+        },
+    )?;
+    Ok(Some(refunded))
+}
+
+/// Keep `published` as one of lock `id`'s signatures, which is then known to
+/// it: whether it was not kept yet.
 fn keep_signature(
     tx: &Savepoint<'_>,
-    id: &[u8; 32],
-    (block, txid, output, height): (&[u8; 32], &[u8; 32], u32, u32),
-    signature: &Signature,
-) -> Result<(), Error> {
-    tx.execute(
+    id: &ProposalId,
+    published: &Published,
+) -> Result<bool, Error> {
+    let signature = &published.signature.0[..];
+    let new = tx.execute(
         "INSERT INTO signature_records (proposal, block, txid, output, height, signature)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
-        params![id, block, txid, output, height, &signature.0[..]],
+        params![
+            id.as_bytes(),
+            published.block,
+            published.txid,
+            published.output,
+            published.height,
+            signature
+        ],
     )?;
     tx.execute(
         "UPDATE signature_locks SET signature = ?2 WHERE id = ?1 AND signature IS NULL",
-        params![id, &signature.0[..]],
+        params![id.as_bytes(), signature],
     )?;
-    Ok(())
+    Ok(new > 0)
 }
 
-/// The records of the signature lock `id` of `terms`, from the checkpoint
-/// at `anchor`, among the signatures scanned before it was admitted: those
-/// strictly between the anchor and its expiry that its terms require of
-/// its proposal.
-fn read_signatures(
-    tx: &Savepoint<'_>,
-    id: &ProposalId,
+/// The signatures kept after row `read` strictly between the checkpoint of
+/// `terms` and its expiry, and the last row kept: those a lock of `terms` must
+/// be checked against before it is admitted.
+fn unread_signatures(
+    c: &Connection,
     terms: &SignatureTerms,
-    anchor: u32,
-) -> Result<(), Error> {
-    type Scanned = ([u8; 32], [u8; 32], u32, u32, Vec<u8>);
-    let scanned: Vec<Scanned> = tx
+    read: i64,
+) -> Result<(Vec<Published>, i64), Error> {
+    let anchor = checkpoint_of(c, terms.checkpoint())?
+        .ok_or(Refusal::Checkpoint("unknown"))?
+        .height();
+    let unread = c
         .prepare(
             "SELECT block, txid, output, height, signature FROM signature_activations
-             WHERE height > ?1 AND height < ?2",
+             WHERE height > ?1 AND height < ?2 AND rowid > ?3",
         )?
-        .query_map(params![anchor, terms.expiry()], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        .query_map(params![anchor, terms.expiry(), read], |r| {
+            Ok(Published {
+                block: r.get(0)?,
+                txid: r.get(1)?,
+                output: r.get(2)?,
+                height: r.get(3)?,
+                signature: Signature(r.get(4)?),
+            })
         })?
         .collect::<Result<_, _>>()?;
-    for (block, txid, output, height, bytes) in scanned {
-        let signature = Signature(bytes.try_into().map_err(|_| Error::Halted)?);
-        if terms.pays(id, &signature) {
-            keep_signature(
-                tx,
-                id.as_bytes(),
-                (&block, &txid, output, height),
-                &signature,
-            )?;
-        }
+    let last = c.query_row(
+        "SELECT coalesce(max(rowid), 0) FROM signature_activations",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok((unread, last))
+}
+
+/// Whether `block`, of parent `prev`, extends the scanned tip at `height`:
+/// false if it is scanned already.
+fn extends(c: &Connection, height: u32, block: &[u8; 32], prev: &[u8; 32]) -> Result<bool, Error> {
+    let (top, top_hash) = tip(c)?.ok_or(Refusal::NoChain)?;
+    if height <= top {
+        return match block_at(c, height)? {
+            Some(seen) if seen == *block => Ok(false),
+            _ => Err(Refusal::Block("another block at its height: rewind first").into()),
+        };
     }
-    Ok(())
+    if height != top + 1 || *prev != top_hash {
+        return Err(Refusal::Block("does not extend the scanned tip").into());
+    }
+    Ok(true)
+}
+
+/// What a lock's admission came to.
+enum Admission {
+    /// Its certificate, and whether it is new.
+    Locked(Box<Certificate>, bool),
+    /// Signatures to check it against first, and the last row kept.
+    Unread(Vec<Published>, i64),
 }
 
 /// A lock with what deciding it needs.
@@ -487,6 +563,8 @@ impl Hub {
     /// Scan `block`, which must extend the scanned tip at `height`. The
     /// activations it carries are kept for good, and give the secret of
     /// the locks they pay: the preimage of a hash, the scalar of a point. A block scanned already is ignored.
+    /// Its signatures are kept first and checked against the signature locks
+    /// with the ledger free, before the block counts as scanned.
     pub fn observe(&self, height: u32, block: &Block) -> Result<(), Error> {
         if !block.check_merkle_root() {
             return Err(Refusal::Block("merkle root").into());
@@ -501,20 +579,40 @@ impl Hub {
                 if let Some(secret) = activation_secret(script) {
                     found.push((tx.compute_txid().to_byte_array(), output, secret));
                 } else if let Some(signature) = activation_signature(script) {
-                    signed.push((tx.compute_txid().to_byte_array(), output, signature));
+                    signed.push(Published {
+                        block: hash,
+                        txid: tx.compute_txid().to_byte_array(),
+                        output,
+                        height,
+                        signature,
+                    });
                 }
             }
         }
-        let activated = self.store.write(|tx| {
-            let (top, top_hash) = tip(tx)?.ok_or(Refusal::NoChain)?;
-            if height <= top {
-                return match block_at(tx, height)? {
-                    Some(seen) if seen == hash => Ok(Vec::new()),
-                    _ => Err(Refusal::Block("another block at its height: rewind first").into()),
-                };
+        let mut paying = Vec::new();
+        if !signed.is_empty() {
+            let locks = self.store.write(|tx| {
+                if !extends(tx, height, &hash, &prev)? {
+                    return Ok(Vec::new());
+                }
+                publish(tx, height, &signed)
+            })?;
+            let secp = Secp256k1::verification_only();
+            for (id, terms) in locks {
+                let terms = SignatureTerms::from_bytes(&terms).map_err(|_| Error::Halted)?;
+                let lock = Payable::new(ProposalId::from_bytes(id), terms)?;
+                paying.extend(
+                    (signed.iter().enumerate())
+                        .filter(|(_, p)| lock.by(&secp, &p.signature))
+                        .map(|(at, p)| (at, lock.id, p)),
+                );
             }
-            if height != top + 1 || prev != top_hash {
-                return Err(Refusal::Block("does not extend the scanned tip").into());
+            // Told in the block's order.
+            paying.sort_by_key(|(at, ..)| *at);
+        }
+        let activated = self.store.write(|tx| {
+            if !extends(tx, height, &hash, &prev)? {
+                return Ok(Vec::new());
             }
             tx.execute(
                 "INSERT INTO blocks (height, hash, prev) VALUES (?1, ?2, ?3)",
@@ -564,10 +662,10 @@ impl Hub {
                     activated.push((id, refunded));
                 }
             }
-            for (txid, output, signature) in &signed {
-                activated.extend(observe_signature(
-                    tx, height, &hash, txid, *output, signature,
-                )?);
+            for (_, id, published) in &paying {
+                if let Some(refunded) = activate_signature(tx, id, published)? {
+                    activated.push((*id.as_bytes(), refunded));
+                }
             }
             Ok(activated)
         })?;
@@ -704,31 +802,60 @@ impl Hub {
         let amount = self.pays_hub(proposal)?;
         let certificate = Certificate::attest(keys, signed)?;
         let mut spent_by = None;
-        let locked = self.store.write(|tx| {
-            if let Some(row) = self.row(tx, &id)? {
-                return Ok((row.lock.certificate, false));
+        // The signatures scanned are checked with the ledger free: the write
+        // that admits it finds none kept since.
+        let (mut published, mut read) = (Vec::new(), 0);
+        let mut admit = |published: &[Published], read: i64| {
+            self.store.write(|tx| {
+                if let Some(row) = self.row(tx, &id)? {
+                    return Ok(Admission::Locked(Box::new(row.lock.certificate), false));
+                }
+                if is_voided(tx, &id)? {
+                    return Err(Refusal::Settled.into());
+                }
+                let decide_by = self.admit(tx, terms)?;
+                if let Timed::Signature(terms) = terms {
+                    let (unread, last) = unread_signatures(tx, terms, read)?;
+                    if !unread.is_empty() {
+                        return Ok(Admission::Unread(unread, last));
+                    }
+                }
+                self.record(tx, signed, &certificate, amount, decide_by, false)?;
+                for published in published {
+                    keep_signature(tx, &id, published)?;
+                }
+                if let Some(by) = retire(tx, &id, &citable)? {
+                    spent_by = Some(by);
+                    return Err(Refusal::Spent.into());
+                }
+                notify(
+                    tx,
+                    &Notice::Locked {
+                        proposal: hex::encode(id.as_bytes()),
+                        amount,
+                        fee: proposal.fee(),
+                        expiry: terms.expiry(),
+                        own: false,
+                    },
+                )?;
+                Ok(Admission::Locked(Box::new(certificate.clone()), true))
+            })
+        };
+        let locked = loop {
+            match admit(&published, read) {
+                Ok(Admission::Locked(certificate, new)) => break Ok((*certificate, new)),
+                Ok(Admission::Unread(unread, last)) => {
+                    let Timed::Signature(terms) = terms else {
+                        return Err(Error::Halted);
+                    };
+                    let lock = Payable::new(id, terms.clone())?;
+                    let secp = Secp256k1::verification_only();
+                    published.extend(unread.into_iter().filter(|p| lock.by(&secp, &p.signature)));
+                    read = last;
+                }
+                Err(e) => break Err(e),
             }
-            if is_voided(tx, &id)? {
-                return Err(Refusal::Settled.into());
-            }
-            let decide_by = self.admit(tx, terms)?;
-            self.record(tx, signed, &certificate, amount, decide_by, false)?;
-            if let Some(by) = retire(tx, &id, &citable)? {
-                spent_by = Some(by);
-                return Err(Refusal::Spent.into());
-            }
-            notify(
-                tx,
-                &Notice::Locked {
-                    proposal: hex::encode(id.as_bytes()),
-                    amount,
-                    fee: proposal.fee(),
-                    expiry: terms.expiry(),
-                    own: false,
-                },
-            )?;
-            Ok((certificate, true))
-        });
+        };
         if let Some(by) = spent_by {
             let (proposal, spent_by) = (hex::encode(id.as_bytes()), hex::encode(by));
             tracing::warn!(%proposal, %spent_by, "double spend refused");
@@ -1348,7 +1475,8 @@ impl Hub {
     }
 
     /// Record lock `signed` and reserve its outputs, before its inputs are
-    /// retired. Its preimage is known if an activation published it.
+    /// retired. Its preimage is known if an activation published it; a
+    /// signature lock's signature is its caller's to keep.
     fn record(
         &self,
         tx: &Savepoint<'_>,
@@ -1397,10 +1525,6 @@ impl Hub {
                 "INSERT INTO signature_locks (id, terms) VALUES (?1, ?2)",
                 params![id.as_bytes(), terms.to_bytes()],
             )?;
-            let anchor = checkpoint_of(tx, terms.checkpoint())?
-                .ok_or(Refusal::Checkpoint("unknown"))?
-                .height();
-            read_signatures(tx, &id, terms, anchor)?;
         }
         Ok(())
     }
