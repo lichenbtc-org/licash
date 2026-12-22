@@ -219,7 +219,8 @@ cd apps/desktop/app && bun install && bun run tauri build --bundles deb,rpm,appi
 Linux, macOS and Windows. On a push to main it makes the
 installers (`.deb`, `.rpm`, `.AppImage`, a universal `.dmg`, `.msi` and
 setup `.exe`) and releases them with the Android app (docs/releases.md),
-listed in the same `SHA256SUMS`.
+listed in the same `SHA256SUMS`, but for the `.dmg`: it follows when its
+own jobs pass, with a `.sha256` beside it.
 
 They are not signed by default: macOS asks to open them from the Finder's
 context menu, Windows SmartScreen warns. The `.dmg` is signed and

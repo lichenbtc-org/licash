@@ -15,7 +15,7 @@ notes](#upgrading-from-before-value-notes)).
 
 ## What a build is
 
-Once every job passes on `main`, CI publishes:
+Once every job passes on `main`, the macOS ones aside, CI publishes:
 
 - the services' images, tagged `main` and `sha-<commit>`:
   `ghcr.io/lichenbtc-org/licash-<image>` (hub, its standby, its prover,
@@ -26,6 +26,11 @@ Once every job passes on `main`, CI publishes:
 - the Android app, `licash-main.apk`, and the desktop installers, with their
   `SHA256SUMS` and the app's `version.json`, on the `main-build` prerelease,
   replaced each time.
+- the macOS app, a `.dmg` with a `.sha256` of its own, added to that
+  prerelease once the macOS jobs pass too. GitHub often has no macOS runner
+  to give and cancels them: the release then keeps the macOS app of an
+  earlier commit. Re-running the failed jobs publishes it, while no later
+  commit has been published.
 
 The app's version code is its commit's time in minutes since 1970, and its
 version the commit's day in UTC (Settings, About shows it with the commit):

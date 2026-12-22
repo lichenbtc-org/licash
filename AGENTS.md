@@ -1,7 +1,8 @@
 # For agents
 
 Main is the release (docs/releases.md): CI (.github/workflows/ci.yml) runs
-on each push to it, and publishes only from a green run. The hooks and
+on each push to it, and publishes only from a green run (the macOS jobs
+hold back only the macOS app). The hooks and
 checks below catch what CI refuses most, at a fraction of its cost.
 
 ## Git hooks

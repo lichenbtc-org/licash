@@ -167,14 +167,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     # Up to 56 minutes on Windows with its cache, more without it.
     timeout-minutes: 90
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &desktop-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -230,12 +230,23 @@ jobs:
           path: ${{ runner.temp }}/desktop
           if-no-files-found: error
 
+  # The macOS jobs hold back only the macOS app (publish-macos): GitHub
+  # often has no macOS runner to give, and cancels a job after about 15
+  # minutes without one.
+  desktop-macos:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps: *desktop-steps
+
   # Tauri's universal build compiles one architecture after the other.
   # Start both alongside the desktop checks, leaving cache space for those.
   macos-build:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -264,7 +275,7 @@ jobs:
 
   macos-dmg:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [macos-build, desktop]
+    needs: [macos-build, desktop-macos]
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -311,7 +322,7 @@ jobs:
           cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "$RUNNER_TEMP/licash-desktop-main-macos-universal.dmg"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-macOS
+          name: macos-dmg
           path: ${{ runner.temp }}/licash-desktop-main-macos-universal.dmg
           if-no-files-found: error
   # The end-to-end stack's own images (apps/e2e/docker-compose.yml: the
@@ -1241,7 +1252,7 @@ jobs:
   # main: only as an update Android installs over the app published before
   # (docs/releases.md), signed by the same key and of a higher version code.
   publish-app:
-    needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest, desktop, macos-dmg, web, web-e2e]
+    needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest, desktop, web, web-e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1329,7 +1340,7 @@ jobs:
           fi
           # Replace the assets of the release in place, so the download link
           # never 404s between a delete and a create.
-          notes="Built from $GITHUB_SHA on main, once CI passed, Android version code $code. Replaced on each push to main; installs over every build before it (docs/releases.md)."
+          notes="Built from $GITHUB_SHA on main, once CI passed, Android version code $code. Replaced on each push to main; installs over every build before it. The macOS app follows once built, and is of an earlier commit until then (docs/releases.md)."
           if gh release view main-build >/dev/null 2>&1; then
             gh release upload main-build "$APK" licash-desktop-* SHA256SUMS version.json --clobber
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/main-build" -f sha="$GITHUB_SHA" -F force=true >/dev/null
@@ -1338,3 +1349,34 @@ jobs:
             gh release create main-build --prerelease --target "$GITHUB_SHA" --title "main (rolling)" \
               --notes "$notes" "$APK" licash-desktop-* SHA256SUMS version.json
           fi
+
+  # The macOS app, added to the release publish-app made of the same commit,
+  # with a checksum of its own: until then the release keeps the one before.
+  publish-macos:
+    needs: [publish-app, macos-dmg]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-macos
+    env:
+      DMG: licash-desktop-main-macos-universal.dmg
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-dmg
+          path: ${{ runner.temp }}/macos
+      - working-directory: ${{ runner.temp }}/macos
+        run: |
+          gh release download main-build -p version.json
+          published=$(jq -r .commit version.json)
+          if [ "$published" != "$GITHUB_SHA" ]; then
+            echo "::notice::main-build holds $published, not $GITHUB_SHA: no macOS app published."
+            exit 0
+          fi
+          sha256sum "$DMG" > "$DMG.sha256"
+          gh release upload main-build "$DMG" "$DMG.sha256" --clobber
