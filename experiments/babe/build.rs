@@ -4,13 +4,24 @@ const REV: &str = "9689ec5bb10187a167119ce7f08bae1dad50e978";
 
 fn main() {
     println!("cargo:rerun-if-env-changed=LICHEN");
-    println!("cargo:rerun-if-changed=bls.patch");
     let repo = env::var("LICHEN").expect("set LICHEN to a clone containing the pinned revision");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut modules = String::new();
-    for name in [
+    let mut names = vec![
         "circuit", "field", "gadget", "garble", "setup", "vsss", "we",
-    ] {
+    ];
+    let mut patches = vec![];
+    if env::var_os("CARGO_FEATURE_BLS").is_some() {
+        patches.push("bls.patch");
+    }
+    if env::var_os("CARGO_FEATURE_REVEAL").is_some() {
+        names.push("reveal");
+        patches.push("reveal.patch");
+    }
+    if env::var_os("CARGO_FEATURE_STRICT").is_some() {
+        patches.push("stream.patch");
+    }
+    for name in names {
         let file = Command::new("git")
             .args([
                 "-C",
@@ -24,11 +35,12 @@ fn main() {
         fs::write(out.join(format!("{name}.rs")), file.stdout).unwrap();
         modules.push_str(&format!("pub mod {name};\n"));
     }
-    if env::var_os("CARGO_FEATURE_BLS").is_some() {
+    for patch in patches {
+        println!("cargo:rerun-if-changed={patch}");
         assert!(Command::new("patch")
             .args(["-p1", "-F0", "--batch"])
             .current_dir(&out)
-            .stdin(fs::File::open("bls.patch").unwrap())
+            .stdin(fs::File::open(patch).unwrap())
             .status()
             .unwrap()
             .success());

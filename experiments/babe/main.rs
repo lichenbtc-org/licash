@@ -1,5 +1,11 @@
 include!(concat!(env!("OUT_DIR"), "/modules.rs"));
 
+#[cfg(all(test, feature = "reveal"))]
+mod reveal_test;
+
+#[cfg(all(test, feature = "bls"))]
+mod subgroup;
+
 #[cfg(feature = "bls")]
 use ark_bls12_381::{Bls12_381 as Curve, Fr};
 #[cfg(not(feature = "bls"))]

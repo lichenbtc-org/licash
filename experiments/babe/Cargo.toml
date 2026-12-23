@@ -14,6 +14,8 @@ path = "main.rs"
 default = ["bn"]
 bn = ["dep:ark-bn254"]
 bls = ["dep:ark-bls12-381", "dep:hex"]
+reveal = ["bls", "dep:lichen-btc", "dep:lichen-wots"]
+strict = ["reveal", "dep:tempfile"]
 
 [dependencies]
 anyhow = "1"
@@ -28,6 +30,9 @@ ark-std = "0.5"
 blake3 = "1"
 hex = { version = "0.4", optional = true }
 k256 = "0.13"
+lichen-btc = { git = "https://github.com/lichenbtc-org/lichen-btc", rev = "d7d2de04f7f8d51b44f61a68c7e1789f36502071", optional = true }
+lichen-wots = { git = "https://github.com/lichenbtc-org/lichen-btc", rev = "d7d2de04f7f8d51b44f61a68c7e1789f36502071", optional = true }
 rand_chacha = "0.3"
 rand_core = "0.6"
 sha2 = "0.10"
+tempfile = { version = "3", optional = true }
