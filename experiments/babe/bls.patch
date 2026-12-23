@@ -1,0 +1,147 @@
+--- a/field.rs
++++ b/field.rs
+@@ -1 +1 @@
+-//! BN254's base field in gates: what the point check and the feature
++//! BLS12-381's base field in gates: what the point check and the feature
+@@ -6 +6 @@
+-//! folds the bits above 2^254 back as their residues `2^w mod p` (no AND:
++//! folds the bits above 2^381 back as their residues `2^w mod p` (no AND:
+@@ -8 +8 @@
+-//! 2^257 < 16p, then subtracts 8p, 4p, 2p and p where they fit. Schoolbook,
++//! 2^384 < 16p, then subtracts 8p, 4p, 2p and p where they fit. Schoolbook,
+@@ -11 +11 @@
+-use ark_bn254::Fq;
++use ark_bls12_381::Fq;
+@@ -16,2 +16 @@
+-/// The bits of an element of Fq (and of Fr): 254.
+-pub const BITS: usize = 254;
++pub const BITS: usize = Fq::MODULUS_BIT_SIZE as usize;
+--- a/gadget.rs
++++ b/gadget.rs
+@@ -2 +2 @@
+-//! π1's coordinate bits, check the point (x, y < p and y² = x³ + 3), and
++//! π1's coordinate bits, check x, y < p and y² = x³ + 4 (not subgroup), and
+@@ -9 +9 @@
+-use ark_bn254::{Fq, G1Affine};
++use ark_bls12_381::{Fq, G1Affine};
+@@ -48 +48 @@
+-    // x³ + 3, mod p
++    // x³ + 4, mod p
+@@ -50,2 +50 @@
+-    cols[0].push(Bit::Const(true));
+-    cols[1].push(Bit::Const(true));
++    cols[2].push(Bit::Const(true));
+@@ -74 +73 @@
+-    use ark_bn254::G1Projective;
++    use ark_bls12_381::G1Projective;
+@@ -96 +94,0 @@
+-        // −g: on the curve, y = p − 2
+@@ -100,5 +98,7 @@
+-        // −g with x + p for x (1 + p < 2^254): the same point mod p, refused
+-        let mut x = Fq::MODULUS;
+-        assert!(!x.add_with_carry(&1u64.into()));
+-        let mut over = input(&-g);
+-        over[..BITS].copy_from_slice(&x.to_bits_le()[..BITS]);
++        let mut over = input(&G1Affine::new_unchecked(Fq::from(0), Fq::from(2)));
++        over[..BITS].copy_from_slice(&Fq::MODULUS.to_bits_le()[..BITS]);
++        assert_eq!(c.eval(&over), expect(&g));
++        let mut y = Fq::MODULUS;
++        assert!(!y.add_with_carry(&2u64.into()));
++        over[..BITS].fill(false);
++        over[BITS..].copy_from_slice(&y.to_bits_le()[..BITS]);
+--- a/garble.rs
++++ b/garble.rs
+@@ -16 +16 @@
+-//!   field elements.
++//!   field elements for equal widths, otherwise Fr bits × (8 × Fq bits + 3).
+@@ -23 +23 @@
+-use ark_bn254::{Fq, Fr, G1Affine, G1Projective};
++use ark_bls12_381::{Fq, Fr, G1Affine, G1Projective};
+@@ -32,0 +33 @@
++const SCALARS: usize = Fr::MODULUS_BIT_SIZE as usize;
+@@ -64,2 +65,2 @@
+-            && self.dre.len() == BITS * BITS * ROWS.iter().map(|row| row.len()).sum::<usize>()
+-            && self.constant.len() == BITS
++            && self.dre.len() == SCALARS * BITS * ROWS.iter().map(|row| row.len()).sum::<usize>()
++            && self.constant.len() == SCALARS
+@@ -68 +69 @@
+-    /// Its size serialized: 16 bytes a label, 32 a field element.
++    /// Its size serialized: 16 bytes a label, 48 a field element.
+@@ -70 +71 @@
+-        16 * self.ands.len() + 32 * (self.dre.len() + 3 * self.constant.len())
++        16 * self.ands.len() + 48 * (self.dre.len() + 3 * self.constant.len())
+@@ -103,2 +104,2 @@
+-            [Fq::from(6u64), x2, -y.double(), x, z, z],
+-            [Fq::from(9u64) * y, z, -(y * y + Fq::from(9u64)), three * x * y, y, -three * x2],
++            [Fq::from(8u64), x2, -y.double(), x, z, z],
++            [Fq::from(12u64) * y, z, -(y * y + Fq::from(12u64)), three * x * y, y, -three * x2],
+@@ -115 +116 @@
+-        let mut rho: Vec<G1Projective> = (0..BITS).map(|_| G1Projective::rand(rng)).collect();
++        let mut rho: Vec<G1Projective> = (0..SCALARS).map(|_| G1Projective::rand(rng)).collect();
+@@ -148,2 +149,2 @@
+-    let mut dre = Vec::with_capacity(BITS * (8 * BITS + 3));
+-    let mut constant = Vec::with_capacity(BITS);
++    let mut dre = Vec::with_capacity(SCALARS * (8 * BITS + 3));
++    let mut constant = Vec::with_capacity(SCALARS);
+@@ -209 +210 @@
+-    let mut q = Vec::with_capacity(BITS);
++    let mut q = Vec::with_capacity(SCALARS);
+@@ -265 +266 @@
+-        assert_eq!(gc.dre.len() + 3 * gc.constant.len(), BITS * (8 * BITS + 3), "the paper's n(8n + 3)");
++        assert_eq!(gc.dre.len() + 3 * gc.constant.len(), SCALARS * (8 * BITS + 3));
+--- a/setup.rs
++++ b/setup.rs
+@@ -19 +19 @@
+-use ark_bn254::{Bn254, Fq, Fr, G2Affine};
++use ark_bls12_381::{Bls12_381, Fq, Fr, G2Affine};
+@@ -39 +39 @@
+-/// π1's digits: its 508 bits, two a digit.
++/// π1's digits: its 762 bits, two a digit.
+@@ -72 +72 @@
+-pub fn instance(seed: &[u8; 32], secrets: &[[Secret; VALUES]], vk: &VerifyingKey<Bn254>, public: &[Fr]) -> (Instance, Msg) {
++pub fn instance(seed: &[u8; 32], secrets: &[[Secret; VALUES]], vk: &VerifyingKey<Bls12_381>, public: &[Fr]) -> (Instance, Msg) {
+@@ -183,4 +183,3 @@
+-        let dre_n = r.count(32)?;
+-        let const_n = r.count(96)?;
+-        // the field elements: a length, then each compressed (32 bytes)
+-        let flat_len = 8 + 32 * (dre_n.checked_add(const_n.checked_mul(3)?)?);
++        let dre_n = r.count(48)?;
++        let const_n = r.count(144)?;
++        let flat_len = 8 + 48 * (dre_n.checked_add(const_n.checked_mul(3)?)?);
+@@ -200 +199 @@
+-        let r_delta = G2Affine::deserialize_compressed(r.take(64)?).ok()?;
++        let r_delta = G2Affine::deserialize_compressed(r.take(96)?).ok()?;
+@@ -209 +208 @@
+-pub fn check_opened(commitment: &Hash, seed: &[u8; 32], secrets: &[[Secret; VALUES]], vk: &VerifyingKey<Bn254>, public: &[Fr]) -> bool {
++pub fn check_opened(commitment: &Hash, seed: &[u8; 32], secrets: &[[Secret; VALUES]], vk: &VerifyingKey<Bls12_381>, public: &[Fr]) -> bool {
+@@ -218 +217 @@
+-pub fn kept_msg(inst: &Instance, i: u64, opened: &[(u64, Vec<Secret>)], revealed: &[Secret], bits: &[bool], proof: &Proof<Bn254>) -> anyhow::Result<Msg> {
++pub fn kept_msg(inst: &Instance, i: u64, opened: &[(u64, Vec<Secret>)], revealed: &[Secret], bits: &[bool], proof: &Proof<Bls12_381>) -> anyhow::Result<Msg> {
+@@ -238 +237 @@
+-pub fn answer(kept: impl IntoIterator<Item = (u64, anyhow::Result<Vec<u8>>)>, opened: &[(u64, Vec<Secret>)], revealed: &[Secret], bits: &[bool], proof: &Proof<Bn254>, mut failed: impl FnMut(u64, &anyhow::Error)) -> Option<(usize, Msg)> {
++pub fn answer(kept: impl IntoIterator<Item = (u64, anyhow::Result<Vec<u8>>)>, opened: &[(u64, Vec<Secret>)], revealed: &[Secret], bits: &[bool], proof: &Proof<Bls12_381>, mut failed: impl FnMut(u64, &anyhow::Error)) -> Option<(usize, Msg)> {
+--- a/we.rs
++++ b/we.rs
+@@ -12 +12 @@
+-use ark_bn254::{Bn254, Fr, G1Affine, G1Projective, G2Affine};
++use ark_bls12_381::{Bls12_381, Fr, G1Affine, G1Projective, G2Affine};
+@@ -27 +27 @@
+-fn target(vk: &VerifyingKey<Bn254>, public: &[Fr]) -> PairingOutput<Bn254> {
++fn target(vk: &VerifyingKey<Bls12_381>, public: &[Fr]) -> PairingOutput<Bls12_381> {
+@@ -30 +30 @@
+-    Bn254::pairing(vk.alpha_g1, vk.beta_g2) + Bn254::pairing(x.into_affine(), vk.gamma_g2)
++    Bls12_381::pairing(vk.alpha_g1, vk.beta_g2) + Bls12_381::pairing(x.into_affine(), vk.gamma_g2)
+@@ -34 +34 @@
+-fn pad(t: &PairingOutput<Bn254>) -> Msg {
++fn pad(t: &PairingOutput<Bls12_381>) -> Msg {
+@@ -49 +49 @@
+-pub fn encrypt(vk: &VerifyingKey<Bn254>, public: &[Fr], msg: &Msg, r: Fr) -> Setup {
++pub fn encrypt(vk: &VerifyingKey<Bls12_381>, public: &[Fr], msg: &Msg, r: Fr) -> Setup {
+@@ -55,2 +55,2 @@
+-pub fn decrypt(ct: &Setup, r_pi1: &G1Projective, proof: &Proof<Bn254>) -> Msg {
+-    let ry = Bn254::pairing(r_pi1.into_affine(), proof.b) - Bn254::pairing(proof.c, ct.r_delta);
++pub fn decrypt(ct: &Setup, r_pi1: &G1Projective, proof: &Proof<Bls12_381>) -> Msg {
++    let ry = Bls12_381::pairing(r_pi1.into_affine(), proof.b) - Bls12_381::pairing(proof.c, ct.r_delta);
+@@ -61 +61 @@
+-pub fn pi1(proof: &Proof<Bn254>) -> G1Affine {
++pub fn pi1(proof: &Proof<Bls12_381>) -> G1Affine {
