@@ -231,11 +231,12 @@ fn a_setup_is_proven_under_on_its_own_curve_alone() {
     for args in [
         &test("bn")[..],
         &["hp-prove", "in", "work", "--setup", "bn"],
-        &["chain-prove", "in", "work"],
         &["bench", "out.json"],
     ] {
         m.refused(args, "does not prove on BN254");
     }
+    // A compressed proof has no curve: refused for the missing batch alone.
+    m.refused(&["chain-prove", "in", "work"], "No such file or directory");
     m.refused(&test("bls"), NOT_BN254);
     m.refused(&["probe", "--suite", "bls12-381"], "--suite is of");
 }

@@ -36,7 +36,9 @@
 //! (the default), with SP1's release, on BN254; `licash-sp1-bls12-381`
 //! (`--no-default-features --features prove-bls12-381`), with SP1's pull
 //! request succinctlabs/sp1#3086, on BLS12-381 under `--setup` alone, and
-//! neither `chain-prove` nor `bench`. Both check, seal and install on both.
+//! no `bench`. Both check, seal and install on both. `chain-prove` and
+//! `chain-verify` are the same in both: a compressed proof has no curve, and
+//! either SDK takes the other's.
 //!
 //! A program is an ELF's path, or an id kept in the programs directory
 //! ([`probe::share`]) or the checkout's `sp1/programs`; by default the
@@ -119,10 +121,8 @@ pub fn main() -> Result<()> {
     if proves {
         suite.check_prover(own.is_some())?;
     }
-    // These take no `--suite`, so are BN254's: a compressed proof of the
-    // chain is verified by the statement's prover, `bench` proves under
-    // SP1's public key.
-    if matches!(command, Some("chain-prove" | "bench")) {
+    // `bench` proves under SP1's public key, which is BN254's.
+    if command == Some("bench") {
         Suite::Bn254.check_prover(false)?;
     }
     probe::use_share();
