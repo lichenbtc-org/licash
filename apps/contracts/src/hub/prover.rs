@@ -154,6 +154,9 @@ const BLS_BENCH: &str = "bench-bls12-381.json";
 /// How long the second command's probe is waited for: it holds the one
 /// worker.
 const PROBE_WITHIN: Duration = Duration::from_secs(5 * 60);
+/// How long its benchmark, two proofs, may take: a rented machine's is given
+/// 45 minutes on its GPU, and on a CPU one proof alone has taken an hour.
+const BENCH_WITHIN: Duration = Duration::from_secs(6 * 3600);
 
 use super::chain::HubChain;
 use super::remote::{self, Remote};
@@ -646,6 +649,8 @@ struct Inner {
     reports: OnceLock<Arc<dyn Fn(Report) + Send + Sync>>,
     /// [`PROBE_WITHIN`], unless a test sets another.
     probe_within: OnceLock<Duration>,
+    /// [`BENCH_WITHIN`], likewise.
+    bench_within: OnceLock<Duration>,
 }
 
 /// Where a slot proves: here, or on a machine rented.
@@ -774,6 +779,7 @@ impl Prover {
             setups: OnceLock::new(),
             reports: OnceLock::new(),
             probe_within: OnceLock::new(),
+            bench_within: OnceLock::new(),
         });
         let worker = inner.clone();
         std::thread::Builder::new()
@@ -1069,6 +1075,7 @@ impl Prover {
             setups: OnceLock::new(),
             reports: OnceLock::new(),
             probe_within: OnceLock::new(),
+            bench_within: OnceLock::new(),
         });
         inner.state().readiness = Some(Readiness::Ready(speed));
         Self(inner)
@@ -1182,8 +1189,8 @@ impl Prover {
     /// `deadline`, from `release`, of `cycles` (its frozen input's, once it
     /// is). Called on each poll while it is needed: whether the plan makes
     /// it in time (always, once made or while the prover is not ready, or
-    /// not on its curve `suite`, which the operator is told once), a proof
-    /// running by what it has left, and the others after it
+    /// not on its curve `suite`, which, probed, the operator is told once),
+    /// a proof running by what it has left, and the others after it
     /// (`State::held`).
     #[allow(clippy::too_many_arguments)]
     pub fn commit(
@@ -1222,7 +1229,13 @@ impl Prover {
         job.seen = seen;
         let second =
             !proven && suite == Suite::Bls12_381 && !matches!(s.second.status, Status::Ready(_));
-        let lacks = second.then(|| s.second_lacks()).flatten();
+        let unmeasured = || {
+            let waits = matches!(s.second.status, Status::Unmeasured(_));
+            waits.then(|| "it is yet to be benchmarked".to_owned())
+        };
+        let lacks = second
+            .then(|| s.second_lacks().or_else(unmeasured))
+            .flatten();
         let cannot = lacks.filter(|_| s.second.unproven.insert(*id));
         let fits = match proven || second {
             true => true,
@@ -2107,7 +2120,7 @@ impl Inner {
         ensure!(problems.is_empty(), "{}", problems.join("; "));
         self.state().second.programs = installed(&probe);
         let device = probe["device"].as_str().unwrap_or("cpu");
-        Ok(Some(match self.kept_second(device) {
+        Ok(Some(match self.kept_second(device)? {
             Some(speed) => Status::Ready(speed),
             None => Status::Unmeasured(device.to_owned()),
         }))
@@ -2116,6 +2129,10 @@ impl Inner {
     /// The second command benchmarked: none if stopped for other work, to
     /// be run again whole.
     fn measure_second(&self, command: &str, device: &str) -> Result<Option<Status>> {
+        // Read again: stopped before, it is run again with no probe.
+        if let Some(speed) = self.kept_second(device)? {
+            return Ok(Some(Status::Ready(speed)));
+        }
         std::fs::create_dir_all(&self.dir)?;
         let log = self.dir.join("bench-bls12-381.log");
         let _ = std::fs::remove_file(&log);
@@ -2126,25 +2143,42 @@ impl Inner {
             .arg(hex::encode(self.program))
             .args(["--suite", BLS12_381]);
         tracing::warn!(%device, "benchmarking the hub's prover of BLS12-381: minutes");
-        let done = self
-            .run_here(bench, &log, &|| self.others_wait())
-            .map_err(|e| {
-                anyhow::anyhow!("its benchmark failed ({e:#}): see sp1-proofs/bench-bls12-381.log")
-            })?;
+        let started = Instant::now();
+        let within = || *self.bench_within.get().unwrap_or(&BENCH_WITHIN);
+        let stop = || started.elapsed() >= within() || self.others_wait();
+        let done = self.run_here(bench, &log, &stop).map_err(|e| {
+            anyhow::anyhow!("its benchmark failed ({e:#}): see sp1-proofs/bench-bls12-381.log")
+        })?;
         if !done {
+            ensure!(
+                started.elapsed() < within(),
+                "its benchmark was not done in {} s: see sp1-proofs/bench-bls12-381.log",
+                within().as_secs()
+            );
             return Ok(None);
         }
-        let speed = self.kept_second(device);
+        let speed = self.kept_second(device)?;
         let speed = speed.context("its benchmark's report is not of BLS12-381 on this device")?;
         Ok(Some(Status::Ready(speed)))
     }
 
     /// The second command's kept benchmark, if it is of BLS12-381 on
-    /// `device`.
-    fn kept_second(&self, device: &str) -> Option<Speed> {
-        let bytes = std::fs::read(self.dir.join(BLS_BENCH)).ok()?;
-        let report: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-        Speed::from_json(&report).filter(|s| report["suite"] == BLS12_381 && s.device == device)
+    /// `device`. One that cannot be read is an error, not one to measure
+    /// again and write over.
+    fn kept_second(&self, device: &str) -> Result<Option<Speed>> {
+        let path = self.dir.join(BLS_BENCH);
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("its benchmark kept, {}, is unread", path.display()))
+            }
+        };
+        let report: Option<serde_json::Value> = serde_json::from_slice(&bytes).ok();
+        Ok(report.and_then(|report| {
+            Speed::from_json(&report).filter(|s| report["suite"] == BLS12_381 && s.device == device)
+        }))
     }
 
     fn set_second(&self, status: Status) {
@@ -5559,6 +5593,7 @@ esac
             (None, Some(bls), true, false),
             (Some(bn254), Some(bn254), false, true),
             (Some(bn254), Some(elsewhere.as_str()), false, true),
+            (Some(bn254), Some("{"), false, true),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let proofs = dir.path().join("sp1-proofs");
@@ -5585,6 +5620,77 @@ esac
                 panic!("not ready")
             };
             assert_eq!(own.segment_cycles, if measured { 1_000_000 } else { 7 });
+        }
+    }
+
+    #[test]
+    fn a_second_benchmark_kept_but_unread_is_not_ready_and_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = dir.path().join("sp1-proofs").join(BLS_BENCH);
+        std::fs::create_dir_all(&kept).unwrap();
+        let p = both(dir.path(), BLS_SCRIPT);
+        let told = told(&p);
+        until("told", || !told.lock().unwrap().is_empty());
+        assert!(
+            matches!(second(&p), Status::NotReady(why) if why.contains("is unread")),
+            "{:?}",
+            second(&p)
+        );
+        assert!(p.0.state().second.retry.is_some());
+        let calls = logged(dir.path(), "bls-calls");
+        assert!(calls.iter().all(|l| !l.starts_with("bench ")), "{calls:?}");
+        assert!(kept.is_dir());
+    }
+
+    #[test]
+    fn a_second_benchmark_past_its_bound_is_stopped_and_not_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = BLS_SCRIPT.replace("bench) ", "bench) sleep 60; ");
+        let p = both(dir.path(), &script);
+        p.0.bench_within.set(Duration::from_secs(1)).unwrap();
+        let told = told(&p);
+        until("told", || !told.lock().unwrap().is_empty());
+        assert!(
+            matches!(second(&p), Status::NotReady(why) if why.contains("was not done in 1 s")),
+            "{:?}",
+            second(&p)
+        );
+        assert!(p.0.state().second.retry.is_some());
+        start_proof(&p, [2; 32], Suite::Bn254);
+        proved(&p, [2; 32]);
+    }
+
+    /// Told once per contract, and not while the probe is yet to answer.
+    #[test]
+    fn a_bls12_381_proof_waiting_on_the_benchmark_is_told_once() {
+        let unbenched = BLS_SCRIPT.replace("bench) ", "bench) sleep 60; ");
+        for (script, waits) in [(unbenched.as_str(), true), ("sleep 60", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let p = both(dir.path(), script);
+            let told = told(&p);
+            until("ready", || bn254_ready(&p));
+            if waits {
+                until("probed", || matches!(second(&p), Status::Unmeasured(_)));
+            }
+            for _ in 0..2 {
+                assert!(p.commit(
+                    &[1; 32],
+                    [7; 32],
+                    Suite::Bls12_381,
+                    105,
+                    100,
+                    1,
+                    false,
+                    false,
+                    100
+                ));
+            }
+            let told = told.lock().unwrap();
+            assert_eq!(told.len(), usize::from(waits), "{told:?}");
+            assert!(
+                !waits || told[0].contains("yet to be benchmarked"),
+                "{told:?}"
+            );
         }
     }
 
