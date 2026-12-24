@@ -303,3 +303,8 @@ async fn a_standby_beside_a_hub_alive_throughout_never_acts() -> Result<()> {
     );
     Ok(())
 }
+
+also_on_bls12_381!(
+    a_standby_without_the_seed_meets_a_stale_claim_as_its_hub_would,
+    a_standby_beside_its_live_hub_takes_no_step_and_answers_once_it_is_lost,
+);

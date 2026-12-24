@@ -22,6 +22,80 @@ use licash_transport::Http;
 use licash_wallet::{Transport as _, Wallet};
 use lichen_btc::regtest::Regtest;
 
+/// While one lives, the hubs the harness makes quote the graph on
+/// BLS12-381 ([`licash_contract::BLS12_381_GRAPH`]) in place of the newest
+/// on BN254.
+struct OnBls12_381;
+
+static BLS12_381: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl OnBls12_381 {
+    fn on() -> Self {
+        BLS12_381.store(true, std::sync::atomic::Ordering::Relaxed);
+        Self
+    }
+
+    fn is_on() -> bool {
+        BLS12_381.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl Drop for OnBls12_381 {
+    fn drop(&mut self) {
+        BLS12_381.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Each test named, run again as `<test>::on_bls12_381`, its hubs quoting
+/// the graph on BLS12-381 ([`OnBls12_381`]).
+macro_rules! also_on_bls12_381 {
+    ($($test:ident),+ $(,)?) => {$(
+        mod $test {
+            #[test]
+            #[ignore = "needs bitcoind and a release build"]
+            fn on_bls12_381() -> anyhow::Result<()> {
+                let _on = crate::OnBls12_381::on();
+                super::$test()
+            }
+        }
+    )+};
+}
+
+/// Contract `id` is on the curve this test runs on.
+fn on_the_curve_asked<T: licash_wallet::Transport>(
+    wallet: &Wallet<T>,
+    file: &Path,
+    id: &[u8; 32],
+    tip: u32,
+) -> Result<()> {
+    let graph = if OnBls12_381::is_on() {
+        licash_contract::BLS12_381_GRAPH
+    } else {
+        0
+    };
+    let suite = holder::inspect(wallet, file, id, tip)?.suite;
+    ensure!(
+        suite == licash_contract::suite(graph)?,
+        "her contract is on {suite:?}"
+    );
+    Ok(())
+}
+
+/// `openings` quoting the graph this test runs on, what they log told when
+/// `RUST_LOG` asks for it.
+fn quoting(openings: &Openings) -> Result<()> {
+    if std::env::var_os("RUST_LOG").is_some() {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_test_writer()
+            .try_init();
+    }
+    if OnBls12_381::is_on() {
+        openings.quote_bls12_381()?;
+    }
+    Ok(())
+}
+
 /// Notes minted as the hub's issuer, to fund a wallet with.
 #[path = "mint/mod.rs"]
 mod mint;
@@ -127,6 +201,7 @@ async fn serve(
     let openings = openings.await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
+    quoting(&openings)?;
     witnessed(&openings, &hub).await?;
     followed(&hub, &source).await?;
     let services = Services {
@@ -1145,13 +1220,13 @@ async fn a_holder_claims_the_notes_her_phone_exported_her_on_a_silent_hub() -> R
     Ok(())
 }
 
-/// `wallet` given the coins of the slim graph's forced close ([`SLIM_SPARE`]).
+/// `wallet` given the coins of the slim graph's forced close ([`slim_spare`]).
 async fn spare<T: licash_wallet::Transport>(
     rt: &Regtest,
     wallet: &Wallet<T>,
     chain: &Node,
 ) -> Result<()> {
-    for sats in SLIM_SPARE {
+    for sats in slim_spare() {
         let to = wallet.fallback_address()?.script_pubkey();
         rt.fund(&to, Amount::from_sat(sats))?;
     }
@@ -1461,6 +1536,9 @@ async fn funded_in<T: licash_wallet::Transport>(
         while !watch::step(hub, source).await? {}
         let contracts = holder::resume(wallet, chain, file).await?;
         if contracts.iter().all(|c| c.funded_received) {
+            for c in contracts {
+                on_the_curve_asked(wallet, file, &c.id, rt.height()?)?;
+            }
             return Ok(());
         }
     }
@@ -1483,7 +1561,7 @@ struct Notes<T: licash_wallet::Transport> {
 }
 
 async fn with_notes<T: licash_wallet::Transport>(seed: [u8; 32], transport: T) -> Result<Notes<T>> {
-    with_notes_on(seed, transport, &SLIM_COINS).await
+    with_notes_on(seed, transport, &slim_coins()).await
 }
 
 /// As [`with_notes`], her wallet's coins on Bitcoin `coins`: the first
@@ -1794,9 +1872,9 @@ async fn a_fold_the_hub_never_signs_gives_way_to_her_request_on_the_same_claim()
     Ok(())
 }
 
-/// [`SLIM_COINS`] at five times the rate they pay a forced close for (2
-/// sat/vB): [`COIN`] to open on, then the coins of her close's fees and of a
-/// challenge's.
+/// [`COIN`] to open on, then the coins of her close's fees and of a
+/// challenge's ([`SLIM_SPARE`]), at five times the rate they pay a forced
+/// close for (2 sat/vB).
 const SPIKE_COINS: [u64; 3] = [COIN, 5 * SLIM_SPARE[0], 5 * SLIM_SPARE[1]];
 
 /// An onchain fee spike holds a cooperative fold out of every block: the
@@ -1965,6 +2043,7 @@ async fn hub_answering_following(
     let openings = openings.await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
+    quoting(&openings)?;
     witnessed(&openings, &hub).await?;
     // Its ledger against holders' claims, as the hub service's.
     licash_hub_service::answer_from(&openings, hub.clone());
@@ -2388,8 +2467,22 @@ async fn stale_claim_scanned(seed: [u8; 32], scanned: bool) -> Result<Stale> {
 /// a challenge (64 000 sat).
 const SLIM_SPARE: [u64; 2] = [50_000, 70_000];
 
-/// [`COIN`] to open a contract on, then [`SLIM_SPARE`].
-const SLIM_COINS: [u64; 3] = [COIN, SLIM_SPARE[0], SLIM_SPARE[1]];
+/// [`SLIM_SPARE`] on the curve this test runs on: a challenge on BLS12-381
+/// is larger, and the coin set aside for it (94 000 sat at 2 sat/vB) too.
+fn slim_spare() -> [u64; 2] {
+    let challenge = if OnBls12_381::is_on() {
+        100_000
+    } else {
+        SLIM_SPARE[1]
+    };
+    [SLIM_SPARE[0], challenge]
+}
+
+/// [`COIN`] to open a contract on, then [`slim_spare`].
+fn slim_coins() -> [u64; 3] {
+    let [close, challenge] = slim_spare();
+    [COIN, close, challenge]
+}
 
 /// A dishonest holder's filings for as long as it lives
 /// ([`licash_contracts::holder::recovery::forge_filings`]): honest again
@@ -2509,7 +2602,7 @@ async fn stale_copy<T: licash_wallet::Transport>(
     let at = dir.path().join("hub");
     let (url, source, hub, openings) = hub_answering_with(&rt, &at, Some(STALE_RANGE)).await?;
     let chain = Node(source.clone());
-    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &SLIM_COINS).await?;
+    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &slim_coins()).await?;
     let chosen = Ask {
         cap: Some(131_071),
         inbound: 0,
@@ -2580,19 +2673,66 @@ async fn played(
     for _ in 0..800 {
         s.rt.mine(1)?;
         if last.as_ref().is_none_or(&mut hub) {
+            let started = std::time::Instant::now();
             let round = s.openings.answer_requests().await?;
             ensure!(round.failed == 0, "{round:?}");
+            let (took, stage) = (started.elapsed(), last.as_ref().map(|r| r.stage));
+            if took.as_millis() >= 500 {
+                eprintln!("the hub's round, she {stage:?}: {took:?}");
+            }
         }
         let r = recovery::advance(&s.wallet, &s.chain, &s.mine.join("wallet.sqlite"), s.rate)
             .await?[0]
             .clone();
         ensure!(r.stage != Stage::Lost, "{r:?}");
         if r.stage == Stage::Done {
+            sizes(&s.rt, &r)?;
             return Ok(r);
         }
         last = Some(r);
     }
     anyhow::bail!("never paid: {last:?}")
+}
+
+/// Told of each link of `done`'s dispute in a block, and of each
+/// transaction spending one (its fee child, the hub's answer, a terminal):
+/// its size, weight and fee.
+fn sizes(rt: &Regtest, done: &licash_contracts::holder::recovery::Recovery) -> Result<()> {
+    let told = |name: &str, tx: &bitcoin::Transaction| -> Result<()> {
+        eprintln!(
+            "size {name} {}: {} vB, {} WU, {} sat",
+            tx.compute_txid(),
+            tx.vsize(),
+            tx.weight().to_wu(),
+            fee_of(rt, tx)?
+        );
+        Ok(())
+    };
+    let links = [
+        ("respond", done.response),
+        ("assert", done.assertion),
+        ("challenge_assert", done.challenge),
+    ];
+    let mined = (1..=rt.height()?)
+        .map(|h| rt.block_txs(h))
+        .collect::<Result<Vec<_>, _>>()?
+        .concat();
+    for (name, txid) in links {
+        let Some(txid) = txid else { continue };
+        if rt.confirmations(&txid)?.is_none() {
+            continue;
+        }
+        told(name, &rt.get_tx(&txid)?)?;
+        for tx in &mined {
+            for input in &tx.input {
+                if input.previous_output.txid == txid {
+                    let vout = input.previous_output.vout;
+                    told(&format!("  spending {name}:{vout}"), tx)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The hub meets the stale claim with the spend it released, discloses
@@ -5612,8 +5752,9 @@ enum Asserted {
     /// π1's 254 preimages of 20 bytes alone, then the hub's signature.
     Pi1Alone,
     /// π1 alone, signed with a Winternitz key ([`licash::recovery::pi1_wots`]):
-    /// 131 pairs of a hash (20 bytes) and a digit (at most a byte), then the
-    /// hub's signature.
+    /// a pair of a hash (20 bytes) and a digit (at most a byte) for each of
+    /// its chains, 131 of them on BN254 and 195 on BLS12-381, then the hub's
+    /// signature.
     Wots,
 }
 
@@ -5625,11 +5766,12 @@ fn asserted(witness: &bitcoin::Witness) -> Option<Asserted> {
     if witness.len() > 254 && preimages(0, 254) && signature(254) {
         return Some(Asserted::Pi1Alone);
     }
-    let pairs = (0..131).all(|k| {
+    let chains = if OnBls12_381::is_on() { 195 } else { 131 };
+    let pairs = (0..chains).all(|k| {
         witness.nth(2 * k).is_some_and(|h| h.len() == 20)
             && witness.nth(2 * k + 1).is_some_and(|d| d.len() <= 1)
     });
-    (witness.len() > 2 * 131 && pairs && signature(2 * 131)).then_some(Asserted::Wots)
+    (witness.len() > 2 * chains && pairs && signature(2 * chains)).then_some(Asserted::Wots)
 }
 
 /// Her stale claim, the hub showing her no proof of its assertion of the
@@ -5724,6 +5866,7 @@ async fn restored(rt: &Regtest, dir: &Path) -> Result<(Arc<Hub>, Arc<Openings>)>
     let openings = Openings::with_wallet(dir, source.clone(), source, keyset, STALE_RANGE).await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
+    quoting(&openings)?;
     witnessed(&openings, &hub).await?;
     licash_hub_service::answer_from(&openings, hub.clone());
     Ok((hub, openings))
@@ -6211,7 +6354,7 @@ async fn a_hub_restored_from_a_litestream_replica_under_load_finishes_its_disput
         &dir.path().join("his"),
         &url,
         [44; 32],
-        &SLIM_COINS,
+        &slim_coins(),
     )
     .await?;
     let opened = holder::open(&theirs, &chain, &his.join("wallet.sqlite"), &url, ask()).await?;
@@ -6585,6 +6728,7 @@ async fn hub_scanning(
     let openings = openings.await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
+    quoting(&openings)?;
     witnessed(&openings, &hub).await?;
     // On its lock checkpoints, issuing her funded notes and answering
     // claims from its ledger, as the hub service's.
@@ -6927,7 +7071,7 @@ async fn her_exit_needs_consent_then_forces_closed_what_it_could_not_pay_out() -
     let (url, source, hub) = hub_serving(&rt, &at, Some(range)).await?;
     let chain = Node(source);
     let (mine, wallet) =
-        holder_wallet(&rt, &chain, dir.path(), &url, [12; 32], &SLIM_COINS).await?;
+        holder_wallet(&rt, &chain, dir.path(), &url, [12; 32], &slim_coins()).await?;
     let address = wallet.fallback_address()?.to_string();
     let (margin, rate) = (10, FeeRate::from_sat_per_vb_u32(2));
     let file = mine.join("wallet.sqlite");
@@ -7280,7 +7424,7 @@ async fn tried(
     let at = dir.path().join("hub");
     let (url, source, hub, openings) = hub_answering_with(&rt, &at, Some(STALE_RANGE)).await?;
     let chain = Node(source.clone());
-    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &SLIM_COINS).await?;
+    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &slim_coins()).await?;
     let file = mine.join("wallet.sqlite");
     let chosen = Ask {
         cap: Some(131_071),
@@ -7425,3 +7569,20 @@ async fn a_response_borne_out_and_contested_anyway_is_proven() -> Result<()> {
     ensure!(done.payout.is_some() && done.timeout.is_none(), "{done:?}");
     Ok(())
 }
+
+also_on_bls12_381!(
+    a_wallet_opens_contracts_at_a_hub_and_sees_them_confirm,
+    a_holder_closes_a_contract_buried_since_she_last_looked,
+    a_hub_that_responds_and_never_asserts_pays_her_whole_claim,
+    a_holder_challenges_a_false_assertion_and_its_failure_pays_her_whole_claim,
+    a_hub_answers_the_challenge_of_its_slim_assertion_it_showed_no_proof_of,
+    a_hubs_answer_can_confirm_after_its_response_window,
+    a_hub_proves_its_response_by_her_two_signatures_on_e_after_a_reorg_mines_her_other_request,
+    a_hub_proves_its_response_by_her_two_signatures_on_e_after_a_reorg_mines_her_other_valid_claim,
+    a_hub_reclaims_her_slot_and_proves_its_response_after_a_reorg_takes_her_publication_out,
+    a_hub_restored_from_its_backup_mid_dispute_answers_her_challenge,
+    a_replica_taking_over_mid_dispute_answers_and_the_master_back_signs_nothing_else,
+    a_hub_restored_from_a_litestream_replica_under_load_finishes_its_disputes,
+    a_hub_reclaims_a_claim_never_published_and_answers_it_owed_nothing,
+    a_response_borne_out_and_contested_anyway_is_proven,
+);
