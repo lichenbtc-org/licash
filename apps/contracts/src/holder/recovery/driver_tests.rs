@@ -413,7 +413,10 @@ async fn lifecycle_of(saved: &crate::testing::Opened, amount: u32, answer: bool,
         }],
     };
     assert_eq!(needs, expected);
-    assert_eq!(challenge_reserve(rate, None), Amount::from_sat(64_000));
+    assert_eq!(
+        challenge_reserve(lichen_babe::Suite::Bn254, rate, None),
+        Amount::from_sat(64_000)
+    );
     let mined = assertion.clone();
     let asserted_at = chain.mine(Some(mined.clone()));
     let mut progressed = advance(wallet, chain, &dir.path().join("wallet.sqlite"), rate)

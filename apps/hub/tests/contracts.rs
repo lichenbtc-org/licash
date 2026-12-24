@@ -2468,7 +2468,7 @@ async fn stale_claim_scanned(seed: [u8; 32], scanned: bool) -> Result<Stale> {
 const SLIM_SPARE: [u64; 2] = [50_000, 70_000];
 
 /// [`SLIM_SPARE`] on the curve this test runs on: a challenge on BLS12-381
-/// is larger, and the coin set aside for it (94 000 sat at 2 sat/vB) too.
+/// is larger, and the coin set aside for it (79 000 sat at 2 sat/vB) too.
 fn slim_spare() -> [u64; 2] {
     let challenge = if OnBls12_381::is_on() {
         100_000

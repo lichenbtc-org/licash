@@ -945,6 +945,8 @@ pub struct Inspection {
     pub keyset: String,
     pub graph_version: u32,
     pub program: String,
+    /// The curve its graph runs its BABE on.
+    pub suite: lichen_babe::Suite,
     /// The granularity of a claim paid through a dispute (Lichen's `u`),
     /// in sat.
     pub payout_unit: u64,
@@ -1026,6 +1028,7 @@ fn inspection(
         keyset: crate::hex_id(parts.keyset.id()),
         graph_version: parts.recipe.graph_version,
         program: crate::hex_id(&parts.recipe.program),
+        suite: licash_contract::suite(parts.graph.id)?,
         payout_unit: parts.graph.unit_sats,
         smallest_output: parts.graph.unit_sats << parts.graph.low_bits,
         extra_output: parts.graph.unit_sats * u64::from(parts.rest()?),
