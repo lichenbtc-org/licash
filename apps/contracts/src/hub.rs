@@ -2631,6 +2631,104 @@ mod tests {
         }
     }
 
+    /// A node whose chain is one block long, for what asks only its tip.
+    async fn a_node() -> Source {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let tip = serde_json::json!({
+            "result": {"blocks": 1, "bestblockhash": hex::encode([0; 32])},
+            "error": null,
+            "id": 0,
+        });
+        let app = axum::Router::new().fallback(move || async move { axum::Json(tip) });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        format!("http://{at}").parse().unwrap()
+    }
+
+    /// Every file under `dir` with its bytes, but SQLite's shared memory
+    /// index, which a reader writes.
+    fn files(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut all = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                all.extend(files(&path));
+            } else if !path.to_string_lossy().ends_with("-shm") {
+                all.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+        all
+    }
+
+    /// An assertion's proof and response pinned, and an instance kept, for
+    /// an opening the store does not hold: whatever would use them stops
+    /// with an error, and nothing on disk changes.
+    #[tokio::test]
+    async fn a_pin_or_kept_instance_of_no_opening_is_an_error_and_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut openings = test_openings(dir.path());
+        openings.source = a_node().await;
+        let id = [7; 32];
+        let request = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: Vec::new(),
+            output: Vec::new(),
+        };
+        let proof = lichen_babe::statement::mock_prove(lichen_babe::Suite::Bn254, b"its statement");
+        let proof = lichen_babe::statement::proof_to_bytes(&proof);
+        {
+            let pins = responses::Responses::open(dir.path()).unwrap();
+            pins.pin(&id, &request, b"evidence").unwrap();
+            pins.pin(&dispute::tagged(&id, b"assert"), &request, &proof)
+                .unwrap();
+        }
+        openings.store().keep(&id, 1, b"instance").unwrap();
+        assert!(!openings.never_signed().unwrap());
+        assert!(openings.store().signed_ids().unwrap().is_empty());
+        let before = files(dir.path());
+        for refused in [
+            openings.show_proof(&id, &[0; 64]).await.map(drop),
+            openings.show_evidence(&id, &[0; 64]).await.map(drop),
+        ] {
+            let e = refused.unwrap_err();
+            assert!(e.reason.contains("no such contract"), "{}", e.reason);
+        }
+        let e = openings.play(&id).await.map(drop).unwrap_err();
+        assert!(e.to_string().contains("no signed opening"), "{e:#}");
+        assert_eq!(files(dir.path()), before);
+    }
+
+    /// A row of a graph of no curve, as one a later release wrote under a
+    /// format this one reads would be, is read as an error by each reader
+    /// of its state, and stays as it was.
+    #[tokio::test]
+    async fn a_row_of_a_graph_of_no_curve_is_an_error_to_each_reader() {
+        for later in [25, 27] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut openings = test_openings(dir.path());
+            openings.source = a_node().await;
+            let id = [8; 32];
+            let state = licash_contract::opening::testing::hub_of_graph(funded(), later);
+            let store = openings.store();
+            assert!(store
+                .insert(&id, 0, true, false, &deposit(0), &[0; 32], &state)
+                .unwrap());
+            store.save(&id, 0, true, &[0; 32], &state).unwrap();
+            drop(store);
+            let before = files(dir.path());
+            let e = openings.play(&id).await.map(drop).unwrap_err();
+            assert!(format!("{e:#}").contains("of a later release"), "{e:#}");
+            let e = openings.show_proof(&id, &[0; 64]).await.unwrap_err();
+            assert!(e.reason.contains("of a later release"), "{}", e.reason);
+            let e = openings.lendable(&[0; 32]).unwrap_err();
+            assert!(format!("{e:#}").contains("of a later release"), "{e:#}");
+            let listed = super::openings(dir.path()).unwrap();
+            assert!(listed.len() == 1 && listed[0].terms.is_none());
+            assert_eq!(files(dir.path()), before);
+        }
+    }
+
     /// A pinned proof that does not decode on the contract's curve is an
     /// error, and stays pinned; none pinned, or empty evidence, is none.
     #[test]

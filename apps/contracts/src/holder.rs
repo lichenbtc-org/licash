@@ -61,12 +61,14 @@ pub const AFTER_ASSERT: u32 = 140;
 const SPARE: u32 = 12;
 
 /// Refused unless a contract of graph `graph`, which `hub` quotes, opens
-/// under `trust`: one on BLS12-381 under the mock's alone.
+/// under `trust`: none of a graph of no curve, and one on BLS12-381 under
+/// the mock's alone.
 fn on_a_trusted_curve(
     hub: &str,
     graph: u32,
     trust: &licash_contract::opening::Trust,
 ) -> Result<()> {
+    licash_contract::suite(graph).with_context(|| format!("{hub}'s quote"))?;
     ensure!(
         graph != licash_contract::BLS12_381_GRAPH || trust.mock,
         "{hub} quotes a contract on BLS12-381, which opens under mock proofs alone"
@@ -1635,6 +1637,19 @@ mod tests {
 
     use super::*;
     use licash::amount::Msat;
+
+    #[test]
+    fn a_quote_of_a_graph_of_no_curve_is_refused() {
+        use licash::spend::ChainProfile;
+        let mock = crate::trust(ChainProfile::Core30DefaultRegtest).unwrap();
+        let signet = crate::trust(ChainProfile::Core30Signet).unwrap();
+        for trust in [mock, signet] {
+            for graph in [25, 27] {
+                let e = on_a_trusted_curve("hub", graph, &trust).unwrap_err();
+                assert!(format!("{e:#}").contains("of a later release"), "{e:#}");
+            }
+        }
+    }
 
     #[test]
     fn a_holder_opens_on_bls12_381_under_mock_proofs_alone() {

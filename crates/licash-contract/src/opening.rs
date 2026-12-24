@@ -1656,13 +1656,14 @@ impl Hub {
     }
 
     /// A new opening of `quote`, paying the hub's share to `payout`, a
-    /// script of its wallet.
-    pub fn new(quote: Quote, bounds: Bounds, payout: ScriptBuf) -> Self {
+    /// script of its wallet: refused of a graph of no curve ([`crate::suite`]).
+    pub fn new(quote: Quote, bounds: Bounds, payout: ScriptBuf) -> Result<Self> {
+        crate::suite(quote.graph.id)?;
         let mut secret = [0; 32];
         OsRng.fill_bytes(&mut secret);
         let mut hub = Self::with(&secret, quote, Some(bounds));
         hub.payout = Some(payout);
-        hub
+        Ok(hub)
     }
     /// The hub as a party of the terms: its keys and its payout script.
     fn party(&self) -> Result<licash::base::Party> {
@@ -2104,6 +2105,36 @@ pub mod testing {
 
     /// The notes the fixtures' holder funds her part of the contract with,
     /// 12 sat of the keyset's.
+    /// The same snapshot under its body `body`, its checksum redone.
+    pub fn rehashed(mut body: Vec<u8>) -> Vec<u8> {
+        let digest = lichen_btc::bitcoin::hashes::sha256::Hash::hash(&body).to_byte_array();
+        body.extend(digest);
+        body
+    }
+    /// Snapshot `bytes`, its quote `q` said to be of graph `graph`.
+    pub fn of_graph(bytes: &[u8], q: &Quote, graph: u32) -> Vec<u8> {
+        let written = |q: &Quote| {
+            let mut w = wire::Writer::default();
+            w.quote(q);
+            w.0
+        };
+        let (old, mut other) = (written(q), q.clone());
+        other.graph.id = graph;
+        let at = bytes.windows(old.len()).position(|w| w == old).unwrap();
+        let mut body = bytes[..bytes.len() - 32].to_vec();
+        body[at..at + old.len()].copy_from_slice(&written(&other));
+        rehashed(body)
+    }
+    /// The hub's snapshot `bytes`, of a mock contract, said to be of graph
+    /// `graph`: one of a later release, where `graph` is of no curve.
+    pub fn hub_of_graph(bytes: &[u8], graph: u32) -> Vec<u8> {
+        let ctx = Context {
+            tip: 1,
+            trust: Trust::mock(),
+        };
+        let hub = Hub::load(bytes, &ctx).unwrap();
+        of_graph(bytes, &hub.quote, graph)
+    }
     pub fn funded() -> wire::FundedNotes {
         let output = |n: u64| {
             let point = licash::crypto::generator_mul(&n.into());
@@ -2231,6 +2262,7 @@ pub mod testing {
 
 #[cfg(test)]
 mod tests {
+    use super::testing::{of_graph, rehashed};
     use super::*;
     use lichen_babe::Suite;
     use lichen_btc::bitcoin::{
@@ -3890,26 +3922,6 @@ mod tests {
         body[4..6].copy_from_slice(&format.to_be_bytes());
         rehashed(body)
     }
-    fn rehashed(mut body: Vec<u8>) -> Vec<u8> {
-        let digest = lichen_btc::bitcoin::hashes::sha256::Hash::hash(&body).to_byte_array();
-        body.extend(digest);
-        body
-    }
-    /// The same snapshot, its quote `q` said to be of graph `graph`.
-    fn of_graph(bytes: &[u8], q: &Quote, graph: u32) -> Vec<u8> {
-        let written = |q: &Quote| {
-            let mut w = wire::Writer::default();
-            w.quote(q);
-            w.0
-        };
-        let (old, mut other) = (written(q), q.clone());
-        other.graph.id = graph;
-        let at = bytes.windows(old.len()).position(|w| w == old).unwrap();
-        let mut body = bytes[..bytes.len() - 32].to_vec();
-        body[at..at + old.len()].copy_from_slice(&written(&other));
-        rehashed(body)
-    }
-
     /// A snapshot's format and its graph's curve agree, or nothing reads it.
     #[test]
     fn a_snapshot_of_another_curve_than_its_format_says_is_refused() {
@@ -4063,10 +4075,56 @@ mod tests {
                 funded: testing::funded(),
                 close: testing::close_at(licash::recovery::SIGNED_INPUTS_FROM),
             };
-            let e = Holder::with_id(start, id, &Context { tip: 1, trust })
-                .err()
-                .unwrap();
-            assert!(e.to_string().contains(why), "{graph}: {e}");
+            let again = Start {
+                setup: None,
+                seed: start.seed,
+                quote: start.quote.clone(),
+                checkpoint: start.checkpoint.clone(),
+                deposit: start.deposit,
+                coin: start.coin.clone(),
+                payout: start.payout.clone(),
+                wanted: start.wanted,
+                funded: testing::funded(),
+                close: testing::close_at(licash::recovery::SIGNED_INPUTS_FROM),
+            };
+            let ctx = Context { tip: 1, trust };
+            for e in [
+                Holder::with_id(start, id, &ctx).map(drop).err(),
+                Holder::start(again, &ctx).map(drop).err(),
+            ] {
+                let e = e.expect("a holder started");
+                assert!(e.to_string().contains(why), "{graph}: {e}");
+            }
+        }
+    }
+
+    /// A quote or Base of a graph of no curve makes no hub, no holder and
+    /// no statement, and panics nowhere.
+    #[test]
+    fn a_hub_and_a_statement_of_a_graph_of_no_curve_are_refused() {
+        let graph = licash::recovery::SIGNED_INPUTS_FROM;
+        let known = testing::base_at(&[graph as u8; 32], graph);
+        for later in [25, 27] {
+            let mut parts = known.parts().clone();
+            parts.graph.id = later;
+            let base = Base::new(parts).unwrap();
+            let bounds = Bounds {
+                lock: 2000,
+                response_window: 24,
+            };
+            for e in [
+                Hub::new(Quote::from_base(&base), bounds, wallet_script(6))
+                    .map(drop)
+                    .err(),
+                graph::kind(&base, true, None).map(drop).err(),
+                graph::kind(&base, false, None).map(drop).err(),
+                graph::kind(&base, false, Some(&development_key()))
+                    .map(drop)
+                    .err(),
+            ] {
+                let e = e.expect("taken of a later graph");
+                assert!(e.to_string().contains("of a later release"), "{e}");
+            }
         }
     }
 

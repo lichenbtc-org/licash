@@ -189,7 +189,8 @@ pub(crate) fn build_for(id: u32, seed: [u8; 32]) -> Opened {
                 .0,
             None,
         ),
-    );
+    )
+    .unwrap();
     let mut awaiting_instances = None;
     // true is the holder's effect; false is the hub's.
     let mut queue: VecDeque<_> = first.into_iter().map(|o| (true, o)).collect();

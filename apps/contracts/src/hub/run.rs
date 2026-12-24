@@ -401,7 +401,7 @@ impl Openings {
                     .opening_payout_script()
                     .await
                     .map_err(Refused::unavailable)?;
-                let hub = Hub::new(*quote, bounds, payout);
+                let hub = Hub::new(*quote, bounds, payout).map_err(Refused::bad)?;
                 let (hub, out) = stepped(&self.heavy, hub, Input::Message(message), ctx).await?;
                 self.reads(&hub).await?;
                 let out = self.keep(&id, out)?;
