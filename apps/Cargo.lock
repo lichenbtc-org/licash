@@ -4272,6 +4272,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sp1-verifier",
  "tempfile",
  "tokio",
  "tracing",
