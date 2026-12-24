@@ -9,10 +9,7 @@ use licash::{
     note::Keyset,
 };
 use lichen_babe::{
-    opening::Opened as ShareOpening,
-    reveal::LamportPub,
-    setup::{DIGITS, VALUES},
-    vsss::Dealing,
+    opening::Opened as ShareOpening, reveal::LamportPub, setup::VALUES, vsss::Dealing, Suite,
 };
 use lichen_btc::{
     adaptor::AdaptorSig,
@@ -375,11 +372,12 @@ impl<'a> Reader<'a> {
     }
     pub fn digits<T>(
         &mut self,
+        suite: Suite,
         size: usize,
         mut each: impl FnMut(&mut Self) -> Result<T>,
     ) -> Result<Vec<[T; VALUES]>> {
         let n = self.count(size * VALUES)?;
-        ensure!(n == DIGITS, "wrong digit count");
+        ensure!(n == suite.digits(), "wrong digit count");
         (0..n)
             .map(|_| {
                 let v: Vec<_> = (0..VALUES).map(|_| each(self)).collect::<Result<_>>()?;
@@ -387,9 +385,9 @@ impl<'a> Reader<'a> {
             })
             .collect()
     }
-    pub fn dealing(&mut self) -> Result<Dealing> {
+    pub fn dealing(&mut self, suite: Suite) -> Result<Dealing> {
         let n = self.count(VALUES * 4)?;
-        ensure!(n == DIGITS, "wrong dealing digit count");
+        ensure!(n == suite.digits(), "wrong dealing digit count");
         let commitments = (0..n)
             .map(|_| {
                 let values: Vec<Vec<ProjectivePoint>> = (0..VALUES)
@@ -455,26 +453,27 @@ impl<'a> Reader<'a> {
     /// that graph asks.
     pub fn hub_pub(&mut self, graph: u32) -> Result<HubPub> {
         let b_key = self.wots()?;
+        let suite = crate::suite(graph);
         let pi1 = match licash::recovery::pi1_wots(graph) {
             true => HubPi1::Wots(self.wots()?),
-            false => HubPi1::Lamport(LamportPub(self.digits(20, |r| r.array())?)),
+            false => HubPi1::Lamport(LamportPub(self.digits(suite, 20, |r| r.array())?)),
         };
         let p = HubPub {
             b_key,
             pi1,
-            adaptor: self.digits(32, |r| r.xonly())?,
+            adaptor: self.digits(suite, 32, |r| r.xonly())?,
         };
         p.check(graph)?;
         Ok(p)
     }
-    pub fn opened(&mut self) -> Result<Vec<ShareOpening>> {
+    pub fn opened(&mut self, suite: Suite) -> Result<Vec<ShareOpening>> {
         let n = self.count(40)?;
         (0..n)
             .map(|_| {
                 Ok(ShareOpening {
                     i: self.u32()?,
                     seed: self.array()?,
-                    shares: self.digits(32, |r| r.array())?,
+                    shares: self.digits(suite, 32, |r| r.array())?,
                 })
             })
             .collect()
@@ -536,6 +535,15 @@ impl<'a> Reader<'a> {
 
 // The common framing stays here; each message lists its fields in wire order.
 macro_rules! message {
+    ($name:ident, $w:ident, $s:ident, $r:ident, $suite:ident, $encode:block, $decode:block) => {
+        impl $name {
+            pub fn encode(&$s) -> Vec<u8> { let mut $w = Writer::default(); $encode; $w.0 }
+            /// `suite` is the contract's.
+            pub fn decode(bytes: &[u8], $suite: Suite) -> Result<Self> {
+                let mut $r = Reader(bytes); let value = $decode; $r.end()?; Ok(value)
+            }
+        }
+    };
     ($name:ident, $w:ident, $s:ident, $r:ident, $encode:block, $decode:block) => {
         impl $name {
             pub fn encode(&$s) -> Vec<u8> { let mut $w = Writer::default(); $encode; $w.0 }
@@ -603,6 +611,7 @@ message!(
     w,
     self,
     r,
+    suite,
     {
         w.party(&self.party);
         w.bytes(&self.claim_key.serialize());
@@ -654,7 +663,8 @@ message!(
         let setup = match r.0.len() {
             0 => None,
             OWN_KEY_BYTES => {
-                let key = lichen_babe::sp1::Key::from_verified_setup(r.take(OWN_KEY_BYTES)?)?;
+                let key =
+                    lichen_babe::sp1::Key::from_verified_setup(suite, r.take(OWN_KEY_BYTES)?)?;
                 ensure!(mock == 0, "a key of her own under mock trust");
                 ensure!(
                     key.digest() != lichen_babe::sp1::setup_digest(),
@@ -711,6 +721,7 @@ message!(
     w,
     self,
     r,
+    suite,
     {
         w.holder_pub(&self.holder);
         w.hashes(&self.commitments);
@@ -720,7 +731,7 @@ message!(
         Self {
             holder: r.holder_pub()?,
             commitments: r.hashes()?,
-            dealing: r.dealing()?,
+            dealing: r.dealing(suite)?,
         }
     }
 );
@@ -757,12 +768,13 @@ message!(
     w,
     self,
     r,
+    suite,
     {
         w.opened(&self.opened);
     },
     {
         Self {
-            opened: r.opened()?,
+            opened: r.opened(suite)?,
         }
     }
 );
@@ -801,6 +813,7 @@ message!(
     w,
     self,
     r,
+    suite,
     {
         w.tx(&self.funding);
         w.count(self.prevouts.len());
@@ -818,7 +831,7 @@ message!(
             funding,
             prevouts,
             sigs: r.sigs()?,
-            presigs: r.digits(97, |r| r.adaptor_sig())?,
+            presigs: r.digits(suite, 97, |r| r.adaptor_sig())?,
         }
     }
 );
@@ -1068,20 +1081,20 @@ pub(crate) mod tests {
     fn an_open_carries_her_keys_her_funded_notes_and_her_close_and_reads_back_whole() {
         let open = fixed_open();
         let encoded = open.encode();
-        assert_eq!(Open::decode(&encoded).unwrap(), open);
+        assert_eq!(Open::decode(&encoded, Suite::Bn254).unwrap(), open);
         // Cut anywhere in the keys, the notes or the close, or extended:
         // no Open.
         for cut in [1, 8, 9, 20, 73, 150] {
             assert!(
-                Open::decode(&encoded[..encoded.len() - cut]).is_err(),
+                Open::decode(&encoded[..encoded.len() - cut], Suite::Bn254).is_err(),
                 "{cut}"
             );
         }
-        assert!(Open::decode(&[encoded.as_slice(), &[0]].concat()).is_err());
+        assert!(Open::decode(&[encoded.as_slice(), &[0]].concat(), Suite::Bn254).is_err());
         // No funded notes at all.
         let mut empty = open.clone();
         empty.funded.outputs.clear();
-        assert!(Open::decode(&empty.encode()).is_err());
+        assert!(Open::decode(&empty.encode(), Suite::Bn254).is_err());
     }
 
     /// The first two messages of an opening, her Open and the hub's
@@ -1135,7 +1148,7 @@ pub(crate) mod tests {
         let first: Vec<u8> = bytes[k0..k1].to_vec();
         bytes.copy_within(k1..k1 + 32, k0);
         bytes[k1..k1 + 32].copy_from_slice(&first);
-        Arc::new(lichen_babe::sp1::Key::from_verified_setup(&bytes).unwrap())
+        Arc::new(lichen_babe::sp1::Key::from_verified_setup(Suite::Bn254, &bytes).unwrap())
     }
 
     /// Her own key rides last on her Open, whole or not at all: SP1's own
@@ -1181,21 +1194,21 @@ pub(crate) mod tests {
         let encoded = own.encode();
         assert_eq!(encoded.len(), public.len() + OWN_KEY_BYTES);
         assert_eq!(encoded[..public.len()], public[..]);
-        assert_eq!(Open::decode(&encoded).unwrap(), own);
-        assert_ne!(Open::decode(&encoded).unwrap(), open);
+        assert_eq!(Open::decode(&encoded, Suite::Bn254).unwrap(), own);
+        assert_ne!(Open::decode(&encoded, Suite::Bn254).unwrap(), open);
         // A key cut short, or one byte more.
-        assert!(Open::decode(&encoded[..encoded.len() - 1]).is_err());
-        assert!(Open::decode(&[encoded.as_slice(), &[0]].concat()).is_err());
+        assert!(Open::decode(&encoded[..encoded.len() - 1], Suite::Bn254).is_err());
+        assert!(Open::decode(&[encoded.as_slice(), &[0]].concat(), Suite::Bn254).is_err());
         // SP1's own key, as hers.
         let sp1 = [public.as_slice(), &sp1_verifier::GROTH16_VK_BYTES[..]].concat();
-        let e = Open::decode(&sp1).unwrap_err();
+        let e = Open::decode(&sp1, Suite::Bn254).unwrap_err();
         assert!(e.to_string().contains("SP1's public key"), "{e}");
         // Under mock trust.
         let mock = Open {
             mock: true,
             ..own.clone()
         };
-        let e = Open::decode(&mock.encode()).unwrap_err();
+        let e = Open::decode(&mock.encode(), Suite::Bn254).unwrap_err();
         assert!(e.to_string().contains("mock"), "{e}");
     }
 }

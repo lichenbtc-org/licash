@@ -1280,7 +1280,8 @@ impl Holder {
             self.kept.as_ref().is_some_and(|k| k.contains(&i)),
             "instance not kept"
         );
-        let built = Instance::from_bytes(bytes).context("not an instance")?;
+        let suite = crate::suite(self.quote.graph.id);
+        let built = Instance::from_bytes(suite, bytes).context("not an instance")?;
         self.check_committed(i, &built)
     }
     fn check_committed(&self, i: u32, built: &Instance) -> Result<()> {
@@ -1288,7 +1289,7 @@ impl Holder {
         let k = (i as usize).wrapping_sub(1);
         ensure!(
             committed.commitments.get(k) == Some(&built.commitment())
-                && self.hmsg.get(k) == Some(&built.hmsg),
+                && self.hmsg.get(k) == Some(&built.hmsg()),
             "instance {i} is not the one she committed to"
         );
         Ok(())
@@ -1417,7 +1418,7 @@ impl Holder {
                                     Spot::Here(check) => {
                                         let at = check as usize % pairs.len();
                                         let own = garbler.instance(at as u32 + 1);
-                                        (at, (own.commitment(), own.hmsg))
+                                        (at, (own.commitment(), own.hmsg()))
                                     }
                                     Spot::Built(number, bytes) => {
                                         ensure!(
@@ -1425,9 +1426,10 @@ impl Holder {
                                             "a check at instance {number} of {}",
                                             pairs.len()
                                         );
-                                        let own = Instance::from_bytes(bytes)
+                                        let suite = crate::suite(self.quote.graph.id);
+                                        let own = Instance::from_bytes(suite, bytes)
                                             .context("not an instance")?;
-                                        (number as usize - 1, (own.commitment(), own.hmsg))
+                                        (number as usize - 1, (own.commitment(), own.hmsg()))
                                     }
                                 };
                                 if pairs[at] != own {
@@ -1440,7 +1442,7 @@ impl Holder {
                             }
                             None => par(r.instances as usize, |i| {
                                 let inst = garbler.instance(i as u32 + 1);
-                                (inst.commitment(), inst.hmsg)
+                                (inst.commitment(), inst.hmsg())
                             }),
                         };
                         let commit = wire::Commit {
@@ -1465,7 +1467,8 @@ impl Holder {
                         self.kept = Some(k);
                     }
                     Kind::Offer => {
-                        let o = wire::Offer::decode(&m.body)?;
+                        let suite = crate::suite(self.quote.graph.id);
+                        let o = wire::Offer::decode(&m.body, suite)?;
                         if let Some(previous) = &self.offer {
                             ensure!(*previous == o, "another offer");
                             return self.pending();
@@ -1860,7 +1863,7 @@ impl Hub {
                 ensure!(self.id.is_none_or(|id| id == m.id), "another opening");
                 match m.kind {
                     Kind::Open => {
-                        let o = wire::Open::decode(&m.body)?;
+                        let o = wire::Open::decode(&m.body, crate::suite(self.quote.graph.id))?;
                         same_kind(o.mock, ctx)?;
                         if let Some(previous) = &self.open {
                             ensure!(*previous == o, "another Open");
@@ -1885,7 +1888,8 @@ impl Hub {
                         self.base = Some(b);
                     }
                     Kind::Commit => {
-                        let c = wire::Commit::decode(&m.body)?;
+                        let suite = crate::suite(self.quote.graph.id);
+                        let c = wire::Commit::decode(&m.body, suite)?;
                         if let Some(previous) = &self.commit {
                             ensure!(*previous == c, "another commitment for this opening");
                             return self.pending();
@@ -1923,7 +1927,8 @@ impl Hub {
                         announce_choice = true;
                     }
                     Kind::Opened => {
-                        let o = wire::Opened::decode(&m.body)?;
+                        let suite = crate::suite(self.quote.graph.id);
+                        let o = wire::Opened::decode(&m.body, suite)?;
                         if let Some(previous) = &self.opened {
                             ensure!(*previous == o, "another opened set");
                             return if self.phase() == HubPhase::Chosen {
@@ -1959,14 +1964,15 @@ impl Hub {
                             self.kept.as_ref().is_some_and(|k| k.contains(&inst.i)),
                             "instance not kept"
                         );
+                        let suite = crate::suite(self.quote.graph.id);
                         let parsed =
-                            Instance::from_bytes(&inst.bytes).context("invalid instance")?;
+                            Instance::from_bytes(suite, &inst.bytes).context("invalid instance")?;
                         ensure!(
                             parsed.commitment()
                                 == self.commit.as_ref().unwrap().commitments[inst.i as usize - 1],
                             "instance differs from commitment"
                         );
-                        self.received.insert(inst.i, parsed.hmsg);
+                        self.received.insert(inst.i, parsed.hmsg());
                         keep = Some(Out::Keep {
                             i: inst.i,
                             bytes: inst.bytes,
@@ -2220,6 +2226,7 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lichen_babe::Suite;
     use lichen_btc::bitcoin::{
         absolute, key::TapTweak, secp256k1::SECP256K1, transaction, Amount, TxIn, Witness,
     };
@@ -2953,9 +2960,15 @@ mod tests {
         // Her payout script is not what she named, and the open survives the
         // wire.
         assert_ne!(open.party.payout_spk, close);
-        assert_eq!(wire::Open::decode(&open.encode()).unwrap(), open);
+        assert_eq!(
+            wire::Open::decode(&open.encode(), Suite::Bn254).unwrap(),
+            open
+        );
         for cut in [1, 9, 33] {
-            assert!(wire::Open::decode(&open.encode()[..open.encode().len() - cut]).is_err());
+            assert!(
+                wire::Open::decode(&open.encode()[..open.encode().len() - cut], Suite::Bn254)
+                    .is_err()
+            );
         }
 
         // The default pays her reserve to the script she named, the hub its
@@ -3368,7 +3381,7 @@ mod tests {
             .body;
         let unbound = wire::Open {
             request_keys: [0; 32],
-            ..wire::Open::decode(&open).unwrap()
+            ..wire::Open::decode(&open, Suite::Bn254).unwrap()
         };
         let mut fresh = Hub::with(&[2; 32], q, Some(bounds));
         fresh.payout = Some(wallet_script(6));
@@ -3393,7 +3406,7 @@ mod tests {
             .body;
         let swapped = wire::Commit {
             holder: HolderKeys::derive(&[8; 32], &id).public(),
-            ..wire::Commit::decode(&body).unwrap()
+            ..wire::Commit::decode(&body, Suite::Bn254).unwrap()
         };
         let mut other = Hub::load(&h.to_bytes(), &ctx).unwrap();
         let error = other
@@ -3502,8 +3515,11 @@ mod tests {
             let bytes = a.instance(i).unwrap();
             // Even if a malformed circuit was committed before the choice,
             // keeping it must fail before any funding signature leaves.
-            let mut bad = Instance::from_bytes(&bytes).unwrap();
-            bad.gc.ands.pop();
+            let mut bad = Instance::from_bytes(Suite::Bn254, &bytes).unwrap();
+            let Instance::Bn254(inner) = &mut bad else {
+                unreachable!()
+            };
+            inner.gc.ands.pop();
             let mut adversarial = Hub::load(&h.to_bytes(), &ctx).unwrap();
             adversarial.commit.as_mut().unwrap().commitments[i as usize - 1] = bad.commitment();
             let before = adversarial.to_bytes();
@@ -3879,7 +3895,10 @@ mod tests {
         // The hub responds and asserts under its Winternitz key.
         let response = ho.respond(&h.keys, 1024).unwrap();
         assert_eq!(crate::graph::responded(&ho.base, &response).unwrap(), 1024);
-        let proof = lichen_babe::statement::mock_prove(&journal(&ao.base));
+        let proof = lichen_babe::statement::mock_prove(
+            crate::suite(ao.base.parts().graph.id),
+            &journal(&ao.base),
+        );
         let asserted = ho.assert(&h.keys, &proof).unwrap();
         let assertion = ao.assertion(&asserted).unwrap();
         assert!(assertion.preimages.is_empty() && assertion.wots.is_some());
@@ -4164,7 +4183,10 @@ mod tests {
             lichen_contract::payout::Word::new(1024)
         );
         assert_eq!(crate::graph::responded(&ho.base, &response).unwrap(), 1024);
-        let proof = lichen_babe::statement::mock_prove(&journal(&ao.base));
+        let proof = lichen_babe::statement::mock_prove(
+            crate::suite(ao.base.parts().graph.id),
+            &journal(&ao.base),
+        );
         let asserted = ho.assert(&h.keys, &proof).unwrap();
         // No π2 and π3 on chain: she checks with the ones the hub shows.
         let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(&proof);
@@ -4180,7 +4202,7 @@ mod tests {
         let r = &ao.base.parts().recipe;
         let unbound = |seed: [u8; 32]| {
             lichen_babe::vsss::deal(
-                lichen_babe::setup::DIGITS,
+                crate::suite(ao.base.parts().graph.id).digits(),
                 (r.instances - r.kept) as usize,
                 &mut <rand_chacha::ChaCha20Rng as rand_core::SeedableRng>::from_seed(seed),
             )
@@ -4227,19 +4249,28 @@ mod tests {
             .unwrap()
             .is_some());
         // Of another π1 than the block's: none.
-        let other = lichen_babe::statement::mock_prove(b"another statement");
+        let other = lichen_babe::statement::mock_prove(
+            crate::suite(ao.base.parts().graph.id),
+            b"another statement",
+        );
         assert!(ho
             .answer(&mined, Some(other), &challenged, *i, bytes)
             .unwrap()
             .is_none());
-        let mut bad = Instance::from_bytes(bytes).unwrap();
-        bad.gc.ands.pop();
+        let mut bad = Instance::from_bytes(Suite::Bn254, bytes).unwrap();
+        let Instance::Bn254(inner) = &mut bad else {
+            unreachable!()
+        };
+        inner.gc.ands.pop();
         assert!(ho
             .answer(&asserted, None, &challenge, *i, &bad.to_bytes())
             .unwrap()
             .is_none());
-        let mut bad = Instance::from_bytes(bytes).unwrap();
-        bad.hmsg[0] ^= 1;
+        let mut bad = Instance::from_bytes(Suite::Bn254, bytes).unwrap();
+        let Instance::Bn254(inner) = &mut bad else {
+            unreachable!()
+        };
+        inner.hmsg[0] ^= 1;
         assert!(ho
             .answer(&asserted, None, &challenge, *i, &bad.to_bytes())
             .unwrap()

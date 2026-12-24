@@ -1029,22 +1029,21 @@ mod tests {
 
     #[test]
     fn signet_proofs_answer_sp1s_key_for_the_hub_statement() {
-        use lichen_babe::statement::Kind;
+        use lichen_babe::statement::{Kind, Statement};
+        use lichen_babe::Suite;
         let journal = [5; 68];
+        let of = |kind: &Kind| match kind.statement(&journal) {
+            Statement::Bn254(s) => (s.public, s.vk),
+            Statement::Bls12_381(_) => panic!("SP1's public key is a BN254 one"),
+        };
         let trusted = trust(ChainProfile::Core30Signet).unwrap();
         assert_eq!(trusted.setup, lichen_babe::sp1::setup_digest());
         let statement = Kind::Sp1(trusted.program);
         let pinned = Kind::Sp1(SIGNET);
-        assert_eq!(
-            statement.public_inputs(&journal),
-            pinned.public_inputs(&journal)
-        );
-        assert_eq!(statement.verifying_key(), pinned.verifying_key());
-        assert_ne!(statement.verifying_key(), Kind::Mock.verifying_key());
+        assert_eq!(of(&statement).0, of(&pinned).0);
+        assert_eq!(of(&statement).1, of(&pinned).1);
+        assert_ne!(of(&statement).1, of(&Kind::Mock(Suite::Bn254)).1);
         let another = Kind::Sp1([9; 32]);
-        assert_ne!(
-            statement.public_inputs(&journal),
-            another.public_inputs(&journal)
-        );
+        assert_ne!(of(&statement).0, of(&another).0);
     }
 }

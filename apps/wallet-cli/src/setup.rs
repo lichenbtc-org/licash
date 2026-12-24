@@ -41,7 +41,8 @@ pub enum SetupCommand {
 pub fn key_of(dir: &Path) -> anyhow::Result<Arc<Key>> {
     let path = dir.join("groth16_vk.bin");
     let bytes = std::fs::read(&path).with_context(|| format!("{}: not read", path.display()))?;
-    let key = Key::from_verified_setup(&bytes).with_context(|| format!("{}", path.display()))?;
+    let key =
+        licash_contracts::setup::key(&bytes).with_context(|| format!("{}", path.display()))?;
     Ok(Arc::new(key))
 }
 

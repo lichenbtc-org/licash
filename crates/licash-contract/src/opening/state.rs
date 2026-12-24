@@ -246,12 +246,12 @@ impl Holder {
     pub fn deadlines(bytes: &[u8]) -> Result<Deadlines> {
         let (mut r, _, _) = read(bytes, 0)?;
         r.take(32)?;
-        let publication_window = r.quote()?.graph.publication_window;
+        let graph = r.quote()?.graph;
         r.blob()?;
-        let open = wire::Open::decode(r.blob()?)?;
+        let open = wire::Open::decode(r.blob()?, crate::suite(graph.id))?;
         Ok(Deadlines {
             request_height: open.wanted.request_height,
-            publication_window,
+            publication_window: graph.publication_window,
         })
     }
 
@@ -313,16 +313,17 @@ impl Holder {
         let id = r.array()?;
         let quote = r.quote()?;
         let checkpoint = Checkpoint::from_bytes(r.blob()?)?;
-        let open = wire::Open::decode(r.blob()?)?;
+        let suite = crate::suite(quote.graph.id);
+        let open = wire::Open::decode(r.blob()?, suite)?;
         keyed(format, Some(&open))?;
         let terms = get(&mut r, wire::Terms::decode)?;
         let commit = match compact {
             true => get(&mut r, commit_missing_dealing)?,
-            false => get(&mut r, wire::Commit::decode)?,
+            false => get(&mut r, |b| wire::Commit::decode(b, suite))?,
         };
         let hmsg = r.hashes()?;
         let kept = get(&mut r, |b| Ok(wire::Choose::decode(b)?.kept))?;
-        let offer = get(&mut r, wire::Offer::decode)?;
+        let offer = get(&mut r, |b| wire::Offer::decode(b, suite))?;
         let consent = get(&mut r, wire::Consent::decode)?;
         let signed = get(&mut r, tx)?;
         let funded = get(&mut r, tx)?;
@@ -510,12 +511,13 @@ impl Hub {
             .context("unknown hub phase")?;
         let secret = r.array()?;
         let quote = r.quote()?;
+        let suite = crate::suite(quote.graph.id);
         let mut h = Self::with(&secret, quote, None);
         h.id = get(&mut r, |b| Ok(b.try_into()?))?;
-        h.open = get(&mut r, wire::Open::decode)?;
+        h.open = get(&mut r, |b| wire::Open::decode(b, suite))?;
         keyed(format, h.open.as_ref())?;
         h.base = get(&mut r, |b| Ok(Base::from_bytes(b)?))?;
-        h.commit = get(&mut r, wire::Commit::decode)?;
+        h.commit = get(&mut r, |b| wire::Commit::decode(b, suite))?;
         h.kept = get(&mut r, |b| Ok(wire::Choose::decode(b)?.kept))?;
         h.draft = get(&mut r, |b| {
             let mut r = Reader(b);
@@ -523,7 +525,7 @@ impl Hub {
             r.end()?;
             Ok(out)
         })?;
-        h.opened = get(&mut r, wire::Opened::decode)?;
+        h.opened = get(&mut r, |b| wire::Opened::decode(b, suite))?;
         let n = r.count(36)?;
         for _ in 0..n {
             let i = r.u32()?;
@@ -541,7 +543,7 @@ impl Hub {
             r.end()?;
             Ok((tx, prevouts))
         })?;
-        h.offer = get(&mut r, wire::Offer::decode)?;
+        h.offer = get(&mut r, |b| wire::Offer::decode(b, suite))?;
         h.consent = get(&mut r, wire::Consent::decode)?;
         h.signed = get(&mut r, tx)?;
         h.funded = get(&mut r, tx)?;
@@ -707,9 +709,9 @@ impl Hub {
             .get(phase as usize)
             .context("unknown hub phase")?;
         r.take(32)?;
-        r.quote()?;
+        let suite = crate::suite(r.quote()?.graph.id);
         let id = get(&mut r, |b| Ok(b.try_into()?))?.context("no opening ID")?;
-        let open = get(&mut r, wire::Open::decode)?.context("no Open")?;
+        let open = get(&mut r, |b| wire::Open::decode(b, suite))?.context("no Open")?;
         keyed(format, Some(&open))?;
         let base = get(&mut r, |b| Ok(Base::from_bytes(b)?))?.context("no Base")?;
         // Commit, Choose, the draft and Opened.

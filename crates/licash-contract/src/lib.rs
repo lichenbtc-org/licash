@@ -18,6 +18,17 @@ pub mod opening;
 pub mod reserve;
 pub mod wire;
 
+use lichen_babe::Suite;
+
 /// The most instances a holder garbles for an opening: what the hub may
 /// ask of her, as each costs her a garbling (and the kept ones an upload).
 pub const MAX_INSTANCES: u16 = 128;
+
+/// The curve a contract of a graph of id `graph` runs its BABE on: its
+/// statement's, its π1 key's and its instances'. The graph's id is what a
+/// contract commits to that tells (its Base's
+/// [`graph_version`](licash::base::Recipe::graph_version) is one for all of
+/// them), and every graph's is BN254.
+pub fn suite(_graph: u32) -> Suite {
+    Suite::Bn254
+}

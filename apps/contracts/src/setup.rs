@@ -13,7 +13,16 @@
 //! key, holds it ready: GET [`SETUP`] says how far it got ([`Status`]). She
 //! then opens contracts under it, the fee more.
 
+use lichen_babe::sp1::Key;
 use serde::{Deserialize, Serialize};
+
+/// The key of a setup, of its `groth16_vk.bin`. Its files record no curve,
+/// and no contract is in hand where they are read: every setup is of the
+/// curve of the first graph Licash builds.
+pub fn key(vk: &[u8]) -> anyhow::Result<Key> {
+    let graph = licash::recovery::PI1_ALONE_FROM;
+    Key::from_verified_setup(licash_contract::suite(graph), vk)
+}
 
 /// GET: the [`Status`] of the setup `digest` (hex) at the hub.
 pub const SETUP: &str = "/v1/contracts/setups/{digest}";

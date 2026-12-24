@@ -1098,8 +1098,8 @@ impl Setups {
             if field("image_id")? != program {
                 bail!("a test proof of another program");
             }
-            let seal = lichen_babe::statement::proof_from_seal(&field("seal")?)?;
             let kind = lichen_babe::statement::Kind::Sp1Own(*program, Arc::new(key));
+            let seal = lichen_babe::statement::proof_from_seal(kind.suite(), &field("seal")?)?;
             if !kind.verify(&field("journal")?, &seal) {
                 bail!("a proof under its keys does not verify under its key");
             }
@@ -1226,7 +1226,7 @@ fn held(dir: &Path) -> std::io::Result<Vec<Part>> {
 /// The key a check derived, at `keys`.
 fn key_at_keys(keys: &Path) -> Result<Key> {
     let bytes = std::fs::read(keys.join("groth16_vk.bin")).context("no verifying key derived")?;
-    Key::from_verified_setup(&bytes)
+    crate::setup::key(&bytes)
 }
 
 /// The key of the setup installed at `dir`.

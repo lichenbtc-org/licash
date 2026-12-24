@@ -351,7 +351,10 @@ async fn lifecycle_of(saved: &crate::testing::Opened, amount: u32, answer: bool,
     let ho = hub.signed().unwrap();
     let response = ho.respond(hub.keys(), amount).unwrap();
     let contest = o.contest(&w.keys).unwrap();
-    let proof = lichen_babe::statement::mock_prove(&licash_contract::graph::journal(&o.base));
+    let proof = lichen_babe::statement::mock_prove(
+        lichen_babe::Suite::Bn254,
+        &licash_contract::graph::journal(&o.base),
+    );
     let assertion = ho.assert(hub.keys(), &proof).unwrap();
     chain.mine(Some(response.clone()));
     // She contested: only a contested response is proven.
@@ -794,7 +797,10 @@ async fn an_assertion_a_reorganization_puts_below_her_scan_is_found() {
     let ho = w.hub.signed().unwrap();
     let response = ho.respond(w.hub.keys(), 4096).unwrap();
     let contest = o.contest(&w.keys).unwrap();
-    let proof = lichen_babe::statement::mock_prove(&licash_contract::graph::journal(&o.base));
+    let proof = lichen_babe::statement::mock_prove(
+        lichen_babe::Suite::Bn254,
+        &licash_contract::graph::journal(&o.base),
+    );
     let assertion = ho.assert(w.hub.keys(), &proof).unwrap();
     w.chain.mine(Some(response.clone()));
     w.chain.mine(Some(contest.clone()));
@@ -845,7 +851,10 @@ async fn the_hub_pays_success(amount: u32, fee: u64) -> (World, Recovery, Option
     let ho = w.hub.signed().unwrap();
     let response = ho.respond(w.hub.keys(), amount).unwrap();
     let contest = o.contest(&w.keys).unwrap();
-    let proof = lichen_babe::statement::mock_prove(&licash_contract::graph::journal(&o.base));
+    let proof = lichen_babe::statement::mock_prove(
+        lichen_babe::Suite::Bn254,
+        &licash_contract::graph::journal(&o.base),
+    );
     let assertion = ho.assert(w.hub.keys(), &proof).unwrap();
     let mut p = w.p();
     p.output[1].value = Amount::from_sat(fee);
@@ -1509,7 +1518,10 @@ fn a_dispute_is_made_of_transactions_of_known_size() {
     let (o, keys) = signed();
     let w = World::new();
     let ho = w.hub.signed().unwrap();
-    let proof = lichen_babe::statement::mock_prove(&licash_contract::graph::journal(&o.base));
+    let proof = lichen_babe::statement::mock_prove(
+        lichen_babe::Suite::Bn254,
+        &licash_contract::graph::journal(&o.base),
+    );
     let r = o.request(&keys, 4096, &[22; 32]).unwrap();
     let respond = ho.respond(w.hub.keys(), 2048).unwrap();
     let contest = o.contest(&keys).unwrap();
@@ -1613,20 +1625,23 @@ fn an_assertion_of_pi1_alone_is_checked_with_the_pi2_and_pi3_the_hub_shows() {
     let asserted = |saved: &crate::testing::Opened| {
         let (o, keys) = signed_of(saved);
         let hub = Hub::load(&saved.hub, &ctx).unwrap();
-        let proof = lichen_babe::statement::mock_prove(&licash_contract::graph::journal(&o.base));
+        let proof = lichen_babe::statement::mock_prove(
+            lichen_babe::Suite::Bn254,
+            &licash_contract::graph::journal(&o.base),
+        );
         let assertion = hub.signed().unwrap().assert(hub.keys(), &proof).unwrap();
         (o, keys, proof, assertion)
     };
     let (o, keys, proof, alone) = asserted(crate::testing::opened());
     let args = licash_contract::graph::link_args(&alone);
-    assert_eq!(args.len(), lichen_babe::setup::DIGITS);
+    assert_eq!(args.len(), lichen_babe::Suite::Bn254.digits());
     assert!(args.iter().all(|a| a.len() == 20));
     // No proof on chain; the hub's π2 and π3 prove, another proof's don't.
     let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(&proof);
     assert!(o
         .verify_assertion_with(&alone, &[pi2, pi3].concat())
         .unwrap());
-    let other = lichen_babe::statement::mock_prove(b"another statement");
+    let other = lichen_babe::statement::mock_prove(lichen_babe::Suite::Bn254, b"another statement");
     let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(&other);
     assert!(!o
         .verify_assertion_with(&alone, &[pi2.clone(), pi3].concat())
@@ -1755,7 +1770,10 @@ fn exits_weighed(saved: &crate::testing::Opened) {
     let hub = Hub::load(&saved.hub, &ctx).unwrap();
     let ho = hub.signed().unwrap();
     assert_eq!(o.carrier(), licash_statement::Carrier::Leaf);
-    let proof = lichen_babe::statement::mock_prove(&licash_contract::graph::journal(&o.base));
+    let proof = lichen_babe::statement::mock_prove(
+        lichen_babe::Suite::Bn254,
+        &licash_contract::graph::journal(&o.base),
+    );
     let fee = |name: &str| {
         let p = presign(&o.set, name).unwrap();
         let coin = TxOut {

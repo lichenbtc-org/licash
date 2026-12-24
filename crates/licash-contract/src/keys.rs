@@ -17,7 +17,6 @@
 
 use licash::crypto::tagged_hash;
 use lichen_babe::reveal::{AdaptorKeys, LamportKey, WotsKey};
-use lichen_babe::setup::DIGITS;
 use lichen_btc::bitcoin::key::Keypair;
 use lichen_btc::bitcoin::secp256k1::XOnlyPublicKey;
 use lichen_btc::keys::{xonly, Seed};
@@ -137,15 +136,16 @@ impl HubKeys {
     pub fn for_graph(secret: &[u8; 32], graph: u32) -> Self {
         let root = Seed::new(tagged_hash("licash/contract/hub", &[&[DERIVATION], secret]));
         let prover = root.child("prover");
+        let suite = crate::suite(graph);
         let pi1 = match licash::recovery::pi1_wots(graph) {
-            true => Pi1Key::Wots(WotsKey::new(&prover.child("pi1-wots"))),
-            false => Pi1Key::Lamport(LamportKey::new(&prover, DIGITS)),
+            true => Pi1Key::Wots(WotsKey::new(suite, &prover.child("pi1-wots"))),
+            false => Pi1Key::Lamport(LamportKey::new(&prover, suite.digits())),
         };
         Self {
             party: PartyKeys::from_seed(Role::Hub, root.child("party")),
             b: WotsSecret::from_entropy(WotsParams::for_bytes(4), root.derive_bytes("b")),
             pi1,
-            adaptor: AdaptorKeys::new(&prover, DIGITS),
+            adaptor: AdaptorKeys::new(&prover, suite.digits()),
         }
     }
 

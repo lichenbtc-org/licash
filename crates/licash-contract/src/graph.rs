@@ -38,16 +38,15 @@
 //! holder garbles for it as soon as she has Base.
 
 use anyhow::{bail, ensure, Context, Result};
-use ark_bn254::Bn254;
-use ark_groth16::Proof;
 use licash::base::{Base, GraphTerms, Parts, Party};
 use licash_statement::{script_digit, JOURNAL_LEN, SLOT_VOUT};
 use lichen_babe::graph::{link_leaf, verify_drop, Front, FrontLink, Graph, Payout, Pi1, Tail};
 use lichen_babe::reveal::{
     complete, read_wots, reveal_args, reveal_args_wots, wots_digits, LamportPub, Preimage,
 };
-use lichen_babe::setup::{Hash, Secret, DIGITS, VALUES};
-use lichen_babe::statement::Kind;
+use lichen_babe::setup::{Hash, Secret, VALUES};
+use lichen_babe::statement::{Kind, Proof};
+use lichen_babe::Suite;
 use lichen_btc::adaptor::AdaptorSig;
 use lichen_btc::bitcoin::key::Keypair;
 use lichen_btc::bitcoin::opcodes::all::OP_CHECKSIG;
@@ -165,17 +164,19 @@ impl HubPub {
     /// graph of id `graph` verifies ([`licash::recovery::pi1_wots`]).
     pub fn check(&self, graph: u32) -> Result<()> {
         wots_of(&self.b_key, 4, "a key for b′")?;
+        let suite = crate::suite(graph);
         ensure!(
-            self.adaptor.len() == DIGITS,
+            self.adaptor.len() == suite.digits(),
             "an adaptor key set per digit of π1"
         );
         match (&self.pi1, licash::recovery::pi1_wots(graph)) {
             (HubPi1::Lamport(key), false) => {
-                ensure!(key.0.len() == DIGITS, "a Lamport key set per digit of π1")
+                ensure!(
+                    key.0.len() == suite.digits(),
+                    "a Lamport key set per digit of π1"
+                )
             }
-            (HubPi1::Wots(key), true) => {
-                wots_of(key, lichen_babe::reveal::WOTS_BYTES, "a key for π1")?
-            }
+            (HubPi1::Wots(key), true) => wots_of(key, suite.wots_bytes(), "a key for π1")?,
             (HubPi1::Lamport(_), true) => {
                 bail!("a Lamport key for π1 in a graph of id {graph}, which asks a Winternitz one")
             }
@@ -196,7 +197,7 @@ impl HubPub {
 pub fn kind(base: &Base, mock: bool, own: Option<&Arc<lichen_babe::sp1::Key>>) -> Result<Kind> {
     if mock {
         ensure!(own.is_none(), "a key of her own under mock trust");
-        return Ok(Kind::Mock);
+        return Ok(Kind::Mock(crate::suite(base.parts().graph.id)));
     }
     let r = &base.parts().recipe;
     match own {
@@ -809,6 +810,7 @@ impl HubProves {
     /// What `assert` put on chain.
     pub fn assertion(&self, assert: &Transaction) -> Result<Assertion> {
         let args = link_args(assert);
+        let suite = crate::suite(self.spec.terms.id);
         let lamport = match &self.graph.tail.pi1 {
             Pi1::Lamport(key) => key,
             // Read as the script does, a digit re-encoded as itself.
@@ -816,6 +818,7 @@ impl HubProves {
                 let sig = read_wots(pk, &args).context("assert's π1 signature")?;
                 let digits = wots_digits(&sig);
                 return Ok(Assertion {
+                    suite,
                     bits: bits_of(&digits),
                     digits,
                     preimages: vec![],
@@ -823,7 +826,7 @@ impl HubProves {
                 });
             }
         };
-        let signed = Graph::read_assert(&args).context("assert's arguments")?;
+        let signed = Graph::read_assert(suite, &args).context("assert's arguments")?;
         let preimages: Vec<Preimage> = signed
             .iter()
             .map(|a| a[..].try_into().context("a preimage's length"))
@@ -835,6 +838,7 @@ impl HubProves {
             .collect::<Result<_>>()?;
         let bits = bits_of(&digits);
         Ok(Assertion {
+            suite,
             digits,
             bits,
             preimages,
@@ -907,6 +911,8 @@ fn bits_of(digits: &[u8]) -> Vec<bool> {
 /// a Winternitz one, as the script read it). π2 and π3 are not on chain: the
 /// hub hands them over.
 pub struct Assertion {
+    /// The contract's, which π2 and π3 are read by.
+    pub suite: Suite,
     pub digits: Vec<u8>,
     pub bits: Vec<bool>,
     pub preimages: Vec<Preimage>,
@@ -916,15 +922,15 @@ pub struct Assertion {
 impl Assertion {
     /// The whole proof, π1 the chain's and π2 and π3 `pair` (96 bytes, as
     /// the hub hands them over), if they are points.
-    pub fn proof_with(&self, pair: &[u8]) -> Option<Proof<Bn254>> {
+    pub fn proof_with(&self, pair: &[u8]) -> Option<Proof> {
         (pair.len() == 96).then_some(())?;
         let (pi2, pi3) = pair.split_at(64);
-        lichen_babe::statement::proof_of(&self.bits, pi2, pi3)
+        lichen_babe::statement::proof_of(self.suite, &self.bits, pi2, pi3)
     }
     /// The proof the hub answers a challenge on: `own`, the one it made and
     /// asserted, if it is of the π1 on chain.
-    pub fn answered_on(&self, own: Option<Proof<Bn254>>) -> Option<Proof<Bn254>> {
-        own.filter(|p| lichen_babe::gadget::input(&p.a) == self.bits)
+    pub fn answered_on(&self, own: Option<Proof>) -> Option<Proof> {
+        own.filter(|p| p.pi1_bits() == self.bits)
     }
     /// `challenge_assert`'s witness: each digit's preimage and the hub's
     /// pre-signature on it completed by its `revealed` secret (hers,

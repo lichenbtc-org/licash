@@ -17,7 +17,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Result};
-use lichen_babe::{opening::Garbler, setup::Hash, statement::Kind};
+use lichen_babe::{opening::Garbler, setup::Hash, statement::Kind, Suite};
 use lichen_btc::keys::Seed;
 use rand_core::{OsRng, RngCore};
 
@@ -69,7 +69,7 @@ impl GarbleSpec {
         journal: &[u8],
     ) -> Result<Self> {
         let statement = match kind {
-            Kind::Mock => Statement::Mock,
+            Kind::Mock(Suite::Bn254) => Statement::Mock,
             Kind::Sp1(program) => Statement::Sp1(*program),
             _ => bail!("only a statement under SP1's public setup is garbled apart"),
         };
@@ -182,7 +182,7 @@ impl GarbleSpec {
 
     fn made(&self) -> Garbler {
         let kind = match self.statement {
-            Statement::Mock => Kind::Mock,
+            Statement::Mock => Kind::Mock(Suite::Bn254),
             Statement::Sp1(program) => Kind::Sp1(program),
         };
         Garbler::new(
@@ -237,7 +237,7 @@ impl Garbling {
         Ok(numbers
             .map(|i| {
                 let instance = self.garbler.instance(i);
-                (instance.commitment(), instance.hmsg)
+                (instance.commitment(), instance.hmsg())
             })
             .collect())
     }
@@ -259,7 +259,7 @@ mod tests {
     use super::*;
 
     fn spec() -> GarbleSpec {
-        GarbleSpec::new([7; 32], 4, 2, &Kind::Mock, b"journal").unwrap()
+        GarbleSpec::new([7; 32], 4, 2, &Kind::Mock(Suite::Bn254), b"journal").unwrap()
     }
 
     #[test]
@@ -283,12 +283,18 @@ mod tests {
     #[test]
     fn a_worker_builds_her_garblers_instances() {
         let spec = spec();
-        let garbler = Garbler::new(&Seed::new([7; 32]), 4, 2, &Kind::Mock, b"journal");
+        let garbler = Garbler::new(
+            &Seed::new([7; 32]),
+            4,
+            2,
+            &Kind::Mock(Suite::Bn254),
+            b"journal",
+        );
         let worker = GarbleSpec::decode(&spec.encode()).unwrap().prepare();
         let whole = worker.commitments(1..5).unwrap();
         for (i, (commitment, hmsg)) in whole.iter().enumerate() {
             let own = garbler.instance(i as u32 + 1);
-            assert_eq!((*commitment, *hmsg), (own.commitment(), own.hmsg));
+            assert_eq!((*commitment, *hmsg), (own.commitment(), own.hmsg()));
         }
         let pieces = [worker.commitments(1..3), worker.commitments(3..5)];
         assert_eq!(pieces.map(Result::unwrap).concat(), whole);

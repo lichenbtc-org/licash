@@ -911,7 +911,7 @@ fn a_real_compact_state_has_the_sections_the_chapter_lists() {
         422 + quote.chain.checkpoint.to_bytes().len()
     );
     assert!(r.blob().unwrap().starts_with(b"LICASH-CP\x02"));
-    let open = wire::Open::decode(r.blob().unwrap()).unwrap();
+    let open = wire::Open::decode(r.blob().unwrap(), lichen_babe::Suite::Bn254).unwrap();
 
     fn section<'a>(r: &mut WireReader<'a>) -> Option<&'a [u8]> {
         match r.u8().unwrap() {
@@ -932,7 +932,7 @@ fn a_real_compact_state_has_the_sections_the_chapter_lists() {
     assert_eq!((commitments.len(), hmsg.len()), (instances, instances));
     let kept = wire::Choose::decode(section(&mut r).unwrap()).unwrap();
     assert_eq!(kept.kept.len(), terms.base.parts().recipe.kept as usize);
-    let offer = wire::Offer::decode(section(&mut r).unwrap()).unwrap();
+    let offer = wire::Offer::decode(section(&mut r).unwrap(), lichen_babe::Suite::Bn254).unwrap();
     wire::Consent::decode(section(&mut r).unwrap()).unwrap();
     let signed = section(&mut r).map(|b| deserialize::<bitcoin::Transaction>(b).unwrap());
     let funded = section(&mut r).map(|b| deserialize::<bitcoin::Transaction>(b).unwrap());
