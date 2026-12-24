@@ -2713,12 +2713,13 @@ mod tests {
             openings.source = a_node().await;
             let id = [8; 32];
             let state = licash_contract::opening::testing::hub_of_graph(funded(), later);
-            let store = openings.store();
-            assert!(store
-                .insert(&id, 0, true, false, &deposit(0), &[0; 32], &state)
-                .unwrap());
-            store.save(&id, 0, true, &[0; 32], &state).unwrap();
-            drop(store);
+            {
+                let store = openings.store();
+                assert!(store
+                    .insert(&id, 0, true, false, &deposit(0), &[0; 32], &state)
+                    .unwrap());
+                store.save(&id, 0, true, &[0; 32], &state).unwrap();
+            }
             let before = files(dir.path());
             let e = openings.play(&id).await.map(drop).unwrap_err();
             assert!(format!("{e:#}").contains("of a later release"), "{e:#}");
