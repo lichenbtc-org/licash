@@ -1,5 +1,8 @@
 include!(concat!(env!("OUT_DIR"), "/modules.rs"));
 
+#[cfg(all(feature = "bls", not(feature = "strict")))]
+mod cofactor;
+
 #[cfg(all(test, feature = "reveal"))]
 mod reveal_test;
 

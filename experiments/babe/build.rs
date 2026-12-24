@@ -20,6 +20,8 @@ fn main() {
     }
     if env::var_os("CARGO_FEATURE_STRICT").is_some() {
         patches.push("stream.patch");
+    } else if env::var_os("CARGO_FEATURE_BLS").is_some() {
+        patches.push("cofactor.patch");
     }
     for name in names {
         let file = Command::new("git")

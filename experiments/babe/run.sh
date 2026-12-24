@@ -12,15 +12,21 @@ sha256sum -c <<'EOF'
 EOF
 rustc -V
 case "${1:-compare}" in
-    verify)
+    verify|verify-strict)
         export LICHEN_BITCOIND="${LICHEN_BITCOIND:?Set LICHEN_BITCOIND to the absolute path of Bitcoin Core bitcoind}"
         mkdir -p "$root/tmp"
         export TMPDIR="$root/tmp"
-        echo "Runs isolated Bitcoin regtests and streams about 8 GB through a temporary file."
-        exec cargo test --locked --release --no-default-features --features strict -- --test-threads=1 --include-ignored --nocapture
+        feature=reveal
+        if [[ "$1" == verify-strict ]]; then
+            echo "Strict reference: streams about 8 GB through a temporary file."
+            feature=strict
+        else
+            echo "BLS full-curve masks and integer lift, with an isolated Bitcoin regtest."
+        fi
+        exec cargo test --locked --release --no-default-features --features "$feature" -- --test-threads=1 --include-ignored --nocapture
         ;;
-    compare) echo "Original comparison, native subgroup check only" ;;
-    *) echo "Usage: $0 [compare|verify]" >&2; exit 2 ;;
+    compare) echo "BN254 vs BLS full-curve masks and integer lift, no subgroup gates" ;;
+    *) echo "Usage: $0 [compare|verify|verify-strict]" >&2; exit 2 ;;
 esac
 for curve in bn bls; do
     echo "$curve"
