@@ -138,6 +138,8 @@ under it), the provider 3 to 4 (point swaps and parts). A file of the build
 before reads, once stepped, as having released, pointed and split nothing,
 and withdraws to cold storage without privacy.
 
+A hub marks its refusal of a setup's payment whose spend is used up with the header `Licash-Spend: used` ([spec/08-opening.md](spec/08-opening.md)), which a wallet of a build before ignores: that wallet pays again on any refusal, as it did. A wallet since pays a hub again for a setup on that header alone. A hub of a build before sets none, so against it such a wallet makes no second payment: a holder whose payment bought a check that was had uploads again once the hub is upgraded. Upgrade the hub first. No store changes: the hub reads the payments it recorded as it wrote them, and the wallet finds its payments under the keys it made them with.
+
 A failing test of a contract above (a fixture, a stored layout, a quoted
 field) is a break of a build in use: change the code, not the test, unless
 the break is intended, said in the commit, and served both ways as above.

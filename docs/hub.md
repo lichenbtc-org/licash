@@ -1084,7 +1084,9 @@ takes), paying SAT in its public fee beyond what the spend itself owes.
 The hub refuses one that pays less (402) before releasing it,
 releases it, and records the spend, before it answers, as the payment for
 that setup. A spend pays one setup (409 for another), and the same one
-again is told the setup is paid, nothing more taken. Only then does it take
+again is told the setup is paid, nothing more taken.
+A spend that paid for another setup, or for a check that was had, is refused with the header `Licash-Spend: used` beside its 409: her wallet pays again on that header alone, not on another refusal, a reverse proxy's answer or none, so a proxy in front of the hub must let the header through.
+Only then does it take
 her transcript at `PUT /v1/contracts/setups/{digest}/{phase1,phase2}` (402
 until then), say how far it got at `GET /v1/contracts/setups/{digest}`
 (`unpaid` until paid), and quote a contract under it (`&setup={digest}`)
@@ -1115,7 +1117,9 @@ three days is dropped, one holding no part yet after six hours. Payments
 are kept apart from the setups' directories, so that dropping an upload
 loses none: `setups/paid/<digest>` names the spend that paid for a setup
 whose check is to be had, `setups/payments/<proposal>` the setup a spend
-paid for, for good (`<digest> used` once its verdict was had). A reverse
+paid for, for good (`<digest> used` once its verdict was had).
+A record there that reads as neither is not acted on: the hub answers its spend 503, logs it, and says nothing of the spend to her wallet, which pays no other, until the operator mends the file.
+A reverse
 proxy in front of it must
 let a request body of 3.3 GB through, and wait for it (24 hours).
 

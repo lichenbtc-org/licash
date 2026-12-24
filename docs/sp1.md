@@ -320,7 +320,7 @@ more than it holds; not tried below 64). The hub keeps the proving key (5.9 GB) 
 each setup ready; the CPU prover takes what memory it finds (48 GB at least,
 see [hub.md](hub.md)). Both keys derived matched the holder's byte for byte.
 
-The hub takes a setup only once it is paid for: a spend of her notes to herself whose public fee is the hub's fee for her own setup besides the fee the spend itself owes, which `contract setup upload` makes and posts first. One spend pays one setup, and one payment buys one verdict: a transcript the check refuses uses it up, so a holder who uploads garbage pays again for each try. Her contract commits to her key (`Open.setup`, LCOS 11);
+The hub takes a setup only once it is paid for: a spend of her notes to herself whose public fee is the hub's fee for her own setup besides the fee the spend itself owes, which `contract setup upload` makes and posts first. One spend pays one setup, and one payment buys one verdict: a transcript the check refuses uses it up, so a holder who uploads garbage pays again for each try. `contract setup upload` pays a hub again only once that hub says that her payment there is used up (the header `Licash-Spend: used` on its refusal, [spec/08-opening.md](spec/08-opening.md)), and makes two payments at most for a setup, whatever the hubs: a payment the hub refuses otherwise, or that something else answers for, it keeps and posts again at the next upload. Her contract commits to her key (`Open.setup`, LCOS 11);
 its proofs are checked under it, never under SP1's public key. Contracts
 paid for with notes open under SP1's public setup only.
 
