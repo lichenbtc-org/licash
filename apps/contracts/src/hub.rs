@@ -68,6 +68,7 @@ use licash::spend::ChainProfile;
 use licash_chain_client::Source;
 pub use licash_contract::opening::HubPhase;
 use licash_contract::opening::{Context, Hub, Trust};
+use lichen_babe::Suite;
 
 use crate::{
     setup::{SETUP, SETUP_PAID, SETUP_PART},
@@ -1650,6 +1651,16 @@ pub fn router(openings: Arc<Openings>) -> Router {
         .with_state(openings)
 }
 
+/// The time an upload of an instance on `suite` has, `time` being the one of
+/// an instance on BN254: half as much again on BLS12-381, past the 35
+/// minutes its holder allows its 66 MB, and short of [`IDLE`].
+fn instance_time(time: Duration, suite: Suite) -> Duration {
+    match suite {
+        Suite::Bn254 => time,
+        Suite::Bls12_381 => time * 3 / 2,
+    }
+}
+
 /// The places of the instance upload route ([`admit_instance`]).
 #[derive(Clone)]
 struct InstanceUploads {
@@ -1733,16 +1744,17 @@ async fn admit_instance(
         Ok(id) => id,
         Err(e) => return Refused::bad(e).into_response(),
     };
-    if let Err(refused) = uploads.openings.awaits_instances(&id) {
-        return refused.into_response();
-    }
+    let suite = match uploads.openings.awaits_instances(&id) {
+        Ok(suite) => suite,
+        Err(refused) => return refused.into_response(),
+    };
     let Some(_place) = uploads.take_of(id) else {
         return busy("too many uploads of this opening: retry later");
     };
     let Ok(permit) = uploads.limit.clone().try_acquire_owned() else {
         return busy("too many contract requests: retry later");
     };
-    let until = tokio::time::Instant::now() + uploads.time;
+    let until = tokio::time::Instant::now() + instance_time(uploads.time, suite);
     let request = idle_within(request, uploads.idle);
     let response = match tokio::time::timeout_at(until, next.run(request)).await {
         Ok(response) => response,
@@ -2157,6 +2169,16 @@ fn refuse_unreadable(store: &Store, data: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use tower::ServiceExt;
+
+    #[test]
+    fn an_instance_on_bls12_381_has_half_as_long_again_to_upload() {
+        assert_eq!(instance_time(INSTANCE_TIME, Suite::Bn254), INSTANCE_TIME);
+        let bls = instance_time(INSTANCE_TIME, Suite::Bls12_381);
+        // Past what its holder's transport allows 65,644,360 bytes, and
+        // short of when an opening is given up.
+        assert!(bls > Duration::from_secs(120 + 65_644_360 / (32 << 10)));
+        assert!(bls < IDLE);
+    }
 
     #[tokio::test]
     async fn admission_precedes_body_buffering_and_lasts_through_response_delivery() {

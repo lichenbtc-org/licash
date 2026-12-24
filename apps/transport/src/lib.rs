@@ -77,8 +77,8 @@ const LARGE_BODY: usize = 1 << 20;
 const SLOWEST_SEND: usize = 32 << 10;
 
 /// How long POSTing `bytes` and its answer may take, if that is longer
-/// than a client's own: an instance of a contract's opening, 25 MB, has
-/// 15 minutes.
+/// than a client's own: an instance of a contract's opening, 25 MB on
+/// BN254, has 15 minutes, and one of 66 MB on BLS12-381, 35.
 fn sending(bytes: usize) -> Option<Duration> {
     let secs = (bytes / SLOWEST_SEND) as u64;
     (bytes > LARGE_BODY).then(|| ANSWER_TIMEOUT + Duration::from_secs(secs))
@@ -1007,6 +1007,9 @@ mod tests {
         assert_eq!(sending(LARGE_BODY), None);
         let instance = sending(25_024_328).unwrap();
         assert_eq!(instance, ANSWER_TIMEOUT + Duration::from_secs(763));
+        // Of a contract on BLS12-381.
+        let instance = sending(65_644_360).unwrap();
+        assert_eq!(instance, ANSWER_TIMEOUT + Duration::from_secs(2_003));
         assert!(sending(LARGE_BODY + 1).unwrap() > ANSWER_TIMEOUT);
     }
 

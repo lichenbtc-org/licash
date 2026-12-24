@@ -8,6 +8,7 @@ use bitcoin::{OutPoint, TxOut};
 use licash::base::Base;
 use licash_contract::opening::{Context, Hub, HubPhase, Input, Out, Quote};
 use licash_contract::wire::{self, Envelope, Kind, Writer};
+use lichen_babe::Suite;
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
@@ -246,8 +247,9 @@ impl Openings {
 
     /// Refused, as stepping it would refuse it, unless opening `id` waits
     /// for her kept instances, or took them already (one sent again): told
-    /// before an upload's body, 25 MB, is read.
-    pub fn awaits_instances(&self, id: &[u8; 32]) -> Result<(), Refused> {
+    /// before an upload's body, 25 MB on BN254 and 66 MB on BLS12-381, is
+    /// read. The curve it is on.
+    pub fn awaits_instances(&self, id: &[u8; 32]) -> Result<Suite, Refused> {
         let row = self.store().row(id).map_err(Refused::unavailable)?;
         let row = row.ok_or_else(not_found)?;
         if row.abandoned {
@@ -255,7 +257,9 @@ impl Openings {
         }
         let peek = Hub::peek(&row.state).map_err(Refused::unavailable)?;
         match peek.phase {
-            HubPhase::Chosen | HubPhase::Offered => Ok(()),
+            HubPhase::Chosen | HubPhase::Offered => {
+                licash_contract::suite(peek.base.parts().graph.id).map_err(Refused::unavailable)
+            }
             phase => Err(Refused::bad(format!("no instance awaited at {phase:?}"))),
         }
     }
@@ -706,8 +710,8 @@ async fn heavy<T: Send + 'static>(
 }
 
 /// The fewest bytes left free on the hub's disk for it to take a new
-/// opening: each keeps the instances she uploaded, 25 MB each on signet,
-/// for as long as its contract lives.
+/// opening: each keeps the instances she uploaded, 25 MB each on BN254 and
+/// 66 MB on BLS12-381, for as long as its contract lives.
 pub(super) const MIN_FREE: u64 = 5 << 30;
 
 /// The least share of its disk left free, in percent, for the hub to take
