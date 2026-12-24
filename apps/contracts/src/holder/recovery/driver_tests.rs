@@ -9,9 +9,16 @@ use lichen_contract::payout::Word;
 use std::{collections::BTreeMap, sync::Mutex};
 
 struct Offline;
+thread_local! {
+    /// The π2 and π3 the hub shows her of its assertion, if it does.
+    static SHOWN: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
+}
 impl Transport for Offline {
-    async fn request(&self, _: &str, _: Option<Vec<u8>>) -> Result<HttpResponse, String> {
-        Err("no network in a driver test".into())
+    async fn request(&self, url: &str, _: Option<Vec<u8>>) -> Result<HttpResponse, String> {
+        match SHOWN.with_borrow(Clone::clone) {
+            Some(body) if url.ends_with("/proof") => Ok(HttpResponse { status: 200, body }),
+            _ => Err("no network in a driver test".into()),
+        }
     }
 }
 struct Ledger {
@@ -351,10 +358,9 @@ async fn lifecycle_of(saved: &crate::testing::Opened, amount: u32, answer: bool,
     let ho = hub.signed().unwrap();
     let response = ho.respond(hub.keys(), amount).unwrap();
     let contest = o.contest(&w.keys).unwrap();
-    let proof = lichen_babe::statement::mock_prove(
-        lichen_babe::Suite::Bn254,
-        &licash_contract::graph::journal(&o.base),
-    );
+    let suite = licash_contract::suite(o.base.parts().graph.id).unwrap();
+    let proof =
+        lichen_babe::statement::mock_prove(suite, &licash_contract::graph::journal(&o.base));
     let assertion = ho.assert(hub.keys(), &proof).unwrap();
     chain.mine(Some(response.clone()));
     // She contested: only a contested response is proven.
@@ -554,6 +560,107 @@ async fn lifecycle_of(saved: &crate::testing::Opened, amount: u32, answer: bool,
             .reduced,
         Some(amount)
     );
+}
+
+/// The hub's assertion of `statement` (hers if none) in a contract of
+/// graph `graph`, contested and mined, the π2 and π3 of its proof shown her:
+/// the world at half the time she has to challenge it, and that proof.
+async fn asserted_and_shown(
+    graph: u32,
+    statement: Option<&[u8]>,
+) -> (World, Transaction, lichen_babe::statement::Proof, u32) {
+    let saved = crate::testing::build_for(graph, crate::testing::opened().seed);
+    let w = World::of(&saved);
+    let o = w.holder.signed().unwrap();
+    let ho = w.hub.signed().unwrap();
+    let journal = licash_contract::graph::journal(&o.base);
+    let proof = lichen_babe::statement::mock_prove(
+        licash_contract::suite(graph).unwrap(),
+        statement.unwrap_or(&journal),
+    );
+    let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(&proof);
+    SHOWN.set(Some([pi2, pi3].concat()));
+    let response = ho.respond(w.hub.keys(), 4096).unwrap();
+    let contest = o.contest(&w.keys).unwrap();
+    let assertion = ho.assert(w.hub.keys(), &proof).unwrap();
+    w.chain.mine(Some(response.clone()));
+    w.chain.mine(Some(contest.clone()));
+    w.start(
+        Stage::Contested,
+        &State {
+            amount: 4096,
+            reduced: Some(4096),
+            r: Some(w.r()),
+            r_height: Some(0),
+            response: Some(response),
+            response_height: Some(1),
+            contest: Some(contest),
+            contest_height: Some(2),
+            p: Some(w.p()),
+            from: Some(2),
+            ..State::default()
+        },
+    );
+    let asserted_at = w.chain.mine(Some(assertion.clone()));
+    w.advance().await;
+    let delay = blocks(presign(&o.set, "success").unwrap().tx.input[0].sequence).unwrap();
+    let by = (asserted_at + delay - 1).saturating_sub(o.base.parts().graph.deadline_margin);
+    w.chain.to(asserted_at + by.saturating_sub(asserted_at) / 2);
+    w.advance().await;
+    (w, assertion, proof, asserted_at)
+}
+
+#[tokio::test]
+async fn an_assertion_the_shown_pair_proves_is_left_alone_on_each_curve() {
+    for graph in [
+        licash::recovery::SIGNED_INPUTS_FROM,
+        licash_contract::BLS12_381_GRAPH,
+    ] {
+        let (w, ..) = asserted_and_shown(graph, None).await;
+        let state = w.state();
+        assert_eq!(state.verified, Some(true), "{graph}");
+        assert!(state.challenge.is_none(), "{graph}");
+        let row = w.store.recovery(&w.id).unwrap().unwrap();
+        assert_eq!(row.stage, Stage::Asserted.as_str(), "{graph}");
+    }
+}
+
+/// Of another statement, she challenges it, and the hub's kept instance
+/// decrypts nothing to answer with: her claim is paid at the timeout.
+#[tokio::test]
+async fn an_assertion_of_another_statement_is_challenged_on_each_curve() {
+    for graph in [
+        licash::recovery::SIGNED_INPUTS_FROM,
+        licash_contract::BLS12_381_GRAPH,
+    ] {
+        let (w, assertion, proof, _) = asserted_and_shown(graph, Some(b"another")).await;
+        assert_eq!(w.state().verified, Some(false), "{graph}");
+        let challenge = observed_challenge(&w.store, &w.id);
+        let challenged_at = w.chain.mine(Some(challenge.clone()));
+        assert_eq!(w.advance().await[0].stage, Stage::Challenged, "{graph}");
+        let ho = w.hub.signed().unwrap();
+        for &i in &ho.kept {
+            let bytes = w.holder.instance(i).unwrap();
+            let e = ho
+                .answer(&assertion, Some(proof.clone()), &challenge, i, &bytes)
+                .unwrap_err();
+            assert!(e.to_string().contains("doesn't answer"), "{graph}: {e}");
+        }
+        let o = w.holder.signed().unwrap();
+        let delay = blocks(presign(&o.set, "failure").unwrap().tx.input[0].sequence).unwrap();
+        w.chain.to(challenged_at + delay - 1);
+        assert_eq!(w.advance().await[0].stage, Stage::TimingOut, "{graph}");
+    }
+}
+
+/// As [`a_retained_hub_receipt_answers_a_challenge_and_collects`], of the
+/// graph on BLS12-381: a valid assertion challenged, the hub answering with
+/// a kept instance.
+#[tokio::test]
+async fn a_bls12_381_challenge_is_answered_and_collects() {
+    let seed = crate::testing::opened().seed;
+    let saved = crate::testing::build_for(licash_contract::BLS12_381_GRAPH, seed);
+    lifecycle_of(&saved, 4096, true, false).await
 }
 
 /// Her timeout in a block, then that block replaced by one of the hub's

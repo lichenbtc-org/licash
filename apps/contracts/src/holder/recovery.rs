@@ -3448,7 +3448,6 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         );
         let body = self.keys.sign_as_claim(&digest).to_vec();
         let bytes = super::fold::post(self.wallet, &hub, &url, body).await?;
-        ensure!(bytes.len() == 96, "{} bytes, not π2 and π3", bytes.len());
         self.o.verify_assertion_with(assertion, &bytes)
     }
 
