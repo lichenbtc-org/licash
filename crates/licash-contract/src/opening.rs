@@ -2250,13 +2250,23 @@ mod tests {
         Input::Message(Envelope { id, kind, body }.to_bytes_for(graph))
     }
     fn sent(out: &[Out], kind: Kind) -> Vec<u8> {
-        out.iter()
+        let message = out
+            .iter()
             .find_map(|o| match o {
                 Out::Send(b) if Kind::peek(b) == Some(kind) => Some(b.clone()),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("no {kind:?} in {out:?}"))
+            .unwrap_or_else(|| panic!("no {kind:?} in {out:?}"));
+        TRACE.with_borrow_mut(|t| t.messages.push((kind, message.clone())));
+        message
     }
+    /// What the last openings of this test sent and stored, step by step.
+    #[derive(Default)]
+    struct Trace {
+        messages: Vec<(Kind, Vec<u8>)>,
+        states: Vec<(Phase, Vec<u8>, Vec<u8>, Vec<u8>)>,
+    }
+    thread_local!(static TRACE: std::cell::RefCell<Trace> = Default::default());
     /// A wallet's script (P2WSH), told apart by `n`.
     fn wallet_script(n: u8) -> ScriptBuf {
         ScriptBuf::from_bytes([&[0x00, 0x20][..], &[n; 32]].concat())
@@ -2286,6 +2296,10 @@ mod tests {
         assert_eq!(hub.to_bytes(), h);
         let compact = Holder::load_compact(&holder.to_compact_bytes(), &[1; 32], ctx).unwrap();
         assert_eq!(compact.to_bytes(), a);
+        TRACE.with_borrow_mut(|t| {
+            t.states
+                .push((holder.phase(), a, holder.to_compact_bytes(), h))
+        });
     }
     pub(super) fn sign_deposit(
         tx: &mut Transaction,
@@ -3331,13 +3345,29 @@ mod tests {
     /// their context and the instances the hub kept. `b` is
     /// [`testing::base`]'s, of any graph id.
     fn funded_opening(b: &Base) -> (Holder, Hub, Context, Vec<(u32, Vec<u8>)>) {
+        funded_opening_under(b, None)
+    }
+    /// [`funded_opening`] under mock proofs, or under her own key `own`.
+    fn funded_opening_under(
+        b: &Base,
+        own: Option<Arc<lichen_babe::sp1::Key>>,
+    ) -> (Holder, Hub, Context, Vec<(u32, Vec<u8>)>) {
         let id = b.parts().nonce;
         let graph_id = b.parts().graph.id;
-        let q = Quote::from_base(b);
-        let ctx = Context {
-            tip: 1,
-            trust: Trust::mock(),
+        let mut q = Quote::from_base(b);
+        let trust = match &own {
+            None => Trust::mock(),
+            Some(_) => {
+                q.recipe.setup = [0; 32];
+                Trust {
+                    program: q.recipe.program,
+                    setup: lichen_babe::sp1::setup_digest(),
+                    mock: false,
+                    ..Trust::mock()
+                }
+            }
         };
+        let ctx = Context { tip: 1, trust };
         let key = HolderKeys::derive(&[1; 32], &id).party.funding;
         let coin = TxOut {
             value: Amount::from_sat(price(&q.graph, &q.fees).unwrap()),
@@ -3350,7 +3380,7 @@ mod tests {
         };
         let (mut a, first) = Holder::with_id(
             Start {
-                setup: None,
+                setup: own,
                 seed: [1; 32],
                 quote: q.clone(),
                 checkpoint: q.chain.checkpoint.clone(),
@@ -3707,6 +3737,176 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{file} is frozen: {e}"));
             std::io::Write::write_all(&mut out, &bytes).unwrap();
         }
+    }
+
+    fn frozen_directory() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/bn254")
+    }
+    fn frozen(file: &str) -> Vec<u8> {
+        std::fs::read(frozen_directory().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"))
+    }
+    const FROZEN_MESSAGES: [Kind; 8] = [
+        Kind::Open,
+        Kind::Terms,
+        Kind::Commit,
+        Kind::Choose,
+        Kind::Opened,
+        Kind::Offer,
+        Kind::Consent,
+        Kind::Funded,
+    ];
+    fn message_file(kind: Kind) -> String {
+        format!("message-{}.bin", format!("{kind:?}").to_lowercase())
+    }
+
+    /// Writes the frozen BN254 states and messages of `tests/data/bn254/`
+    /// when `LICASH_FIXTURES_WRITE` is set, and refuses to overwrite them:
+    /// written once, by the build before the first BLS12-381 graph, of graph
+    /// 24 openings under mock proofs and under a key of her own. The funded
+    /// mock states, whole, are graph 24's generation.
+    #[test]
+    fn write_frozen_bn254() {
+        if std::env::var("LICASH_FIXTURES_WRITE").is_err() {
+            return;
+        }
+        let graph = licash::recovery::SIGNED_INPUTS_FROM;
+        let dir = frozen_directory();
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |file: &str, bytes: &[u8]| {
+            let mut out = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dir.join(file))
+                .unwrap_or_else(|e| panic!("{file} is frozen: {e}"));
+            std::io::Write::write_all(&mut out, bytes).unwrap();
+        };
+        for (name, own) in [("mock", None), ("own", Some(wire::tests::own_key()))] {
+            TRACE.take();
+            funded_opening_under(&testing::base_at(&[graph as u8; 32], graph), own.clone());
+            let trace = TRACE.take();
+            let at = |phase| {
+                trace
+                    .states
+                    .iter()
+                    .find(|s| s.0 == phase)
+                    .unwrap_or_else(|| panic!("never {phase:?}"))
+            };
+            for (stage, phase) in [("midway", Phase::Chosen), ("funded", Phase::Funded)] {
+                let (_, holder, compact, hub) = match phase {
+                    Phase::Funded => trace.states.last().unwrap(),
+                    _ => at(phase),
+                };
+                if name != "mock" || stage != "funded" {
+                    write(&format!("{name}-{stage}-holder.bin"), holder);
+                    write(&format!("{name}-{stage}-hub.bin"), hub);
+                }
+                write(&format!("{name}-{stage}-compact.bin"), compact);
+            }
+            let kinds = match own {
+                None => &FROZEN_MESSAGES[..],
+                Some(_) => &FROZEN_MESSAGES[..1],
+            };
+            for &kind in kinds {
+                let (_, bytes) = trace.messages.iter().find(|m| m.0 == kind).unwrap();
+                write(&format!("{name}-{}", message_file(kind)), bytes);
+            }
+        }
+    }
+
+    /// Every BN254 state and message written before the first BLS12-381
+    /// graph loads and is written again byte for byte.
+    #[test]
+    fn frozen_bn254_states_and_messages_are_read_and_written_as_before() {
+        let graph = licash::recovery::SIGNED_INPUTS_FROM;
+        let generation = |file: &str| {
+            std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/generations/base8-graph24-00f6c4be")
+                    .join(file),
+            )
+            .unwrap()
+        };
+        let mock = Context {
+            tip: 1,
+            trust: Trust::mock(),
+        };
+        let genuine = Context {
+            tip: 1,
+            trust: Trust {
+                program: [11; 32],
+                setup: lichen_babe::sp1::setup_digest(),
+                mock: false,
+                ..Trust::mock()
+            },
+        };
+        for (name, ctx) in [("mock", &mock), ("own", &genuine)] {
+            for (stage, phase, hub_phase) in [
+                ("midway", Phase::Chosen, HubPhase::Chosen),
+                ("funded", Phase::Funded, HubPhase::Funded),
+            ] {
+                let (holder, hub) = match (name, stage) {
+                    ("mock", "funded") => {
+                        (generation("holder-state.bin"), generation("hub-state.bin"))
+                    }
+                    _ => (
+                        frozen(&format!("{name}-{stage}-holder.bin")),
+                        frozen(&format!("{name}-{stage}-hub.bin")),
+                    ),
+                };
+                let a = Holder::load(&holder, &[1; 32], ctx).unwrap();
+                assert_eq!(a.phase(), phase, "{name} {stage}");
+                assert_eq!(a.to_bytes(), holder, "{name} {stage}");
+                let h = Hub::load(&hub, ctx).unwrap();
+                assert_eq!(h.phase(), hub_phase, "{name} {stage}");
+                assert_eq!(h.to_bytes(), hub, "{name} {stage}");
+                assert_eq!(h.own_key().is_some(), name == "own");
+                assert_eq!(Hub::peek(&hub).unwrap().phase, hub_phase);
+                // The generation's funded states are of another opening
+                // than the compact one, of the same seeds.
+                let compact = frozen(&format!("{name}-{stage}-compact.bin"));
+                let c = Holder::load_compact(&compact, &[1; 32], ctx).unwrap();
+                assert_eq!(c.to_compact_bytes(), compact, "{name} {stage}");
+                if (name, stage) != ("mock", "funded") {
+                    assert_eq!(c.to_bytes(), holder, "{name} {stage}");
+                    assert_eq!(a.to_compact_bytes(), compact, "{name} {stage}");
+                }
+            }
+        }
+        let read = |name: &str, kind: Kind| {
+            let bytes = frozen(&format!("{name}-{}", message_file(kind)));
+            let m = Envelope::from_bytes_for(&bytes, graph).unwrap();
+            assert_eq!(m.to_bytes_for(graph), bytes, "{name} {kind:?}");
+            assert_eq!(Kind::peek(&bytes), Some(kind));
+            m.body
+        };
+        let suite = Suite::Bn254;
+        macro_rules! same {
+            ($name:expr, $kind:ident, $decode:expr) => {{
+                let body = read($name, Kind::$kind);
+                let decode = $decode;
+                assert_eq!(decode(&body).unwrap().encode(), body, stringify!($kind));
+            }};
+        }
+        same!("mock", Open, |b| wire::Open::decode(b, suite));
+        same!("own", Open, |b| wire::Open::decode(b, suite));
+        same!("mock", Terms, wire::Terms::decode);
+        same!("mock", Commit, |b| wire::Commit::decode(b, suite));
+        same!("mock", Choose, wire::Choose::decode);
+        same!("mock", Opened, |b| wire::Opened::decode(b, suite));
+        same!("mock", Offer, |b| wire::Offer::decode(b, suite));
+        same!("mock", Consent, wire::Consent::decode);
+        same!("mock", Funded, wire::Funded::decode);
+        // An instance, megabytes, by the digest of the one her state
+        // garbles again.
+        let a = Holder::load(&frozen("mock-midway-holder.bin"), &[1; 32], &mock).unwrap();
+        let i = a.kept.as_ref().unwrap()[0];
+        let bytes = a.instance(i).unwrap();
+        assert_eq!(bytes.len(), 25_024_328);
+        let digest = lichen_btc::bitcoin::hashes::sha256::Hash::hash(&bytes);
+        assert_eq!(
+            digest.to_string(),
+            "0ac58d7c1d9746680f1907cd5600e781895b02d25ebf6a0fcf113dbd3ad1f4f2"
+        );
     }
 
     /// The slim graph (id 18, [`licash::recovery::SLIM_FROM`]) opened whole
