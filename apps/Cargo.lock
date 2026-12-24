@@ -4284,7 +4284,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sp1-verifier",
+ "sp1-verifier 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "tempfile",
  "tokio",
  "tracing",

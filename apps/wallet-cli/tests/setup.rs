@@ -236,7 +236,7 @@ impl Payer {
         std::fs::create_dir(&setup).unwrap();
         let bytes: &[u8] = &sp1_verifier::GROTH16_VK_BYTES;
         std::fs::write(setup.join("groth16_vk.bin"), bytes).unwrap();
-        let key = lichen_babe::sp1::Key::from_verified_setup(bytes).unwrap();
+        let key = lichen_babe::sp1::Key::from_verified_setup(lichen_babe::Suite::Bn254, bytes).unwrap();
         Self {
             wallet: file,
             address: Address::from_bytes(&address).unwrap(),
