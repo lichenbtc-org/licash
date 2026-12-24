@@ -3033,6 +3033,60 @@ esac
         assert_eq!(calls, format!("probe {id}\n"));
     }
 
+    /// A proof running is not set aside for one due sooner, committed to
+    /// meanwhile: that one starts once the first is made.
+    #[test]
+    fn a_proof_running_is_not_set_aside_for_one_due_sooner() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = hex::encode([7u8; 32]);
+        // A proof is made once its directory holds no `hold`.
+        let script = format!(
+            r#"echo "$1 $3" >> "$(dirname "$0")/calls"
+case "$1" in
+probe) echo '{{"device":"cuda","programs":["{id}"],"problems":[]}}' ;;
+bench) echo '{{"device":"cuda","segment_cycles":1000000,"segment":1000.0,"tail":0.0}}' > "$2" ;;
+hp-prove)
+    while [ -e "$3/hold" ]; do sleep 0.1; done
+    echo "{{\"image_id\":\"$4\",\"seal\":\"0a0b\"}}" > "$3/proof.json" ;;
+esac
+"#
+        );
+        let p = fake(dir.path(), &script);
+        until("ready", || {
+            matches!(readiness(&p), Some(Readiness::Ready(_)))
+        });
+        let proving = || {
+            let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+            let proofs = calls.lines().filter_map(|l| l.strip_prefix("hp-prove "));
+            proofs.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let (first, sooner) = (p.dir(&[1; 32]), p.dir(&[2; 32]));
+        // 5,200 s as planned, due by 12,600 s.
+        p.freeze(&[1; 32], b"input", None).unwrap();
+        std::fs::write(first.join("hold"), b"").unwrap();
+        p.commit(&[1; 32], [7; 32], 120, 100, 4_000_000, true, false, 100);
+        until("the first proving", || {
+            proving() == [first.display().to_string()]
+        });
+        // 2,600 s, due by 4,800 s: in time only if made now.
+        p.freeze(&[2; 32], b"input", None).unwrap();
+        p.commit(&[2; 32], [7; 32], 107, 100, 2_000_000, true, false, 100);
+        // Longer than the prover takes to look at what to stop.
+        std::thread::sleep(Duration::from_millis(2_500));
+        assert_eq!(proving(), [first.display().to_string()]);
+        let running: Vec<_> = p.0.state().running.keys().copied().collect();
+        assert_eq!(running, [[1; 32]]);
+        assert!(!first.join("proof.json").exists());
+        std::fs::remove_file(first.join("hold")).unwrap();
+        until("the other proved after", || {
+            sooner.join("proof.json").exists()
+        });
+        assert_eq!(
+            proving(),
+            [first.display().to_string(), sooner.display().to_string()]
+        );
+    }
+
     /// A hub's header chain of 20 blocks the node has, a dispute asking
     /// for the first 8 of them proven.
     pub(in crate::hub) async fn chained(dir: &Path, batch: Option<u32>) -> Arc<HubChain> {
