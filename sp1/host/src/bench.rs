@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 use serde_json::json;
 
 use crate::probe;
+use crate::suite::Suite;
 use crate::zkvm::{self, keep, Run};
 use sp1_sdk::ProvingKey;
 
@@ -55,7 +56,9 @@ pub async fn bench(out: &Path, program: Option<&str>) -> Result<()> {
     let compressed = t.elapsed().as_secs_f64();
     println!("bench: compressed, {compressed:.1} s");
     zkvm::seal(
-        &proof,
+        Suite::Bn254,
+        &proof.bytes(),
+        proof.public_values.as_slice(),
         &zkvm::statement_id(pk.verifying_key()),
         &zkvm::groth16_key()?,
     )?;

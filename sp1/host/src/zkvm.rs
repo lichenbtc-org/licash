@@ -19,6 +19,7 @@ use sp1_sdk::{
 };
 
 use crate::probe::{self, Device};
+use crate::suite::Suite;
 
 /// What a program halts with when it can't decode its input, and when what
 /// it read doesn't hold (`sp1/hp-guest`, `sp1/chain-guest`): neither
@@ -211,43 +212,36 @@ pub fn groth16_key() -> Result<Vec<u8>> {
     std::fs::read(&path).with_context(|| format!("the Groth16 key at {}", path.display()))
 }
 
-/// A Groth16 proof's 256-byte seal (`lichen_babe::sp1`'s and a contract's),
-/// checked as a holder's garbling checks it: plain Groth16 under `key`
-/// (gnark's encoding: SP1's public key, or the contract's own), its inputs
-/// computed from what she knows at opening (the statement's id, its
-/// journal, exit code 0, the release's recursion root, nonce 0), none read
-/// from the proof.
-pub fn seal(proof: &SP1ProofWithPublicValues, id: &[u8; 32], key: &[u8]) -> Result<[u8; 256]> {
-    use ark_groth16::{prepare_verifying_key, Groth16};
-    let bytes = proof.bytes();
+/// A Groth16 proof's seal on `suite`, 256 bytes on BN254 and 384 on
+/// BLS12-381 (`lichen_babe::sp1`'s and a contract's), of `proof` as SP1's
+/// SDK writes it (`SP1ProofWithPublicValues::bytes`), checked as a holder's
+/// garbling checks it: plain Groth16 under `key` (gnark's encoding: SP1's
+/// public key, or the contract's own), its inputs computed from what she
+/// knows at opening (the statement's id, its journal, exit code 0, the
+/// release's recursion root, nonce 0), none read from the proof.
+pub fn seal(
+    suite: Suite,
+    proof: &[u8],
+    public_values: &[u8],
+    id: &[u8; 32],
+    key: &[u8],
+) -> Result<Vec<u8>> {
     ensure!(
-        bytes.len() == 4 + 96 + 256,
+        proof.len() == 4 + 96 + suite.seal_len(),
         "a Groth16 proof of {} bytes",
-        bytes.len()
+        proof.len()
     );
     // SP1's selector: the key's hash, its first four bytes.
     let hash = <sha2::Sha256 as sha2::Digest>::digest(key);
-    ensure!(bytes[..4] == hash[..4], "another key's proof");
-    ensure!(bytes[4..36] == [0u8; 32], "an exit code");
+    ensure!(proof[..4] == hash[..4], "another key's proof");
+    ensure!(proof[4..36] == [0u8; 32], "an exit code");
     ensure!(
-        bytes[36..68] == *sp1_verifier::VK_ROOT_BYTES,
+        proof[36..68] == suite.recursion_root(),
         "another recursion root"
     );
-    ensure!(bytes[68..100] == [0u8; 32], "a nonce");
-    let err = |e| anyhow::anyhow!("{e:?}");
-    let ark = sp1_verifier::load_ark_proof_from_bytes(&bytes[100..]).map_err(err)?;
-    let vk = sp1_verifier::load_ark_groth16_verifying_key_from_bytes(key).map_err(err)?;
-    let digest = sp1_verifier::hash_public_inputs(proof.public_values.as_slice());
-    let inputs = sp1_verifier::load_ark_public_inputs_from_bytes(
-        id,
-        &digest,
-        &[0; 32],
-        &sp1_verifier::VK_ROOT_BYTES,
-        &[0; 32],
-    );
-    let ok = Groth16::<ark_bn254::Bn254>::verify_proof(&prepare_verifying_key(&vk), &ark, &inputs)?;
-    ensure!(ok, "the Groth16 proof does not verify under its key");
-    Ok(bytes[100..].try_into().expect("256 bytes"))
+    ensure!(proof[68..100] == [0u8; 32], "a nonce");
+    suite.verify(&proof[100..], public_values, id, key)?;
+    Ok(proof[100..].to_vec())
 }
 
 /// Prove `stdin` with `pk`: Groth16, or compressed.
@@ -281,4 +275,76 @@ pub fn keep(path: &Path, bytes: &[u8]) -> Result<()> {
     std::fs::File::open(&part)?.sync_all()?;
     std::fs::rename(&part, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::suite::tests::{BLS_KEY, BLS_PROOF, BLS_VALUES};
+
+    /// The id of the program `BLS_PROOF` is of.
+    fn id() -> [u8; 32] {
+        hex::decode("00f6c4be28cf82dc4d7ef7c9cd3005d331277046b4a693b142a05f633a5d0554")
+            .unwrap()
+            .try_into()
+            .unwrap()
+    }
+
+    fn refusal(suite: Suite, proof: &[u8], values: &[u8], id: &[u8; 32], key: &[u8]) -> String {
+        format!("{:#}", seal(suite, proof, values, id, key).unwrap_err())
+    }
+
+    #[test]
+    fn a_bls12_381_proof_is_sealed_in_its_last_384_bytes() {
+        let sealed = seal(Suite::Bls12381, BLS_PROOF, BLS_VALUES, &id(), BLS_KEY).unwrap();
+        assert_eq!(sealed, BLS_PROOF[BLS_PROOF.len() - 384..]);
+    }
+
+    #[test]
+    fn a_bls12_381_proof_is_refused_named_bn254_or_changed() {
+        let of = |proof: &[u8]| refusal(Suite::Bls12381, proof, BLS_VALUES, &id(), BLS_KEY);
+        let flipped = |at: usize| {
+            let mut proof = BLS_PROOF.to_vec();
+            proof[at] ^= 1;
+            of(&proof)
+        };
+        for key in [BLS_KEY, *sp1_verifier::GROTH16_VK_BYTES] {
+            let e = refusal(Suite::Bn254, BLS_PROOF, BLS_VALUES, &id(), key);
+            assert_eq!(e, "a Groth16 proof of 484 bytes");
+        }
+        assert_eq!(flipped(0), "another key's proof");
+        assert_eq!(flipped(35), "an exit code");
+        assert_eq!(flipped(67), "another recursion root");
+        assert_eq!(flipped(99), "a nonce");
+        assert!(seal(
+            Suite::Bls12381,
+            &{
+                let mut proof = BLS_PROOF.to_vec();
+                proof[483] ^= 1;
+                proof
+            },
+            BLS_VALUES,
+            &id(),
+            BLS_KEY
+        )
+        .is_err());
+        assert_eq!(of(&BLS_PROOF[..483]), "a Groth16 proof of 483 bytes");
+        assert_eq!(of(&BLS_PROOF[..356]), "a Groth16 proof of 356 bytes");
+        let e = refusal(
+            Suite::Bls12381,
+            BLS_PROOF,
+            BLS_VALUES,
+            &id(),
+            *sp1_verifier::GROTH16_VK_BYTES,
+        );
+        assert_eq!(e, "another key's proof");
+        let mut values = BLS_VALUES.to_vec();
+        values[67] ^= 1;
+        let mut other = id();
+        other[31] ^= 1;
+        for (values, id) in [(&values[..], id()), (BLS_VALUES, other)] {
+            let e = refusal(Suite::Bls12381, BLS_PROOF, values, &id, BLS_KEY);
+            assert_eq!(e, "the Groth16 proof does not verify under its key");
+        }
+    }
 }

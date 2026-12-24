@@ -20,18 +20,25 @@
 //!   licash-sp1 bench <out.json> [program] how fast it proves, as JSON
 //!   licash-sp1 setup-install <keys-dir> <setup-dir>
 //!                                         install a contract's own Groth16 keys as a setup
+//!   licash-sp1 setup-install <keys-dir> <setup-dir> <circuit-dir> --suite bls12-381
+//!                                         the same on BLS12-381, the wrap circuit's files
+//!                                         from circuit-dir
 //!   licash-sp1 setup-test <work-dir> [program]
 //!                                         prove the benchmark's input under `--setup`'s keys
 //!
 //! `hp-prove` and `setup-test` take `--setup <setup-dir>`: proven under a
 //! contract's own Groth16 setup ([`setup`]), not SP1's public one.
 //!
+//! `setup-install`, `hp-prove` and `setup-test` take `--suite bn254` or
+//! `--suite bls12-381` ([`suite`]), BN254 without it. This build proves on
+//! BN254 alone: on BLS12-381 it installs a setup and no more.
+//!
 //! A program is an ELF's path, or an id kept in the programs directory
 //! ([`probe::share`]) or the checkout's `sp1/programs`; by default the
 //! checkout's `sp1/guests/hp.elf` (built by sp1/build-guest.sh).
 //!
-//! The export is JSON: the statement's id, the journal and the 256-byte
-//! Groth16 seal (`lichen_babe::sp1`), all hex.
+//! The export is JSON: the statement's id, the journal and the Groth16 seal
+//! (`lichen_babe::sp1`; 256 bytes on BN254), all hex.
 //!
 //! Built with the `cuda` feature, it proves on the GPU when the driver
 //! lists one, through SP1's pinned GPU server, and on the CPU otherwise.
@@ -44,10 +51,12 @@ mod hp;
 mod probe;
 mod reads;
 mod setup;
+mod suite;
 mod zkvm;
 
 use anyhow::{bail, ensure, Context, Result};
 use sp1_sdk::prelude::*;
+use suite::Suite;
 
 /// `args` as `count` positionals, then at most one program, then any
 /// number of `--assume <proof>`: the proofs of the chain program the
@@ -77,21 +86,26 @@ fn with_assumptions<'a>(
 fn main() -> Result<()> {
     // The environment the SDK reads, set before any thread is.
     let (args, own) = setup::take_setup(std::env::args().skip(1).collect())?;
+    let (args, named) = suite::take_suite(args)?;
+    let command = args.first().map(String::as_str);
+    let proves = matches!(command, Some("hp-prove" | "setup-test"));
+    ensure!(
+        named.is_none() || proves || command == Some("setup-install"),
+        "--suite is of setup-install, setup-test and hp-prove"
+    );
+    let suite = named.unwrap_or(Suite::Bn254);
     if let Some(dir) = &own {
-        ensure!(
-            matches!(
-                args.first().map(String::as_str),
-                Some("hp-prove" | "setup-test")
-            ),
-            "--setup is of hp-prove and setup-test"
-        );
-        setup::use_setup(dir)?;
+        ensure!(proves, "--setup is of hp-prove and setup-test");
+        setup::use_setup_for(suite, dir)?;
+    }
+    if proves {
+        suite.check_prover(own.is_some())?;
     }
     probe::use_share();
-    tokio::runtime::Runtime::new()?.block_on(run(args))
+    tokio::runtime::Runtime::new()?.block_on(run(args, suite))
 }
 
-async fn run(args: Vec<String>) -> Result<()> {
+async fn run(args: Vec<String>, suite: Suite) -> Result<()> {
     probe::with_parent();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
@@ -133,9 +147,18 @@ async fn run(args: Vec<String>) -> Result<()> {
         ["hp-reads", base, program @ ..] if program.len() <= 1 => {
             reads::reads(base, program.first().copied()).await
         }
-        ["setup-install", keys, dir] => {
-            setup::install(keys.as_ref(), dir.as_ref(), &probe::groth16_dir())
+        ["setup-install", keys, dir] if suite == Suite::Bn254 => setup::install_for(
+            suite,
+            keys.as_ref(),
+            dir.as_ref(),
+            &probe::groth16_dir(),
+        ),
+        ["setup-install", keys, dir, circuit] if suite == Suite::Bls12381 => {
+            setup::install_for(suite, keys.as_ref(), dir.as_ref(), circuit.as_ref())
         }
+        ["setup-install", ..] if suite == Suite::Bls12381 => bail!(
+            "usage: licash-sp1 setup-install <keys-dir> <setup-dir> <circuit-dir> --suite bls12-381: SP1 has no public Groth16 setup on BLS12-381 to take the circuit's files from"
+        ),
         // The benchmark's input proven under a setup: a hub's test of a
         // contract's own before it opens one under it.
         ["setup-test", work, program @ ..] if program.len() <= 1 => {
@@ -146,7 +169,7 @@ async fn run(args: Vec<String>) -> Result<()> {
             println!("{}", serde_json::to_string(&report)?);
             Ok(())
         }
-        _ => bail!("usage: licash-sp1 vkey <elf> | hp-exec <input.bin> [program] [--assume <proof>].. | hp-prove <input.bin> <work-dir> [program] [--assume <proof>].. | chain-exec <batch.bin> [program] [--assume <proof>] | chain-prove <batch.bin> <work-dir> [program] [--assume <proof>] | hp-reads <base.bin> [program] | probe [program] | bench <out.json> [program] | setup-install <keys-dir> <setup-dir> | setup-test <work-dir> [program] (hp-prove and setup-test: [--setup <setup-dir>])"),
+        _ => bail!("usage: licash-sp1 vkey <elf> | hp-exec <input.bin> [program] [--assume <proof>].. | hp-prove <input.bin> <work-dir> [program] [--assume <proof>].. | chain-exec <batch.bin> [program] [--assume <proof>] | chain-prove <batch.bin> <work-dir> [program] [--assume <proof>] | hp-reads <base.bin> [program] | probe [program] | bench <out.json> [program] | setup-install <keys-dir> <setup-dir> | setup-test <work-dir> [program] (hp-prove and setup-test: [--setup <setup-dir>]; setup-install, setup-test and hp-prove: [--suite bn254 | bls12-381])"),
     }
 }
 

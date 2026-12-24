@@ -15,6 +15,7 @@ use anyhow::{Context, Result};
 use licash_hp::HubInput;
 
 use crate::probe;
+use crate::suite::Suite;
 use crate::zkvm::{self, agrees, keep};
 use sp1_sdk::ProvingKey;
 
@@ -62,9 +63,9 @@ pub async fn exec(path: &str, program: Option<&str>, assume: &[String]) -> Resul
     Ok(())
 }
 
-/// The export of a proof: the statement's id, its journal, the 256-byte
+/// The export of a proof: the statement's id, its journal, the Groth16
 /// seal (`lichen_babe::sp1::proof_from_seal`'s input), all hex.
-fn export(id: &[u8; 32], journal: &[u8], seal: &[u8; 256]) -> Result<Vec<u8>> {
+fn export(id: &[u8; 32], journal: &[u8], seal: &[u8]) -> Result<Vec<u8>> {
     let data = serde_json::json!({
         "image_id": hex::encode(id),
         "journal": hex::encode(journal),
@@ -133,7 +134,13 @@ pub async fn prove_input(
         proof.public_values.as_slice() == expected,
         "the proof's journal is not the library's"
     );
-    let seal = zkvm::seal(&proof, &id, &zkvm::groth16_key()?)?;
+    let seal = zkvm::seal(
+        Suite::Bn254,
+        &proof.bytes(),
+        proof.public_values.as_slice(),
+        &id,
+        &zkvm::groth16_key()?,
+    )?;
     keep(&out, &export(&id, &expected, &seal)?)?;
     println!(
         "hp: proved on the {}, verified and exported {} ({:.1} s)",
