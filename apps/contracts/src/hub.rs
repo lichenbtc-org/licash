@@ -336,6 +336,23 @@ impl Refused {
     }
 }
 
+/// Why a spend was not taken as the payment for a setup.
+#[derive(Debug)]
+pub enum NotPaid {
+    /// The spend, released, buys no check of the setup, nor ever will, and
+    /// why: answered 409 with [`crate::setup::SPEND`], on which alone its
+    /// holder pays again.
+    Used(&'static str),
+    /// Refused otherwise, which says nothing of what the spend may pay for.
+    Refused(Refused),
+}
+
+impl From<Refused> for NotPaid {
+    fn from(refused: Refused) -> Self {
+        Self::Refused(refused)
+    }
+}
+
 /// Releases the spend of a holder's payment for her setup (the first
 /// argument), told the fee due for it in sat (the second): the spend's
 /// proposal, if its public fee is that much beyond the fee due for the
@@ -802,13 +819,14 @@ impl Openings {
     /// hub's fee for her own setup at least, beside the fee of the spend
     /// (`pay_setups_with`'s ledger), which the hub then releases. Refused
     /// without releasing it if it pays less. One spend pays one setup, for
-    /// one check (`setups::Setups::pay`). A setup paid for already is told
-    /// so, nothing released. Its status after.
+    /// one check (`setups::Setups::pay`): a spend that paid for another, or
+    /// for a check that was had, is [`NotPaid::Used`]. A setup paid for
+    /// already is told so, nothing released. Its status after.
     pub async fn pay_setup(
         &self,
         digest: [u8; 32],
         release: licash_api::Release,
-    ) -> Result<crate::setup::Status, Refused> {
+    ) -> Result<crate::setup::Status, NotPaid> {
         let setups = self.setups.get().ok_or_else(no_setups)?.clone();
         let fee = self.timing().own_setup_fee().ok_or_else(no_setups)?;
         let payer = self.setup_payer.get().cloned();
@@ -1895,6 +1913,18 @@ impl IntoResponse for Refused {
     }
 }
 
+impl IntoResponse for NotPaid {
+    fn into_response(self) -> Response {
+        match self {
+            NotPaid::Used(reason) => {
+                let used = [(crate::setup::SPEND, crate::setup::SPEND_USED)];
+                (StatusCode::CONFLICT, used, reason).into_response()
+            }
+            NotPaid::Refused(refused) => refused.into_response(),
+        }
+    }
+}
+
 impl IntoResponse for Answer {
     fn into_response(self) -> Response {
         match self {
@@ -1946,7 +1976,7 @@ async fn setup_paid(
     State(openings): State<Arc<Openings>>,
     UrlPath(digest): UrlPath<String>,
     axum::Json(release): axum::Json<licash_api::Release>,
-) -> Result<axum::Json<crate::setup::Status>, Refused> {
+) -> Result<axum::Json<crate::setup::Status>, NotPaid> {
     let digest = crate::parse_id(&digest).map_err(Refused::bad)?;
     Ok(axum::Json(openings.pay_setup(digest, release).await?))
 }
@@ -3273,6 +3303,8 @@ mod tests {
         use std::sync::atomic::{AtomicU64, Ordering};
 
         const FEE: u64 = 40_000;
+        // A spend the ledger took as the payment for another service.
+        const OTHER_SERVICE: u8 = 0xcf;
         let dir = tempfile::tempdir().unwrap();
         let openings = test_openings(dir.path());
         let limits = setups::Limits {
@@ -3306,6 +3338,9 @@ mod tests {
                     reason: "the spend pays the hub too little".into(),
                 });
             }
+            if release.keyset.0[0] == OTHER_SERVICE {
+                return Err(Refused::stale("the spend paid for another service"));
+            }
             releases.fetch_add(1, Ordering::SeqCst);
             // The spend's proposal: the keyset's first byte, here.
             Ok([release.keyset.0[0]; 32])
@@ -3325,13 +3360,23 @@ mod tests {
             let url = url(SETUP, digest);
             ask(HttpRequest::get(url).body(Body::empty()).unwrap()).await
         };
-        let pay = |digest, spend: u8| async move {
+        let paying = |digest, spend: u8| {
             let body = format!(r#"{{"keyset":"{spend:02x}","signed":"00","witness":"00"}}"#);
-            let request = HttpRequest::post(url(SETUP_PAID, digest))
+            HttpRequest::post(url(SETUP_PAID, digest))
                 .header("content-type", "application/json")
                 .body(Body::from(body))
-                .unwrap();
-            ask(request).await
+                .unwrap()
+        };
+        let pay = |digest, spend: u8| async move { ask(paying(digest, spend)).await };
+        // What the answer to a payment says of its spend, in the header.
+        let marked = |digest, spend: u8| {
+            let answer = app.clone().oneshot(paying(digest, spend));
+            async move {
+                let answer = answer.await.unwrap();
+                let marks = answer.headers().get_all("licash-spend").iter();
+                let marks: Vec<_> = marks.map(|v| v.to_str().unwrap().to_owned()).collect();
+                (answer.status(), marks)
+            }
         };
         let upload = |digest| async move {
             let length = *crate::setup::Part::Phase1.sizes().start();
@@ -3368,6 +3413,18 @@ mod tests {
         let (code, why) = pay(8, 1).await;
         assert_eq!(code, StatusCode::CONFLICT, "{why}");
         assert_eq!(status(8).await.1, r#"{"state":"unpaid"}"#);
+        // It is said used, for her to pay again; a spend refused otherwise
+        // is not, a conflict of the ledger's no more than one paying less.
+        let used = vec!["used".to_owned()];
+        assert_eq!(marked(8, 1).await, (StatusCode::CONFLICT, used));
+        assert_eq!(
+            marked(8, OTHER_SERVICE).await,
+            (StatusCode::CONFLICT, vec![])
+        );
+        pays.store(FEE - 1, Ordering::SeqCst);
+        assert_eq!(marked(8, 2).await, (StatusCode::PAYMENT_REQUIRED, vec![]));
+        assert_eq!(marked(7, 2).await, (StatusCode::OK, vec![]));
+        pays.store(FEE, Ordering::SeqCst);
         // Paid for: its part is read, short of what the request said.
         let (code, why) = upload(7).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{why}");

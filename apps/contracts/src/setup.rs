@@ -23,6 +23,14 @@ pub const SETUP: &str = "/v1/contracts/setups/{digest}";
 /// it). The hub releases it and, if it pays enough, takes the setup for one
 /// check: the setup's [`Status`]. One spend pays one setup.
 pub const SETUP_PAID: &str = "/v1/contracts/setups/{digest}/paid";
+/// The header a hub sets, to [`SPEND_USED`], on its refusal (409) of a
+/// spend posted to [`SETUP_PAID`] that it released and that buys no check
+/// of the setup, nor ever will: it paid for a check that was had, or for
+/// another setup. She pays again on it alone: no other refusal, and
+/// nothing a refusal says in words, tells her that a payment is used up.
+pub const SPEND: &str = "licash-spend";
+/// What [`SPEND`] says of such a spend.
+pub const SPEND_USED: &str = "used";
 /// PUT a part (`phase1` or `phase2`, [`Part`]) of the transcript of the
 /// setup `digest` (hex), its bytes the body, once it is paid: the setup's
 /// [`Status`]. Refused with 402 until then.

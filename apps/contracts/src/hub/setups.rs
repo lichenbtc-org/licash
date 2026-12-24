@@ -49,7 +49,7 @@ use bitcoin::TxOut;
 use futures_util::StreamExt as _;
 use lichen_babe::sp1::Key;
 
-use super::Refused;
+use super::{NotPaid, Refused};
 use crate::setup::{Part, Status};
 
 /// The circuit version SP1's prover names a setup's directory by.
@@ -198,6 +198,18 @@ pub(super) fn signed_by(digest: [u8; 32], coin: &TxOut, signature: &[u8]) -> boo
     bitcoin::secp256k1::Secp256k1::verification_only()
         .verify_schnorr(&signature, &message, &key)
         .is_ok()
+}
+
+/// What `payments/<proposal>` says its spend paid for, as [`Setups::pay`]
+/// and [`Setups::used`] write it: the setup (`<digest>`), and whether its
+/// check was had (`<digest> used`). None of anything else.
+fn recorded(of: &str) -> Option<([u8; 32], bool)> {
+    let (setup, used) = match of.strip_suffix(" used") {
+        Some(setup) => (setup, true),
+        None => (of, false),
+    };
+    let digest = crate::parse_id(setup).ok()?;
+    (hex(&digest) == setup).then_some((digest, used))
 }
 
 impl Setups {
@@ -410,11 +422,13 @@ impl Setups {
     }
 
     /// Record that the spend `proposal` paid for setup `digest`, before
-    /// the holder is told: refused if it paid another setup, or this one's
-    /// check was had already; nothing new if it is recorded. Held to
+    /// the holder is told: [`NotPaid::Used`] if it paid another setup, or
+    /// this one's check was had already; nothing new if it is recorded.
+    /// A record of the spend that is not read, or not as `recorded` reads
+    /// one, says neither: unavailable, never used. Held to
     /// `payments/` first: a stop between the two leaves a payment the same
     /// spend completes.
-    pub fn pay(&self, digest: &[u8; 32], proposal: &[u8; 32]) -> Result<(), Refused> {
+    pub fn pay(&self, digest: &[u8; 32], proposal: &[u8; 32]) -> Result<(), NotPaid> {
         let _paying = self
             .admitting
             .lock()
@@ -426,17 +440,22 @@ impl Setups {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(Refused::unavailable(e)),
         };
-        match read(&by_spend)? {
-            Some(of) if of == hex(digest) => {}
-            Some(of) if of == format!("{} used", hex(digest)) => {
-                return Err(Refused::stale(
+        match read(&by_spend)?.map(|of| recorded(&of).ok_or(())) {
+            Some(Ok((paid, false))) if paid == *digest => {}
+            Some(Ok((paid, true))) if paid == *digest => {
+                return Err(NotPaid::Used(
                     "this spend paid for this setup's check, had: pay again",
                 ))
             }
-            Some(_) => {
-                return Err(Refused::stale(
+            Some(Ok(_)) => {
+                return Err(NotPaid::Used(
                     "this spend paid for another setup: a spend pays one",
                 ))
+            }
+            Some(Err(_)) => {
+                tracing::error!(spend = %hex(proposal), "what a spend paid for is not read");
+                let unread = "the hub cannot read what this spend paid for";
+                return Err(Refused::unavailable(unread).into());
             }
             None => write_whole(&by_spend, hex(digest).as_bytes()).map_err(Refused::unavailable)?,
         }
@@ -1009,6 +1028,15 @@ mod tests {
         s.pay(digest, &[proposal; 32]).unwrap();
     }
 
+    /// Why the spend `proposal` (its byte), posted for setup `digest`, is
+    /// said to buy no check of it.
+    fn used(s: &Setups, digest: &[u8; 32], proposal: u8) -> &'static str {
+        match s.pay(digest, &[proposal; 32]) {
+            Err(NotPaid::Used(why)) => why,
+            other => panic!("not said used: {other:?}"),
+        }
+    }
+
     /// An upload is taken only of a setup paid for, and of a size SP1's
     /// circuit's may be: one not paid for is told so (402), and is
     /// unpaid whatever it holds.
@@ -1053,12 +1081,8 @@ mod tests {
         // Again, as a holder whose answer was lost asks it.
         paid_by(&s, &d, 1);
         assert!(s.paid(&d));
-        let another = s.pay(&e, &[1; 32]).unwrap_err();
-        assert!(
-            another.reason.contains("another setup"),
-            "{}",
-            another.reason
-        );
+        let another = used(&s, &e, 1);
+        assert!(another.contains("another setup"), "{another}");
         assert!(!s.paid(&e));
         assert_eq!(s.status(&e), Status::Unpaid);
         // Its payment survives its upload dropped.
@@ -1097,10 +1121,10 @@ mod tests {
         s.round().unwrap();
         assert!(matches!(s.status(&d), Status::Failed { .. }));
         assert!(!s.paid(&d));
-        let again = s.pay(&d, &[1; 32]).unwrap_err();
-        assert!(again.reason.contains("pay again"), "{}", again.reason);
-        let other = s.pay(&[8; 32], &[1; 32]).unwrap_err();
-        assert!(other.reason.contains("another setup"), "{}", other.reason);
+        let again = used(&s, &d, 1);
+        assert!(again.contains("pay again"), "{again}");
+        let other = used(&s, &[8; 32], 1);
+        assert!(other.contains("another setup"), "{other}");
         // Paid for again, by another spend, once the operator took it again.
         std::fs::remove_dir_all(s.dir_of(&d)).unwrap();
         assert_eq!(s.status(&d), Status::Unpaid);
@@ -1113,6 +1137,62 @@ mod tests {
             s.round().unwrap();
         }
         assert!(matches!(s.status(&d), Status::Failed { .. }));
+        assert!(s.paid(&d));
+    }
+
+    /// A spend is said to buy no check of a setup only where its record
+    /// reads so: of that setup's check, had, or of another setup, its check
+    /// had or not. A record that reads otherwise, or is not read, says
+    /// nothing of the spend: the hub cannot serve, takes no payment by it
+    /// and leaves the record as it is.
+    #[test]
+    fn a_spend_is_said_used_only_where_its_record_reads_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = setups(tmp.path(), "false", "false");
+        let (d, e) = ([0xa7; 32], [0xb8; 32]);
+        let record = |proposal: u8, of: &[u8]| {
+            std::fs::write(s.payment_of(&[proposal; 32]), of).unwrap();
+        };
+        record(1, format!("{} used", hex(&d)).as_bytes());
+        assert!(used(&s, &d, 1).contains("pay again"));
+        record(2, hex(&e).as_bytes());
+        assert!(used(&s, &d, 2).contains("another setup"));
+        record(3, format!("{} used", hex(&e)).as_bytes());
+        assert!(used(&s, &d, 3).contains("another setup"));
+        let unserved = |proposal: u8| match s.pay(&d, &[proposal; 32]) {
+            Err(NotPaid::Refused(refused)) => {
+                assert_eq!(
+                    refused.status,
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    "{}",
+                    refused.reason
+                );
+                assert!(!s.paid(&d));
+            }
+            other => panic!("a record not read was acted on: {other:?}"),
+        };
+        let unread: [Vec<u8>; 10] = [
+            Vec::new(),
+            b"used".to_vec(),
+            hex(&d)[..63].into(),
+            format!("{}0", hex(&d)).into(),
+            hex(&d).to_uppercase().into(),
+            format!("{}\n", hex(&d)).into(),
+            format!("{} used\n", hex(&d)).into(),
+            format!("{}  used", hex(&e)).into(),
+            format!("{} spent", hex(&e)).into(),
+            [hex(&d).as_bytes(), &[0xff]].concat(),
+        ];
+        for of in unread {
+            record(4, &of);
+            unserved(4);
+            assert_eq!(std::fs::read(s.payment_of(&[4; 32])).unwrap(), of);
+        }
+        std::fs::create_dir(s.payment_of(&[5; 32])).unwrap();
+        unserved(5);
+        // Its own record, a stop having kept no more: the payment it is.
+        record(6, hex(&d).as_bytes());
+        paid_by(&s, &d, 6);
         assert!(s.paid(&d));
     }
 
