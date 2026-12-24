@@ -1392,7 +1392,9 @@ confirm in), or the
 holder's timeout pays her what she claims, as if it had not responded. So
 the hub proves one statement at a time, earliest deadline first, and
 responds to a claim only if its prover can still make that proof in time
-without making one it committed to late; contested by more holders at once
+without making one it committed to late. It does not set a proof it is
+making aside for one due sooner: a claim's proof is planned after the one
+being made, and the hub responds only if it is in time then. Contested by more holders at once
 than it can prove for, it proves for the largest stakes and lets the others'
 timeouts pay them (a claim is decided on the poll after the one that first
 saw it, all of them known). It plans with its prover's speed, measured at
@@ -1601,7 +1603,9 @@ responds to claims within what those make in time with room for a machine
 to fail a proof late (3 minutes past its planned time, 2 more before it is
 taken as lost, and the renting's looks to notice and hand it on) and for
 another, rented then, to make it again in full, and alerts when the proofs it
-committed to would be late even with all of them. For a proof that can start now it rents at
+committed to would be late even with all of them. To respond to a claim, it
+plans a machine making a proof as held by it until then, that proof failing
+once too. For a proof that can start now it rents at
 once, the fewest machines that make in time what all would; for one that
 can start only later (a standby's, from halfway through its window) it
 waits until a machine rented 10 minutes later would be too late. It lets a
