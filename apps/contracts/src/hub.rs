@@ -761,11 +761,11 @@ impl Openings {
                     }
                     format!(
                         "contract {} is live under its holder's own setup {}, not ready here \
-                         ({:?}): none of its claims is answered until it is (setups/ of the \
+                         ({}): none of its claims is answered until it is (setups/ of the \
                          hub it was opened at)",
                         crate::hex_id(&id),
                         hex::encode(digest),
-                        setups.status(&digest)
+                        setups.said(&digest)
                     )
                 }
                 Err(e) => format!(
@@ -802,9 +802,9 @@ impl Openings {
         match setups.ready(&digest) {
             Some(_) => Ok(terms),
             None => Err(Refused::bad(format!(
-                "her setup {} is not ready here: {:?}",
+                "her setup {} is not ready here: {}",
                 hex::encode(digest),
-                setups.status(&digest)
+                setups.said(&digest)
             ))),
         }
     }
@@ -812,7 +812,7 @@ impl Openings {
     /// The [`crate::setup::Status`] of her setup `digest` here.
     pub fn setup_status(&self, digest: &[u8; 32]) -> Result<crate::setup::Status, Refused> {
         let setups = self.setups.get().ok_or_else(no_setups)?;
-        Ok(setups.status(digest))
+        setups.status(digest)
     }
 
     /// Take the spend `release` as the payment for her setup `digest`: the
@@ -839,7 +839,7 @@ impl Openings {
         let paid =
             tokio::task::spawn_blocking(move || paying.pay_once(&digest, || payer(&release, fee)));
         paid.await.map_err(Refused::unavailable)??;
-        Ok(setups.status(&digest))
+        Ok(setups.status(&digest)?)
     }
 
     /// Release the spends that pay for her setups through `f` from now on:

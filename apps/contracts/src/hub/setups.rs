@@ -6,7 +6,15 @@
 //! paid for the setup's check (its proposal), while the check is still to
 //! be had; `setups/payments/<proposal>` names the setup that spend paid
 //! for, once and for all (a spend pays one setup), `<digest> used` once
-//! the check refused the transcript: one payment buys one verdict.
+//! the check refused the transcript: one payment buys one verdict. The
+//! spend's record is the authority, written first and dropped never: a
+//! marker counts only while the record of the spend it names reads
+//! `<digest>`, and one naming a spend used up (the hub stopped between
+//! the two) counts for nothing. A marker or a record that is not read, or
+//! that do not agree, say neither paid nor unpaid: its status, an upload
+//! and a payment are unavailable, no spend released and no check started,
+//! until the operator mends them. Nothing mends them at start: each
+//! reading applies the rule.
 //!
 //! - `phase1.bin`, `phase2.bin`: its transcript, each written as `.part`
 //!   and renamed once whole.
@@ -26,7 +34,10 @@
 //! An upload left idle is dropped whole, its directory with it; what was
 //! paid for stays, and it may be uploaded again. An operator who wants a
 //! refused setup taken again deletes its directory, and its payment is
-//! used up if its transcript did not verify: it is paid for again.
+//! used up if its transcript did not verify: it is paid for again. The
+//! same of a transcript left whole on a payment used up, which the hub
+//! neither checks nor refuses: one it refused, stopping before it kept
+//! the refusal, or one a hub before took on that payment.
 //! Setups held before payments (`setups/coins/`, left unused) are taken
 //! as they are, those whole or further; an upload begun then is paid for
 //! to go on.
@@ -205,8 +216,32 @@ pub(super) fn signed_by(digest: [u8; 32], coin: &TxOut, signature: &[u8]) -> boo
         .is_ok()
 }
 
+/// What the file at `path` holds: None if there is none, an error if it
+/// is there and is not read.
+fn read(path: &Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(held) => Ok(Some(held)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// What is recorded of the payment for a setup's check: its marker
+/// (`paid/<digest>`) and the record of the spend it names, read together
+/// ([`Setups::payment`]).
+enum Payment {
+    /// No spend is named: not paid for.
+    None,
+    /// The spend named, whose record says it paid for the setup, its
+    /// check not had: paid for.
+    Due([u8; 32]),
+    /// The spend named is used up, as its record says: the hub stopped
+    /// before it dropped the marker. Not paid for.
+    Used,
+}
+
 /// What `payments/<proposal>` says its spend paid for, as [`Setups::pay`]
-/// and [`Setups::used`] write it: the setup (`<digest>`), and whether its
+/// and [`Setups::refuse`] write it: the setup (`<digest>`), and whether its
 /// check was had (`<digest> used`). None of anything else.
 fn recorded(of: &str) -> Option<([u8; 32], bool)> {
     let (setup, used) = match of.strip_suffix(" used") {
@@ -292,10 +327,19 @@ impl Setups {
 
     /// How far setup `digest` got, as its holder is told: one not paid for
     /// and not whole is [`Status::Unpaid`], whatever it holds.
-    pub fn status(&self, digest: &[u8; 32]) -> Status {
-        match self.state(digest) {
-            Status::Absent | Status::Uploading { .. } if !self.paid(digest) => Status::Unpaid,
+    pub fn status(&self, digest: &[u8; 32]) -> Result<Status, Refused> {
+        Ok(match self.state(digest) {
+            Status::Absent | Status::Uploading { .. } if !self.paid(digest)? => Status::Unpaid,
             state => state,
+        })
+    }
+
+    /// How far setup `digest` got, for a message of the hub's own: why
+    /// that is not told, if it is not.
+    pub fn said(&self, digest: &[u8; 32]) -> String {
+        match self.status(digest) {
+            Ok(status) => format!("{status:?}"),
+            Err(refused) => refused.reason,
         }
     }
 
@@ -334,17 +378,17 @@ impl Setups {
     /// unless `keep_installed` (its test proof failed, which may be the
     /// hub's fault: the operator may try it again, deleting `failed` and
     /// `tests`). Never of a setup that was ready: contracts may be open
-    /// under it.
-    fn fail(&self, digest: &[u8; 32], reason: &str, keep_installed: bool) {
+    /// under it. Whether its refusal is kept.
+    fn fail(&self, digest: &[u8; 32], reason: &str, keep_installed: bool) -> bool {
         let dir = self.dir_of(digest);
         if dir.join("ready").exists() {
             tracing::error!(setup = %hex(digest), "a ready setup not refused: {reason}");
-            return;
+            return false;
         }
         tracing::warn!(setup = %hex(digest), "a holder's setup refused: {reason}");
         if let Err(e) = write_whole(&dir.join("failed"), reason.as_bytes()) {
             tracing::error!(setup = %hex(digest), "its refusal not kept: {e:#}");
-            return;
+            return false;
         }
         for part in Part::ALL {
             let _ = std::fs::remove_file(dir.join(part.file()));
@@ -354,6 +398,7 @@ impl Setups {
         if !keep_installed {
             let _ = std::fs::remove_dir_all(self.installed(digest));
         }
+        true
     }
 
     /// That `length` bytes, said, may be part `part` of SP1's circuit's
@@ -385,7 +430,7 @@ impl Setups {
         length: Option<u64>,
     ) -> Result<Promised<'_>, Refused> {
         Self::sized(part, length)?;
-        if !self.paid(digest) {
+        if !self.paid(digest)? {
             return Err(Refused {
                 status: axum::http::StatusCode::PAYMENT_REQUIRED,
                 reason: "this setup is not paid for: pay the hub first".into(),
@@ -422,49 +467,95 @@ impl Setups {
         Ok(Promised { setups: self, key })
     }
 
-    /// Whether setup `digest` is paid for, its check not had yet.
-    pub fn paid(&self, digest: &[u8; 32]) -> bool {
-        self.dir.join("paid").join(hex(digest)).exists()
+    /// Whether setup `digest` is paid for, its check not had yet: refused
+    /// as unavailable if that is not read ([`Setups::payment`]).
+    pub fn paid(&self, digest: &[u8; 32]) -> Result<bool, Refused> {
+        Ok(matches!(self.payment(digest)?, Payment::Due(_)))
+    }
+
+    /// `paid/<digest>`: the spend that paid for the setup's check.
+    fn marker_of(&self, digest: &[u8; 32]) -> PathBuf {
+        self.dir.join("paid").join(hex(digest))
+    }
+
+    /// What is recorded of the payment for setup `digest`'s check. The
+    /// record of a spend is the authority: once it reads used the spend
+    /// buys nothing more, whatever marker names it. A marker or a record
+    /// that is not read, a marker naming a spend of no record, or of a
+    /// record naming another setup, say neither that it is paid for nor
+    /// that it is not: unavailable, and logged, until the operator mends
+    /// them. Nothing is written.
+    fn payment(&self, digest: &[u8; 32]) -> Result<Payment, Refused> {
+        let unread = |why: String| {
+            tracing::error!(setup = %hex(digest), "what paid for it is not read: {why}");
+            Refused::unavailable("the hub cannot read what paid for this setup")
+        };
+        let proposal = match read(&self.marker_of(digest)) {
+            Ok(None) => return Ok(Payment::None),
+            Ok(Some(named)) => crate::parse_id(named.trim())
+                .map_err(|_| unread("its marker in paid/ names no spend".into()))?,
+            Err(e) => return Err(unread(format!("its marker in paid/: {e}"))),
+        };
+        let spend = hex(&proposal);
+        match read(&self.payment_of(&proposal)) {
+            Ok(Some(of)) => match recorded(&of) {
+                Some((paid, false)) if paid == *digest => Ok(Payment::Due(proposal)),
+                Some((paid, true)) if paid == *digest => Ok(Payment::Used),
+                Some(_) => Err(unread(format!("payments/{spend} names another setup"))),
+                None => Err(unread(format!(
+                    "payments/{spend} is not as the hub writes it"
+                ))),
+            },
+            Ok(None) => Err(unread(format!("its marker names {spend}, of no record"))),
+            Err(e) => Err(unread(format!("payments/{spend}: {e}"))),
+        }
     }
 
     /// Take a payment for setup `digest`, unless it is paid for: `release`
     /// releases its spend (the money moves there) and answers its
     /// proposal, recorded ([`Setups::pay`]) before another payment is
     /// looked at. Of two spends posted at once for one setup the second
-    /// finds it paid for, and nothing of it is released. It waits for the
-    /// release: called off the threads that serve.
+    /// finds it paid for, and nothing of it is released; none is released
+    /// either for a setup whose payment is not read
+    /// ([`Setups::payment`]). It waits for the release: called off the
+    /// threads that serve.
     pub fn pay_once(
         &self,
         digest: &[u8; 32],
         release: impl FnOnce() -> Result<[u8; 32], Refused>,
     ) -> Result<(), NotPaid> {
         let _paying = self.paying.lock().unwrap_or_else(PoisonError::into_inner);
-        if !self.paid(digest) {
-            let spend = release()?;
-            self.pay(digest, &spend)?;
+        match self.payment(digest)? {
+            Payment::Due(_) => return Ok(()),
+            // Its operator's ([`Setups::verify`]): what another payment
+            // would buy is not told.
+            Payment::Used if self.state(digest) == Status::Queued => {
+                let held = "the hub holds this setup's transcript on a payment used up, and \
+                            takes no other for it until its operator has it taken again";
+                return Err(Refused::unavailable(held).into());
+            }
+            Payment::Used | Payment::None => {}
         }
-        Ok(())
+        let spend = release()?;
+        self.pay(digest, &spend)
     }
 
     /// Record that the spend `proposal` paid for setup `digest`, before
     /// the holder is told: [`NotPaid::Used`] if it paid another setup, or
     /// this one's check was had already; nothing new if it is recorded.
     /// A record of the spend that is not read, or not as `recorded` reads
-    /// one, says neither: unavailable, never used. Held to
+    /// one, says neither: unavailable, never used; so is a setup whose own
+    /// payment is not read ([`Setups::payment`]), nothing recorded. Held to
     /// `payments/` first: a stop between the two leaves a payment the same
-    /// spend completes.
+    /// spend completes. The marker of a spend used up is replaced.
     pub fn pay(&self, digest: &[u8; 32], proposal: &[u8; 32]) -> Result<(), NotPaid> {
         let _paying = self
             .admitting
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let payment = self.payment(digest)?;
         let by_spend = self.payment_of(proposal);
-        let by_setup = self.dir.join("paid").join(hex(digest));
-        let read = |path: &Path| match std::fs::read_to_string(path) {
-            Ok(of) => Ok(Some(of)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(Refused::unavailable(e)),
-        };
+        let read = |path: &Path| read(path).map_err(Refused::unavailable);
         match read(&by_spend)?.map(|of| recorded(&of).ok_or(())) {
             Some(Ok((paid, false))) if paid == *digest => {}
             Some(Ok((paid, true))) if paid == *digest => {
@@ -484,8 +575,9 @@ impl Setups {
             }
             None => write_whole(&by_spend, hex(digest).as_bytes()).map_err(Refused::unavailable)?,
         }
-        if read(&by_setup)?.is_none() {
-            write_whole(&by_setup, hex(proposal).as_bytes()).map_err(Refused::unavailable)?;
+        if !matches!(payment, Payment::Due(_)) {
+            write_whole(&self.marker_of(digest), hex(proposal).as_bytes())
+                .map_err(Refused::unavailable)?;
         }
         Ok(())
     }
@@ -495,22 +587,51 @@ impl Setups {
         self.dir.join("payments").join(hex(proposal))
     }
 
-    /// The check of setup `digest` is had: its payment is used up, so that
-    /// its holder pays again for another. The spend stays recorded.
-    fn used(&self, digest: &[u8; 32]) {
-        let paid = self.dir.join("paid").join(hex(digest));
-        let Ok(proposal) = std::fs::read_to_string(&paid) else {
+    /// Refuse setup `digest`, whose transcript its check refused for `why`:
+    /// its verdict is had, and the payment its check began on, the spend
+    /// `paying`, is used up, so that its holder pays again for another.
+    /// The spend stays recorded. Each step is kept before the next: the
+    /// spend's record (`<digest> used`, from when it buys nothing more),
+    /// then the refusal, then its marker dropped. A stop after the first
+    /// leaves the transcript whole on a payment used up, its operator's
+    /// ([`Setups::verify`]); after the second, a marker that counts for
+    /// nothing. Where the record is not rewritten, as the hub wrote it
+    /// for this setup, the refusal is not kept: the check is the hub's to
+    /// have again.
+    fn refuse(&self, digest: &[u8; 32], why: &str, paying: Option<[u8; 32]>) {
+        // No payment is recorded for it meanwhile ([`Setups::pay`]).
+        let _paying = self
+            .admitting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(proposal) = paying else {
+            self.fail(digest, why, false);
             return;
         };
-        let used = (|| -> Result<()> {
-            let proposal = crate::parse_id(proposal.trim())?;
-            let path = self.payment_of(&proposal);
-            write_whole(&path, format!("{} used", hex(digest)).as_bytes())?;
-            std::fs::remove_file(&paid)?;
-            Ok(())
-        })();
+        let record = self.payment_of(&proposal);
+        let used = match read(&record).map(|of| of.as_deref().and_then(recorded)) {
+            Ok(Some((paid, true))) if paid == *digest => Ok(()),
+            Ok(Some((paid, false))) if paid == *digest => {
+                write_whole(&record, format!("{} used", hex(digest)).as_bytes())
+            }
+            Ok(_) => Err(anyhow::anyhow!("the record of its spend names it no more")),
+            Err(e) => Err(e.into()),
+        };
         if let Err(e) = used {
-            tracing::error!(setup = %hex(digest), "its payment not used up: {e:#}");
+            tracing::error!(
+                setup = %hex(digest),
+                "its payment not used up, so its refusal not kept ({why}): {e:#}"
+            );
+            return;
+        }
+        if !self.fail(digest, why, false) {
+            return;
+        }
+        let marker = self.marker_of(digest);
+        if matches!(read(&marker), Ok(Some(named)) if named.trim() == hex(&proposal)) {
+            if let Err(e) = std::fs::remove_file(&marker) {
+                tracing::error!(setup = %hex(digest), "the marker of its payment, used up: {e:#}");
+            }
         }
     }
 
@@ -573,7 +694,7 @@ impl Setups {
         };
         self.receive(digest, part, length, body).await?;
         self.wake.notify_all();
-        Ok(self.status(&digest))
+        self.status(&digest)
     }
 
     async fn receive(
@@ -695,13 +816,32 @@ impl Setups {
             );
             return;
         }
+        // The payment its check is had on, used up if it refuses the
+        // transcript ([`Setups::refuse`]). None starts on one not read,
+        // nor on one used up: its transcript is one the hub refused,
+        // stopping before it kept the refusal, or one a hub before took on
+        // that payment, and which is not told.
+        let paying = match self.payment(digest) {
+            Ok(Payment::Due(proposal)) => Some(proposal),
+            Ok(Payment::None) => None,
+            Ok(Payment::Used) => {
+                tracing::error!(
+                    setup = %hex(digest),
+                    "its transcript is whole on a payment used up: not checked, nor refused. \
+                     Delete its directory for it to be paid for and uploaded again"
+                );
+                return;
+            }
+            Err(_) => return,
+        };
         let dir = self.dir_of(digest);
         let attempts: u32 = std::fs::read_to_string(dir.join("attempts"))
             .ok()
             .and_then(|a| a.trim().parse().ok())
             .unwrap_or(0);
         if attempts >= ATTEMPTS {
-            return self.fail(digest, "its check was cut short twice", false);
+            self.fail(digest, "its check was cut short twice", false);
+            return;
         }
         let count = |n: u32| write_whole(&dir.join("attempts"), n.to_string().as_bytes());
         if let Err(e) = count(attempts + 1) {
@@ -719,10 +859,7 @@ impl Setups {
                 tracing::info!(setup = %hex(digest), "a holder's setup checked");
             }
             // Its fault: its verdict is had, and paid for.
-            Checked::Refused(why) => {
-                self.fail(digest, &why, false);
-                self.used(digest);
-            }
+            Checked::Refused(why) => self.refuse(digest, &why, paying),
             // The hub's fault, or not hers alone: tried again, as a check
             // cut short is, [`ATTEMPTS`] times at most.
             Checked::Unfinished(e) => {
@@ -848,7 +985,9 @@ impl Setups {
                 Ok(()) => tracing::info!(setup = %hex(digest), "a holder's setup ready"),
                 Err(e) => tracing::error!(setup = %hex(digest), "its readiness not kept: {e:#}"),
             },
-            Err(e) => self.fail(digest, &format!("its test proof: {e:#}"), true),
+            Err(e) => {
+                self.fail(digest, &format!("its test proof: {e:#}"), true);
+            }
         }
     }
 
@@ -1075,19 +1214,19 @@ mod tests {
         let unpaid = refused(s.admit(&d, Part::Phase1, len));
         assert_eq!(unpaid.status, axum::http::StatusCode::PAYMENT_REQUIRED);
         assert!(unpaid.reason.contains("not paid"), "{}", unpaid.reason);
-        assert_eq!(s.status(&d), Status::Unpaid);
+        assert_eq!(s.status(&d).unwrap(), Status::Unpaid);
         assert!(!s.dir_of(&d).exists());
         paid_by(&s, &d, 1);
-        assert_eq!(s.status(&d), Status::Absent);
+        assert_eq!(s.status(&d).unwrap(), Status::Absent);
         // Of a size it may be only.
         assert!(refused(s.admit(&d, Part::Phase1, None))
             .reason
             .contains("length"));
         let of_10 = refused(s.admit(&d, Part::Phase1, Some(10)));
         assert!(of_10.reason.contains("of 10 bytes"), "{}", of_10.reason);
-        assert_eq!(s.status(&d), Status::Absent);
+        assert_eq!(s.status(&d).unwrap(), Status::Absent);
         drop(s.admit(&d, Part::Phase1, len).unwrap());
-        assert_eq!(s.status(&d), Status::Uploading { parts: vec![] });
+        assert_eq!(s.status(&d).unwrap(), Status::Uploading { parts: vec![] });
         // Again: the same setup. Another, not paid for, is not taken.
         drop(s.admit(&d, Part::Phase1, len).unwrap());
         let other = refused(s.admit(&[8; 32], Part::Phase1, len));
@@ -1105,23 +1244,23 @@ mod tests {
         paid_by(&s, &d, 1);
         // Again, as a holder whose answer was lost asks it.
         paid_by(&s, &d, 1);
-        assert!(s.paid(&d));
+        assert!(s.paid(&d).unwrap());
         let another = used(&s, &e, 1);
         assert!(another.contains("another setup"), "{another}");
-        assert!(!s.paid(&e));
-        assert_eq!(s.status(&e), Status::Unpaid);
+        assert!(!s.paid(&e).unwrap());
+        assert_eq!(s.status(&e).unwrap(), Status::Unpaid);
         // Its payment survives its upload dropped.
         let len = Some(*Part::Phase1.sizes().start());
         drop(s.admit(&d, Part::Phase1, len).unwrap());
         std::fs::remove_dir_all(s.dir_of(&d)).unwrap();
-        assert!(s.paid(&d));
-        assert_eq!(s.status(&d), Status::Absent);
+        assert!(s.paid(&d).unwrap());
+        assert_eq!(s.status(&d).unwrap(), Status::Absent);
         // The same spend, a stop after `payments/` kept it: completed.
         let f = [9; 32];
         write_whole(&s.payment_of(&[2; 32]), hex(&f).as_bytes()).unwrap();
-        assert!(!s.paid(&f));
+        assert!(!s.paid(&f).unwrap());
         paid_by(&s, &f, 2);
-        assert!(s.paid(&f));
+        assert!(s.paid(&f).unwrap());
     }
 
     /// One payment buys one verdict: a transcript that does not verify
@@ -1144,25 +1283,25 @@ mod tests {
         // this one again, is paid for by it.
         let (_tmp, s) = queued(&|dir| exits(dir, VERIFY_REFUSED));
         s.round().unwrap();
-        assert!(matches!(s.status(&d), Status::Failed { .. }));
-        assert!(!s.paid(&d));
+        assert!(matches!(s.status(&d).unwrap(), Status::Failed { .. }));
+        assert!(!s.paid(&d).unwrap());
         let again = used(&s, &d, 1);
         assert!(again.contains("pay again"), "{again}");
         let other = used(&s, &[8; 32], 1);
         assert!(other.contains("another setup"), "{other}");
         // Paid for again, by another spend, once the operator took it again.
         std::fs::remove_dir_all(s.dir_of(&d)).unwrap();
-        assert_eq!(s.status(&d), Status::Unpaid);
+        assert_eq!(s.status(&d).unwrap(), Status::Unpaid);
         paid_by(&s, &d, 2);
-        assert_eq!(s.status(&d), Status::Absent);
+        assert_eq!(s.status(&d).unwrap(), Status::Absent);
         // The hub's failure (a crash, twice): kept, as a check never
         // had is not paid for twice.
         let (_tmp, s) = queued(&|dir| exits(dir, 2));
         for _ in 0..3 {
             s.round().unwrap();
         }
-        assert!(matches!(s.status(&d), Status::Failed { .. }));
-        assert!(s.paid(&d));
+        assert!(matches!(s.status(&d).unwrap(), Status::Failed { .. }));
+        assert!(s.paid(&d).unwrap());
     }
 
     /// A spend is said to buy no check of a setup only where its record
@@ -1192,7 +1331,7 @@ mod tests {
                     "{}",
                     refused.reason
                 );
-                assert!(!s.paid(&d));
+                assert!(!s.paid(&d).unwrap());
             }
             other => panic!("a record not read was acted on: {other:?}"),
         };
@@ -1218,7 +1357,243 @@ mod tests {
         // Its own record, a stop having kept no more: the payment it is.
         record(6, hex(&d).as_bytes());
         paid_by(&s, &d, 6);
-        assert!(s.paid(&d));
+        assert!(s.paid(&d).unwrap());
+    }
+
+    /// What a payment by the spend `proposal` (its byte), posted for setup
+    /// `digest`, is answered, and whether its spend was released.
+    fn posted(s: &Setups, digest: &[u8; 32], proposal: u8) -> (Result<(), NotPaid>, bool) {
+        let mut released = false;
+        let answer = s.pay_once(digest, || {
+            released = true;
+            Ok([proposal; 32])
+        });
+        (answer, released)
+    }
+
+    /// The status `answer` is refused with.
+    fn refusal<T>(answer: Result<T, impl Into<NotPaid>>) -> axum::http::StatusCode {
+        match answer.map(drop).map_err(Into::into) {
+            Err(NotPaid::Refused(refused)) => refused.status,
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+
+    /// `paid/<digest>`: the spend that paid for the setup's check.
+    fn marker(s: &Setups, digest: &[u8; 32]) -> PathBuf {
+        s.dir.join("paid").join(hex(digest))
+    }
+
+    /// The transcript of setup `digest`, whole.
+    fn whole(s: &Setups, digest: &[u8; 32]) {
+        std::fs::create_dir_all(s.dir_of(digest)).unwrap();
+        for part in Part::ALL {
+            std::fs::write(s.dir_of(digest).join(part.file()), b"x").unwrap();
+        }
+    }
+
+    fn attempts(s: &Setups, digest: &[u8; 32]) -> Option<String> {
+        std::fs::read_to_string(s.dir_of(digest).join("attempts")).ok()
+    }
+
+    const UNAVAILABLE: axum::http::StatusCode = axum::http::StatusCode::SERVICE_UNAVAILABLE;
+    const UNPAID: axum::http::StatusCode = axum::http::StatusCode::PAYMENT_REQUIRED;
+
+    /// One payment buys one verdict wherever the hub stopped as it used it
+    /// up: the record of its spend, once it reads used, says so whatever
+    /// marker is left. The setup taken again by the operator is not paid
+    /// for: its spend again is said used, another pays for it.
+    #[test]
+    fn a_payment_used_up_buys_no_check_whatever_marker_is_left() {
+        let (d, p) = ([7; 32], [1; 32]);
+        let len = Some(*Part::Phase1.sizes().start());
+        // The hub stopped once the record was rewritten, the marker left,
+        // or once the marker was dropped too.
+        for left in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let s = setups(tmp.path(), "false", "false");
+            paid_by(&s, &d, 1);
+            std::fs::create_dir_all(s.dir_of(&d)).unwrap();
+            let why = b"its transcript does not verify";
+            std::fs::write(s.dir_of(&d).join("failed"), why).unwrap();
+            std::fs::write(s.payment_of(&p), format!("{} used", hex(&d))).unwrap();
+            if !left {
+                std::fs::remove_file(marker(&s, &d)).unwrap();
+            }
+            assert!(!s.paid(&d).unwrap(), "{left}");
+            // Taken again, as docs/hub.md tells its operator.
+            std::fs::remove_dir_all(s.dir_of(&d)).unwrap();
+            assert_eq!(s.status(&d).unwrap(), Status::Unpaid, "{left}");
+            assert_eq!(refusal(s.admit(&d, Part::Phase1, len)), UNPAID);
+            let (again, _) = posted(&s, &d, 1);
+            assert!(
+                matches!(again, Err(NotPaid::Used(why)) if why.contains("pay again")),
+                "{left}: {again:?}"
+            );
+            assert_eq!(s.status(&d).unwrap(), Status::Unpaid, "{left}");
+            let (other, released) = posted(&s, &d, 2);
+            assert!(other.is_ok() && released, "{left}: {other:?}");
+            assert_eq!(s.status(&d).unwrap(), Status::Absent, "{left}");
+            assert_eq!(
+                std::fs::read_to_string(marker(&s, &d)).unwrap(),
+                hex(&[2; 32])
+            );
+            drop(s.admit(&d, Part::Phase1, len).unwrap());
+        }
+    }
+
+    /// A refusal is kept only once its payment is used up: where the
+    /// record of its spend cannot be rewritten, the transcript is not
+    /// refused nor deleted and the payment stands, the check the hub's to
+    /// have again.
+    #[test]
+    fn a_refusal_is_not_kept_before_its_payment_is_used_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = setups(tmp.path(), &exits(tmp.path(), VERIFY_REFUSED), "false");
+        let (d, p) = ([7; 32], [1; 32]);
+        paid_by(&s, &d, 1);
+        whole(&s, &d);
+        // What `write_whole` writes to before it renames: in its way.
+        let in_the_way = s.payment_of(&p).with_extension("tmp");
+        std::fs::create_dir(&in_the_way).unwrap();
+        s.round().unwrap();
+        assert_eq!(s.status(&d).unwrap(), Status::Queued);
+        assert_eq!(held(&s.dir_of(&d)).len(), Part::ALL.len());
+        assert_eq!(std::fs::read_to_string(s.payment_of(&p)).unwrap(), hex(&d));
+        assert!(s.paid(&d).unwrap());
+        // Mended: checked again, refused, and its payment used up.
+        std::fs::remove_dir(&in_the_way).unwrap();
+        s.round().unwrap();
+        assert!(matches!(s.status(&d).unwrap(), Status::Failed { .. }));
+        assert_eq!(attempts(&s, &d).as_deref(), Some("2"));
+        assert_eq!(
+            std::fs::read_to_string(s.payment_of(&p)).unwrap(),
+            format!("{} used", hex(&d))
+        );
+        assert!(!marker(&s, &d).exists());
+        assert!(!s.paid(&d).unwrap());
+    }
+
+    /// A transcript whole on a payment used up is one the hub refused,
+    /// stopping before it kept the refusal, or one a hub before took on
+    /// that payment: which, is not told. It is not checked, nor refused,
+    /// and no other payment is taken for it, until its operator has it
+    /// taken again.
+    #[test]
+    fn a_transcript_whole_on_a_payment_used_up_waits_for_the_operator() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = setups(tmp.path(), &exits(tmp.path(), VERIFY_REFUSED), "false");
+        let (d, p) = ([7; 32], [1; 32]);
+        paid_by(&s, &d, 1);
+        whole(&s, &d);
+        std::fs::write(s.dir_of(&d).join("attempts"), b"1").unwrap();
+        std::fs::write(s.payment_of(&p), format!("{} used", hex(&d))).unwrap();
+        for _ in 0..3 {
+            s.round().unwrap();
+        }
+        assert_eq!(attempts(&s, &d).as_deref(), Some("1"));
+        assert_eq!(s.status(&d).unwrap(), Status::Queued);
+        assert_eq!(held(&s.dir_of(&d)).len(), Part::ALL.len());
+        let (other, released) = posted(&s, &d, 2);
+        assert_eq!(refusal(other), UNAVAILABLE);
+        assert!(!released);
+        assert!(!s.payment_of(&[2; 32]).exists());
+        // Taken again: paid for again, by another spend.
+        std::fs::remove_dir_all(s.dir_of(&d)).unwrap();
+        assert_eq!(s.status(&d).unwrap(), Status::Unpaid);
+        let (other, released) = posted(&s, &d, 2);
+        assert!(other.is_ok() && released, "{other:?}");
+        assert_eq!(s.status(&d).unwrap(), Status::Absent);
+    }
+
+    /// A marker or a record of its spend that is not read, or that do not
+    /// agree, say neither that a setup is paid for nor that it is not: its
+    /// status, an upload and a payment are answered unavailable, no spend
+    /// released; no check starts on it, and nothing of the two is changed.
+    #[test]
+    fn a_payment_that_is_not_read_is_neither_paid_nor_unpaid() {
+        let (d, e, p) = ([7; 32], [8; 32], [1; 32]);
+        let len = Some(*Part::Phase1.sizes().start());
+        type Damage = fn(&Path, &Path);
+        let other_setup: Damage = |_, record| std::fs::write(record, hex(&[8; 32])).unwrap();
+        let cases: [(&str, Damage); 6] = [
+            ("a marker that is a directory", |marker, _| {
+                std::fs::remove_file(marker).unwrap();
+                std::fs::create_dir(marker).unwrap();
+            }),
+            ("a marker naming no spend", |marker, _| {
+                std::fs::write(marker, b"a spend").unwrap();
+            }),
+            ("a marker naming a spend of no record", |_, record| {
+                std::fs::remove_file(record).unwrap();
+            }),
+            ("a record of another setup", other_setup),
+            ("a record not as the hub writes one", |_, record| {
+                std::fs::write(record, b"paid").unwrap();
+            }),
+            ("a record that is a directory", |_, record| {
+                std::fs::remove_file(record).unwrap();
+                std::fs::create_dir(record).unwrap();
+            }),
+        ];
+        let kept = |path: &Path| (path.is_dir(), std::fs::read(path).ok());
+        for (case, damage) in cases {
+            let tmp = tempfile::tempdir().unwrap();
+            let s = setups(tmp.path(), &exits(tmp.path(), VERIFY_REFUSED), "false");
+            paid_by(&s, &d, 1);
+            damage(&marker(&s, &d), &s.payment_of(&p));
+            let before = (kept(&marker(&s, &d)), kept(&s.payment_of(&p)));
+            assert_eq!(refusal(s.status(&d)), UNAVAILABLE, "{case}");
+            assert_eq!(
+                refusal(s.admit(&d, Part::Phase1, len)),
+                UNAVAILABLE,
+                "{case}"
+            );
+            let (other, released) = posted(&s, &d, 2);
+            assert_eq!(refusal(other), UNAVAILABLE, "{case}");
+            assert!(!released, "{case}");
+            assert_eq!(refusal(s.pay(&d, &[2; 32])), UNAVAILABLE, "{case}");
+            assert!(!s.payment_of(&[2; 32]).exists(), "{case}");
+            // Whole: not checked, and not refused.
+            whole(&s, &d);
+            for _ in 0..3 {
+                s.round().unwrap();
+            }
+            assert_eq!(attempts(&s, &d), None, "{case}");
+            assert_eq!(s.status(&d).unwrap(), Status::Queued, "{case}");
+            let after = (kept(&marker(&s, &d)), kept(&s.payment_of(&p)));
+            assert_eq!(before, after, "{case}");
+            // Another setup is served as ever.
+            assert_eq!(s.status(&e).unwrap(), Status::Unpaid, "{case}");
+        }
+    }
+
+    /// A refusal uses up the payment its check began on: one taken while
+    /// a transcript taken unpaid (an upload from before payments) is
+    /// checked is not used up by that check.
+    #[test]
+    fn a_refusal_uses_up_the_payment_its_check_began_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, q) = ([7; 32], [2; 32]);
+        // A check during which the spend `q` is recorded as paying for
+        // the setup, as `Setups::pay` does it, and that refuses it.
+        let verifier = tmp.path().join("paid-meanwhile.sh");
+        let script = format!(
+            "#!/bin/sh\nprintf %s {d} > \"$3/../payments/{q}\"\n\
+             printf %s {q} > \"$3/../paid/{d}\"\nexit {VERIFY_REFUSED}\n",
+            d = hex(&d),
+            q = hex(&q),
+        );
+        std::fs::write(&verifier, script).unwrap();
+        let mut perms = std::fs::metadata(&verifier).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(&verifier, perms).unwrap();
+        let s = setups(tmp.path(), verifier.to_str().unwrap(), "false");
+        whole(&s, &d);
+        s.round().unwrap();
+        assert!(matches!(s.status(&d).unwrap(), Status::Failed { .. }));
+        assert_eq!(std::fs::read_to_string(s.payment_of(&q)).unwrap(), hex(&d));
+        assert!(s.paid(&d).unwrap());
     }
 
     /// An upload begun before payments, with none paid for, is told to be
@@ -1233,14 +1608,14 @@ mod tests {
         std::fs::create_dir_all(s.dir_of(&d)).unwrap();
         std::fs::write(s.dir_of(&d).join("coin"), b"txid:0").unwrap();
         std::fs::write(s.dir_of(&d).join(Part::Phase1.file()), b"x").unwrap();
-        assert_eq!(s.status(&d), Status::Unpaid);
+        assert_eq!(s.status(&d).unwrap(), Status::Unpaid);
         // Still a place taken, until it is idle.
         assert_eq!(s.pending().unwrap(), 1);
         let len = Some(*Part::Phase2.sizes().start());
         assert!(s.admit(&d, Part::Phase2, len).is_err());
         paid_by(&s, &d, 1);
         assert_eq!(
-            s.status(&d),
+            s.status(&d).unwrap(),
             Status::Uploading {
                 parts: vec![Part::Phase1]
             }
@@ -1251,7 +1626,7 @@ mod tests {
         for part in Part::ALL {
             std::fs::write(s.dir_of(&e).join(part.file()), b"x").unwrap();
         }
-        assert_eq!(s.status(&e), Status::Queued);
+        assert_eq!(s.status(&e).unwrap(), Status::Queued);
     }
 
     fn put(
@@ -1280,7 +1655,7 @@ mod tests {
         std::fs::create_dir_all(s.dir_of(&d)).unwrap();
         assert!(put(&s, d, Part::Phase1, vec![1; 10], 11).is_err());
         assert!(put(&s, d, Part::Phase1, vec![1; 12], 11).is_err());
-        assert_eq!(s.status(&d), Status::Uploading { parts: vec![] });
+        assert_eq!(s.status(&d).unwrap(), Status::Uploading { parts: vec![] });
         assert_eq!(
             put(&s, d, Part::Phase1, vec![1; 11], 11).unwrap(),
             Status::Uploading {
@@ -1292,7 +1667,7 @@ mod tests {
             Status::Queued
         );
         s.round().unwrap();
-        match s.status(&d) {
+        match s.status(&d).unwrap() {
             Status::Failed { reason } => assert!(reason.contains("does not verify"), "{reason}"),
             other => panic!("{other:?}"),
         }
@@ -1317,7 +1692,7 @@ mod tests {
             std::fs::write(dir.join(part.file()), b"x").unwrap();
         }
         s.round().unwrap();
-        assert!(matches!(s.status(&d), Status::Failed { .. }));
+        assert!(matches!(s.status(&d).unwrap(), Status::Failed { .. }));
         assert!(held(&dir).is_empty());
         assert!(!dir.join("keys").exists() && !s.installed(&d).exists());
         assert!(dir.join("verify.log").exists());
@@ -1344,12 +1719,12 @@ mod tests {
         for verifier in [2, 1, 0] {
             let (_tmp, s) = queued(&|dir| exits(dir, verifier));
             s.round().unwrap();
-            assert_eq!(s.status(&d), Status::Queued, "{verifier}");
+            assert_eq!(s.status(&d).unwrap(), Status::Queued, "{verifier}");
             s.round().unwrap();
-            assert_eq!(s.status(&d), Status::Queued, "{verifier}");
+            assert_eq!(s.status(&d).unwrap(), Status::Queued, "{verifier}");
             assert_eq!(attempts(&s).as_deref(), Some("2"));
             s.round().unwrap();
-            match s.status(&d) {
+            match s.status(&d).unwrap() {
                 Status::Failed { reason } => assert!(reason.contains("cut short"), "{reason}"),
                 other => panic!("{verifier}: {other:?}"),
             }
@@ -1360,14 +1735,14 @@ mod tests {
         for _ in 0..3 {
             s.round().unwrap();
         }
-        assert_eq!(s.status(&d), Status::Queued);
+        assert_eq!(s.status(&d).unwrap(), Status::Queued);
         assert_eq!(attempts(&s).as_deref(), Some("0"));
         let (tmp, s) = queued(&|dir| exits(dir, 0));
         std::fs::remove_file(tmp.path().join("public/groth16_circuit.bin")).unwrap();
         for _ in 0..3 {
             s.round().unwrap();
         }
-        assert_eq!(s.status(&d), Status::Queued);
+        assert_eq!(s.status(&d).unwrap(), Status::Queued);
         assert_eq!(attempts(&s), None);
     }
 
@@ -1404,14 +1779,14 @@ mod tests {
         aged(&s.dir_of(&d), IDLE_EMPTY);
         aged(&s.dir_of(&e), IDLE_EMPTY);
         s.round().unwrap();
-        assert_eq!(s.status(&d), Status::Absent);
+        assert_eq!(s.status(&d).unwrap(), Status::Absent);
         assert!(!s.dir_of(&d).exists());
         assert_eq!(s.pending().unwrap(), 1);
         aged(&s.dir_of(&e), IDLE);
         s.round().unwrap();
         assert_eq!(s.pending().unwrap(), 0);
         // Paid for still: uploaded again with no new payment.
-        assert!(s.paid(&d));
+        assert!(s.paid(&d).unwrap());
         drop(s.admit(&d, Part::Phase1, len).unwrap());
     }
 
@@ -1516,10 +1891,10 @@ mod tests {
             std::fs::write(dir.join(part.file()), b"x").unwrap();
         }
         std::fs::write(dir.join("attempts"), b"2").unwrap();
-        assert_eq!(s.status(&d), Status::Queued);
+        assert_eq!(s.status(&d).unwrap(), Status::Queued);
         s.round().unwrap();
         assert_eq!(
-            s.status(&d),
+            s.status(&d).unwrap(),
             Status::Failed {
                 reason: "its check was cut short twice".into()
             }
@@ -1539,7 +1914,7 @@ mod tests {
         }
         std::fs::create_dir_all(s.installed(&d)).unwrap();
         assert!(!s.test_failed(&d));
-        assert!(matches!(s.status(&d), Status::Failed { .. }));
+        assert!(matches!(s.status(&d).unwrap(), Status::Failed { .. }));
         // Its keys kept, for the operator to try it again.
         assert!(s.installed(&d).exists());
         let e = [8; 32];
@@ -1547,7 +1922,7 @@ mod tests {
         let proof = tmp.path().join("proof.json");
         std::fs::write(&proof, b"{}").unwrap();
         s.tested(&e, &[1; 32], &proof);
-        assert!(matches!(s.status(&e), Status::Failed { .. }));
+        assert!(matches!(s.status(&e).unwrap(), Status::Failed { .. }));
         assert!(s.ready(&e).is_none());
     }
 }
