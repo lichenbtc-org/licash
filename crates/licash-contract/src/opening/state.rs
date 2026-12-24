@@ -742,11 +742,16 @@ impl Hub {
             .get(phase as usize)
             .context("unknown hub phase")?;
         r.take(32)?;
-        let suite = curve(format, r.quote()?.graph.id)?;
+        let graph = r.quote()?.graph.id;
+        let suite = curve(format, graph)?;
         let id = get(&mut r, |b| Ok(b.try_into()?))?.context("no opening ID")?;
         let open = get(&mut r, |b| wire::Open::decode(b, suite))?.context("no Open")?;
         keyed(format, suite, Some(&open))?;
         let base = get(&mut r, |b| Ok(Base::from_bytes(b)?))?.context("no Base")?;
+        ensure!(
+            base.parts().graph.id == graph,
+            "a snapshot's Base of another graph than its quote's"
+        );
         // Commit, Choose, the draft and Opened.
         for _ in 0..4 {
             skip(&mut r)?;

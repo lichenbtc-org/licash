@@ -3979,6 +3979,34 @@ mod tests {
         }
     }
 
+    /// A hub's snapshot whose Base is of another graph than its quote's is
+    /// not peeked at.
+    #[test]
+    fn a_base_of_another_graph_than_the_quotes_is_not_peeked_at() {
+        for graph in [licash::recovery::SIGNED_INPUTS_FROM, crate::BLS12_381_GRAPH] {
+            let (_, h, _, _, _) = at_terms_of(graph);
+            let snapshot = h.to_bytes();
+            assert!(Hub::peek(&snapshot).is_ok());
+            let base = h.base.as_ref().unwrap();
+            let old = base.to_bytes();
+            let at = snapshot.windows(old.len()).position(|w| w == old).unwrap();
+            let other = match graph {
+                crate::BLS12_381_GRAPH => licash::recovery::SIGNED_INPUTS_FROM,
+                _ => crate::BLS12_381_GRAPH,
+            };
+            for graph in [25, 27, other] {
+                let mut parts = base.parts().clone();
+                parts.graph.id = graph;
+                let new = Base::new(parts).unwrap().to_bytes();
+                assert_eq!(new.len(), old.len());
+                let mut body = snapshot[..snapshot.len() - 32].to_vec();
+                body[at..at + old.len()].copy_from_slice(&new);
+                let e = Hub::peek(&rehashed(body)).map(drop).unwrap_err();
+                assert!(e.to_string().contains("another graph"), "{e}");
+            }
+        }
+    }
+
     /// A message of another version than its graph's, or a key of her own of
     /// the other curve's size, moves neither side.
     #[test]
