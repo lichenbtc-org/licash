@@ -192,13 +192,25 @@ fn idle(dir: &Path, empty: bool) -> std::io::Result<bool> {
     Ok(age >= if empty { IDLE_EMPTY } else { IDLE })
 }
 
-/// Write `bytes` to `path` whole, or not at all.
+/// Write `bytes` to `path` whole, or not at all. Its directory is synced
+/// before this returns, so that a loss of power does not keep what is
+/// written next without it: where it is not synced the file is written
+/// all the same, as it was before the directory was synced at all, and
+/// that is logged.
 fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
     let part = path.with_extension("tmp");
     let mut f = std::fs::File::create(&part)?;
     f.write_all(bytes)?;
     f.sync_all()?;
     std::fs::rename(&part, path)?;
+    if let Some(dir) = path.parent() {
+        if let Err(e) = std::fs::File::open(dir).and_then(|dir| dir.sync_all()) {
+            tracing::error!(
+                "{} is written, its directory not synced: {e}",
+                path.display()
+            );
+        }
+    }
     Ok(())
 }
 
