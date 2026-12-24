@@ -96,16 +96,10 @@ const PUBLIC: &str = "/usr/local/share/licash-sp1/groth16";
 /// gigabytes until then.
 const MAX_PENDING: usize = 2;
 
-/// What the disk keeps free beyond a part, for the keys a check derives.
+/// What the disk keeps free beyond a part, for the keys a check derives
+/// ([`Setups::spare`]).
 const DISK_SPARE: u64 = 8 << 30;
 const DISK_SPARE_BLS12_381: u64 = 12 << 30;
-
-fn disk_spare(suite: Suite) -> u64 {
-    match suite {
-        Suite::Bn254 => DISK_SPARE,
-        Suite::Bls12_381 => DISK_SPARE_BLS12_381,
-    }
-}
 
 /// The directory, in the hub's data, of the setups on `suite`.
 pub(super) const fn dir_name(suite: Suite) -> &'static str {
@@ -727,7 +721,7 @@ impl Setups {
         }
         let free = (self.free)(&curve.dir).map_err(Refused::unavailable)?;
         let room = free.saturating_sub(self.promised());
-        if room < part.sizes(suite).end().saturating_add(disk_spare(suite)) {
+        if room < part.sizes(suite).end().saturating_add(self.spare()) {
             return Err(Refused::unavailable("the hub has no room for a setup now"));
         }
         std::fs::create_dir_all(self.dir_of(suite, digest)).map_err(Refused::unavailable)?;
@@ -928,6 +922,16 @@ impl Setups {
 
     /// The bytes promised to the parts admitted and not kept yet: each at
     /// most of its size, less what of it is written already.
+    /// What is kept free at every admission: the most a check of a curve
+    /// taken here needs, the room promised to the others holding none for
+    /// theirs.
+    fn spare(&self) -> u64 {
+        match self.takes(Suite::Bls12_381) {
+            true => DISK_SPARE_BLS12_381,
+            false => DISK_SPARE,
+        }
+    }
+
     fn promised(&self) -> u64 {
         let promised = self.busy().promised.clone();
         promised
@@ -3128,6 +3132,52 @@ mod tests {
                 "{}",
                 refused.reason
             );
+        }
+    }
+
+    /// A hub taking BLS12-381 keeps its spare free whichever curve is
+    /// admitted, in either order; one that does not keeps BN254's.
+    #[test]
+    fn the_larger_spare_is_kept_at_every_admission_where_bls12_381_is_taken() {
+        let admits = |s: &Setups, suite, digest| {
+            let length = Some(*Part::Phase1.sizes(suite).start());
+            s.admit(suite, digest, Part::Phase1, length).map(drop)
+        };
+        let (d, e) = ([7; 32], [8; 32]);
+        for [first, second] in [[BN, BLS], [BLS, BN]] {
+            for short in [0, 1] {
+                let tmp = tempfile::tempdir().unwrap();
+                let mut s = both(tmp.path(), ["false", "false"], ["false", "false"]);
+                let held = Arc::get_mut(&mut s).unwrap();
+                held.free = match short {
+                    0 => |_| {
+                        let parts = Part::Phase1.sizes(Suite::Bn254).end()
+                            + Part::Phase1.sizes(Suite::Bls12_381).end();
+                        Ok(DISK_SPARE_BLS12_381 + parts)
+                    },
+                    _ => |_| {
+                        let parts = Part::Phase1.sizes(Suite::Bn254).end()
+                            + Part::Phase1.sizes(Suite::Bls12_381).end();
+                        Ok(DISK_SPARE_BLS12_381 + parts - 1)
+                    },
+                };
+                s.pay(first, &d, &[1; 32]).unwrap();
+                s.pay(second, &e, &[2; 32]).unwrap();
+                let length = Some(*Part::Phase1.sizes(first).start());
+                let held = s.admit(first, &d, Part::Phase1, length).unwrap();
+                assert_eq!(admits(&s, second, &e).is_ok(), short == 0, "{first:?}");
+                drop(held);
+            }
+        }
+        for (free, taken) in [(0, true), (1, false)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut s = setups(tmp.path(), "false", "false");
+            Arc::get_mut(&mut s).unwrap().free = match free {
+                0 => |_| Ok(DISK_SPARE + Part::Phase1.sizes(Suite::Bn254).end()),
+                _ => |_| Ok(DISK_SPARE + Part::Phase1.sizes(Suite::Bn254).end() - 1),
+            };
+            s.pay(BN, &d, &[1; 32]).unwrap();
+            assert_eq!(admits(&s, BN, &d).is_ok(), taken);
         }
     }
 
