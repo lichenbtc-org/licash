@@ -188,6 +188,7 @@ fn offered() -> Contracts {
             ppm_year_funded: 5_000,
             year_blocks: licash_api::YEAR_BLOCKS,
             own_setup_fee: Some(PRICE),
+            own_setup_bls12_381: false,
         },
         funds: None,
         full: false,

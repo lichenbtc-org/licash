@@ -729,6 +729,8 @@ impl Timing {
             ppm_year_funded: r.ppm_year_funded.saturating_mul(self.surcharge()),
             year_blocks: self.profile.blocks_a_year(),
             own_setup_fee: self.own_setup_fee.filter(|_| !self.own),
+            // The hub says it of the setups it takes.
+            own_setup_bls12_381: false,
         }
     }
 
