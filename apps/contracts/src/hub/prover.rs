@@ -644,6 +644,8 @@ struct Inner {
     setups: OnceLock<Arc<Setups>>,
     /// Where the slots of rented machines report to ([`Prover::serve`]).
     reports: OnceLock<Arc<dyn Fn(Report) + Send + Sync>>,
+    /// [`PROBE_WITHIN`], unless a test sets another.
+    probe_within: OnceLock<Duration>,
 }
 
 /// Where a slot proves: here, or on a machine rented.
@@ -771,6 +773,7 @@ impl Prover {
             alert: OnceLock::new(),
             setups: OnceLock::new(),
             reports: OnceLock::new(),
+            probe_within: OnceLock::new(),
         });
         let worker = inner.clone();
         std::thread::Builder::new()
@@ -1065,6 +1068,7 @@ impl Prover {
             alert: OnceLock::new(),
             setups: OnceLock::new(),
             reports: OnceLock::new(),
+            probe_within: OnceLock::new(),
         });
         inner.state().readiness = Some(Readiness::Ready(speed));
         Self(inner)
@@ -2058,18 +2062,20 @@ impl Inner {
         let mut probe = command_of(command);
         probe.args(["probe", &program, "--suite", BLS12_381]);
         let started = Instant::now();
-        let stop = || started.elapsed() >= PROBE_WITHIN || self.others_wait();
+        let within = || *self.probe_within.get().unwrap_or(&PROBE_WITHIN);
+        let stop = || started.elapsed() >= within() || self.others_wait();
         let out = output_unless(probe, &stop);
+        let late = started.elapsed() >= within();
         // What it answers now replaces what it did, unless stopped.
-        if !matches!(out, Ok(None)) || started.elapsed() >= PROBE_WITHIN {
+        if !matches!(out, Ok(None)) || late {
             self.state().second.tests = false;
         }
         let out = out.with_context(|| format!("no prover: {command} doesn't run"))?;
         let Some(out) = out else {
             ensure!(
-                started.elapsed() < PROBE_WITHIN,
+                !late,
                 "{command} probe did not answer in {} s",
-                PROBE_WITHIN.as_secs()
+                within().as_secs()
             );
             return Ok(None);
         };
@@ -2805,7 +2811,9 @@ fn command_of(command: &str) -> Command {
     cmd
 }
 
-/// What `command` says, unless `stop` says so first: then it is stopped.
+/// What `command` says, unless `stop` says so first: then it is stopped. It
+/// has not said it all while a process it leaves behind holds its output
+/// open: `stop` is heeded until then, and its process group killed.
 fn output_unless(mut command: Command, stop: &dyn Fn() -> bool) -> std::io::Result<Option<Output>> {
     fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {
@@ -2822,7 +2830,8 @@ fn output_unless(mut command: Command, stop: &dyn Fn() -> bool) -> std::io::Resu
         .spawn()?;
     let (stdout, stderr) = (drain(child.stdout.take()), drain(child.stderr.take()));
     loop {
-        if let Some(status) = child.try_wait()? {
+        let read = || stdout.is_finished() && stderr.is_finished();
+        if let Some(status) = child.try_wait()?.filter(|_| read()) {
             return Ok(Some(Output {
                 status,
                 stdout: stdout.join().unwrap_or_default(),
@@ -5494,6 +5503,24 @@ esac
             100,
         );
         assert_eq!(claim, Admission::Wait);
+    }
+
+    #[test]
+    fn a_second_probe_leaving_its_output_held_holds_no_proof_and_is_not_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = both(dir.path(), r#"sleep 60 & touch "$(dirname "$0")/probed""#);
+        let told = told(&p);
+        until("probed", || dir.path().join("probed").exists());
+        start_proof(&p, [2; 32], Suite::Bn254);
+        proved(&p, [2; 32]);
+        assert_eq!(second(&p), Status::Unprobed);
+        p.0.probe_within.set(Duration::from_secs(1)).unwrap();
+        until("told", || !told.lock().unwrap().is_empty());
+        assert!(
+            matches!(second(&p), Status::NotReady(why) if why.contains("did not answer")),
+            "{:?}",
+            second(&p)
+        );
     }
 
     #[test]
