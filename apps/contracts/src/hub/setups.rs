@@ -12,8 +12,8 @@
 //! `<digest>`, and one naming a spend used up (the hub stopped between
 //! the two) counts for nothing. A marker or a record that is not read, or
 //! that do not agree, say neither paid nor unpaid: its status, an upload
-//! and a payment are unavailable, no spend released and no check started,
-//! until the operator mends them. Nothing mends them at start: each
+//! and a payment are unavailable, no spend released, no check started and
+//! no upload of it dropped as idle, until the operator mends them. Nothing mends them at start: each
 //! reading applies the rule.
 //!
 //! - `phase1.bin`, `phase2.bin`: its transcript, each written as `.part`
@@ -260,6 +260,12 @@ fn counted(path: &Path) -> Result<u32> {
     }
 }
 
+/// What a holder is told of a setup whose transcript the hub holds whole
+/// on a payment used up ([`Setups::verify`]).
+const HELD_USED: &str = "the hub holds this setup's transcript on a payment used up: it neither \
+                         checks it nor takes another payment for it until its operator has it \
+                         taken again";
+
 /// What is recorded of the payment for a setup's check: its marker
 /// (`paid/<digest>`) and the record of the spend it names, read together
 /// ([`Setups::payment`]).
@@ -360,10 +366,17 @@ impl Setups {
     }
 
     /// How far setup `digest` got, as its holder is told: one not paid for
-    /// and not whole is [`Status::Unpaid`], whatever it holds.
+    /// and not whole is [`Status::Unpaid`], whatever it holds. Unavailable
+    /// where that is not read, of the setup ([`Setups::state`]) or of its
+    /// payment where what comes next turns on it ([`Setups::payment`]).
     pub fn status(&self, digest: &[u8; 32]) -> Result<Status, Refused> {
         Ok(match self.known(digest)? {
             Status::Absent | Status::Uploading { .. } if !self.paid(digest)? => Status::Unpaid,
+            // Not checked on a payment not read, nor on one used up
+            // ([`Setups::verify`]): not told to be waiting for its check.
+            Status::Queued if matches!(self.payment(digest)?, Payment::Used) => {
+                return Err(Refused::unavailable(HELD_USED));
+            }
             state => state,
         })
     }
@@ -584,9 +597,7 @@ impl Setups {
             // Its operator's ([`Setups::verify`]): what another payment
             // would buy is not told.
             Payment::Used if state == Status::Queued => {
-                let held = "the hub holds this setup's transcript on a payment used up, and \
-                            takes no other for it until its operator has it taken again";
-                return Err(Refused::unavailable(held).into());
+                return Err(Refused::unavailable(HELD_USED).into());
             }
             Payment::Used | Payment::None => {}
         }
@@ -867,6 +878,11 @@ impl Setups {
                             );
                             continue;
                         }
+                    }
+                    // Its holder cannot go on with it, where what paid for
+                    // it is not read: not dropped for that.
+                    if self.payment(&digest).is_err() {
+                        continue;
                     }
                     // No upload of it starts meanwhile.
                     let busy = self.busy();
@@ -1608,7 +1624,7 @@ mod tests {
             s.round().unwrap();
         }
         assert_eq!(attempts(&s, &d).as_deref(), Some("1"));
-        assert_eq!(s.status(&d).unwrap(), Status::Queued);
+        assert_eq!(refusal(s.status(&d)), UNAVAILABLE);
         assert_eq!(held(&s.dir_of(&d)).unwrap().len(), Part::ALL.len());
         let (other, released) = posted(&s, &d, 2);
         assert_eq!(refusal(other), UNAVAILABLE);
@@ -1670,13 +1686,22 @@ mod tests {
             assert!(!released, "{case}");
             assert_eq!(refusal(s.pay(&d, &[2; 32])), UNAVAILABLE, "{case}");
             assert!(!s.payment_of(&[2; 32]).exists(), "{case}");
+            // An upload of it left idle, which its holder cannot go on
+            // with, is not dropped.
+            let part = s.dir_of(&d).join(Part::Phase1.file());
+            std::fs::create_dir_all(s.dir_of(&d)).unwrap();
+            std::fs::write(&part, b"x").unwrap();
+            aged(&s.dir_of(&d), 2 * IDLE);
+            s.round().unwrap();
+            assert!(part.exists(), "{case}");
             // Whole: not checked, and not refused.
             whole(&s, &d);
             for _ in 0..3 {
                 s.round().unwrap();
             }
             assert_eq!(attempts(&s, &d), None, "{case}");
-            assert_eq!(s.status(&d).unwrap(), Status::Queued, "{case}");
+            assert_eq!(refusal(s.status(&d)), UNAVAILABLE, "{case}");
+            assert_eq!(held(&s.dir_of(&d)).unwrap().len(), Part::ALL.len());
             let after = (kept(&marker(&s, &d)), kept(&s.payment_of(&p)));
             assert_eq!(before, after, "{case}");
             // Another setup is served as ever.
