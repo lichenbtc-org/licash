@@ -189,7 +189,7 @@ LICASH_HP_INPUTS=$PWD/tmp/hp-inputs cargo test --release \
 ```
 
 Then execute (public values and gas) or prove, to `<work-dir>/proof.json`:
-the program's id (`image_id`), the journal and the 256-byte Groth16 seal,
+the program's id (`image_id`), the journal and the 256-byte Groth16 seal (384 bytes on [BLS12-381](#bls12-381)),
 verified before it is written. A proof stopped is made again whole:
 
 ```sh
@@ -327,6 +327,90 @@ paid for with notes open under SP1's public setup only.
 Residual risk: the gnark fork is unaudited. A check of a transcript takes
 the hub over an hour of a large machine, which every check is paid for in
 advance: the fee, not a coin held, bounds it.
+
+## BLS12-381
+
+BLS12-381 contracts are experimental and not for production: SP1's Groth16 wrapper on BLS12-381 is an open pull request (succinctlabs/sp1#3086, pinned by commit in `sp1/host`), there is no public trusted setup for it yet, hubs accept graph 26 only with mock proofs, and the modified garbling has had no external audit. BN254 contracts are unchanged.
+
+A contract of graph id 26 is one of graph 24 on BLS12-381 ([the specification](spec/07-contract.md)): the same guest programs, under the same ids, wrapped in Groth16 over BLS12-381 ([proof and setup](spec/11-statement.md#proof-and-setup)). Executing and the chain's compressed proofs are the same on both curves.
+
+### Two builds
+
+The host is built once for each curve, each build with one SDK (`--features cuda` for the GPU, as above):
+
+```sh
+cargo build --release --manifest-path sp1/host/Cargo.toml    # licash-sp1: SP1 6.10.0, BN254
+cargo build --release --manifest-path sp1/host/Cargo.toml \
+  --no-default-features --features prove-bls12-381           # licash-sp1-bls12-381
+```
+
+Each proves Groth16 on its curve alone and refuses the other by name; both install, check and seal setups of both. `setup-install`, `hp-prove`, `setup-test`, `probe` and `bench` take `--suite bn254` or `--suite bls12-381`, BN254 without it in either build. `chain-prove` and `chain-verify` are the same in both: a compressed proof has no curve, and either SDK takes the other's (`sp1/host/tests/chain.rs`, on the receipts in `sp1/host/fixtures`). On BLS12-381 only a setup of one's own (`--setup`) proves: `probe --suite bls12-381` reports that there is no public setup, and `bench`, which proves under the public one, is refused. The hub's image holds `licash-sp1` alone.
+
+### A setup of one's own on BLS12-381
+
+`licash-setup-bls12-381` (`sp1/setup-bls12-381`, Go, on the gnark the pull request's FFI links, patched as `gnark.patch` says) is [`licash-setup`](#a-setup-of-her-own) on this curve. It takes the circuit whose SHA-256 it pins, which is the development circuit the pull request's SDK builds, not a released one:
+
+```sh
+cd sp1/setup-bls12-381 && ./prepare.sh && go build -o licash-setup-bls12-381 .
+./licash-setup-bls12-381 make <groth16_circuit.bin> mine
+./licash-setup-bls12-381 verify <groth16_circuit.bin> mine checked
+licash-sp1-bls12-381 setup-install checked setup <circuit-dir> --suite bls12-381
+licash-sp1-bls12-381 setup-test <work-dir> --setup setup --suite bls12-381
+```
+
+No hub route takes such a setup: a hub reads every holder's setup on BN254.
+
+A full-size run has not been made. Estimates, not measurements: about 36 GB of memory and 2 h to make it, 40 GB and 2.5 h to verify it.
+
+### Measured on BLS12-381
+
+Proving was measured with development keys (one party's, never for production), on a 30 GiB machine under a 14 GiB cap with swap. These are upper bounds, and not comparable with the GPU figures of [Measured](#measured).
+
+| Step | Time |
+|---|---|
+| compressed proof of the benchmark's statement | 35 min 58 s |
+| wrap | 4 min 39 s |
+| Groth16 | 2 min 21 s to 2 min 26 s |
+| a batch of the header chain | 1.5 to 2.7 min |
+
+A whole statement proof through `licash-sp1-bls12-381` in one process has not been run (about 31 to 35 GB of memory).
+
+On Bitcoin and between the parties, on regtest with mainnet's counts (78 instances made, 10 kept, 68 opened). Transaction sizes vary by a few vB from run to run, and the hub's answer by the leaf it takes:
+
+| | BN254 | BLS12-381 |
+|---|---|---|
+| SP1's proof, bytes | 356 | 484 |
+| Groth16 seal, bytes | 256 | 384 |
+| verifying key, bytes | 492 | 732 |
+| π2 and π3, off chain, bytes | 96 | 144 |
+| π1 signed, bits a coordinate | 254 | 381 |
+| π1's Winternitz chains | 131 | 195 |
+| `assert`, vB | 3 368 | 4 941 |
+| `challenge_assert`, vB (WU) | 17 037 (68 146) | 25 418 (101 671) |
+| `respond`, vB | 491 | 491 |
+| the hub's answer to a challenge, vB | 615 | 623 |
+| a garbled instance, bytes | 25 024 328 | 65 644 360 |
+| an instance upload as sent, bytes (the hub takes 67 108 864) | 25 024 379 | 65 644 411 |
+| the ten kept instances of a contract on the hub's disk | 250 MB | 656 MB |
+| garbling 78 instances (12 cores, under other load: noisy) | 43 to 58 s | 77 s |
+
+Both `challenge_assert`s are standard: Bitcoin Core 32.1 relays them with `-acceptnonstdtxn=0`.
+
+Constants that follow the curve: the coin of the fee child of `challenge_assert` is sized for 21 000 vB and 20 000 sat on BN254, 26 000 vB and 25 000 sat on BLS12-381 (`apps/contracts/src/holder/recovery.rs`); the hub gives an instance upload 30 minutes on BN254 and 45 on BLS12-381 (`instance_time`, `apps/contracts/src/hub.rs`), and the holder's transport allows 2 123 s for 65.6 MB. The least hub reserve of the slim graph is 25 533 sat on graph 24 and 35 487 on graph 26; the 60 000 sat a mainnet quote reserves covers both.
+
+### From experimental to usable
+
+What has to happen, in order, once SP1 releases BLS12-381 support and its ceremony's keys.
+
+1. **Publish Lichen's revision.** `crates/licash-contract/Cargo.toml`, `apps/contracts/Cargo.toml` and `apps/wallet-cli/Cargo.toml` take `lichen` from a `file://` source: move them to the published repository at a tagged commit, update every lockfile that builds them (`scripts/check lock`) and the revision in [the specification](spec/07-contract.md#what-is-lichens). In `.github/workflows/ci.yml`, add the host's BLS12-381 tests (`cargo test` of `sp1/host` with `--no-default-features --features prove-bls12-381`). Done when CI is green from a clean checkout, those tests among it.
+2. **Move to SP1's release.** Replace the pull request's commit (`3549a2730`) in `sp1/host/Cargo.toml` (`sp1-sdk-bls12-381`, `sp1-verifier-bls12-381`) and in Lichen's `Cargo.toml` (`sp1-verifier-bls12-381`), and the gnark of `sp1/setup-bls12-381` (`prepare.sh`, `go.mod`, `gnark.patch`) with the one the release links. Whether one SDK then serves both curves, so that one build does (`sp1/host`'s features and `src/suite.rs`), or two remain, is to be decided by what is released. Moving BN254 off 6.10.0 to serve both from one release would change its setup, and may mean new guest programs, a new chain ([The header chain](#the-header-chain)) and a new graph id: to be decided. Done when no `Cargo.toml` takes SP1 from git and the host's tests pass in every build, `tests/chain.rs` among them.
+3. **Embed the ceremony's verifying key.** In Lichen's `crates/babe/src/sp1.rs`, `verifying_key` and `setup_digest` are BN254's alone, and `statement::Kind::Sp1` verifies under them: give BLS12-381 its key, digest and recursion root, after verifying the ceremony's transcripts ([Setup trust](#setup-trust)). In Licash, `Trust::setup` (`crates/licash-contract/src/opening.rs`, set in `apps/contracts/src/lib.rs`) is one digest, BN254's: a contract on BLS12-381 needs its own. `kind` in `crates/licash-contract/src/graph.rs` refuses the public setup on BLS12-381. Replace the development fixtures (`crates/licash-contract/tests/data/sp1-bls12-381-dev`, `sp1/host/fixtures`). Done when a proof under the public setup verifies against the embedded key in a test that pins its digest.
+4. **Let the host prove under the public setup.** `sp1/host/src/suite.rs` (`check_prover` refuses BLS12-381 without `--setup`), `src/lib.rs` (`bench`, `setup-install`'s circuit directory) and `src/probe.rs`: `curve_problems` says where the check goes, comparing the installed `groth16_vk.bin` with the embedded key as `groth16_problem` does on BN254. In `apps/hub/Dockerfile`, add the prover, its public setup and programs, and the GPU server the release takes. How the hub's prover runs it for a graph 26 contract is to be decided. Done when `probe --suite bls12-381` reports no problem in the hub's image and `bench --suite bls12-381` proves.
+5. **Run a setup of one's own at full size.** Pin the released circuit in `circuitSHA256` (`sp1/setup-bls12-381/main.go`), then `make`, `verify`, `setup-install` and `setup-test` on a machine of 64 GB or more. Whether hubs then take holders' setups on BLS12-381 (`apps/contracts/src/setup.rs` reads them as BN254's, its sizes too) is to be decided. Done when `setup-test` verifies a proof under those keys and the times and memory replace the estimates above.
+6. **Measure again on production hardware.** Every figure of [Measured on BLS12-381](#measured-on-bls12-381), with the released circuit and, where the hub proves on one, its GPU. Done when no figure above is from development keys or a loaded machine.
+7. **Decide fees, deadlines and capacity from those figures.** The hub's fee and windows (`apps/contracts/src/hub/terms.rs`), the plan of its proofs' time (`apps/contracts/src/hub/prover.rs`), the fee coin (`CHALLENGE_BLS12_381`), `instance_time`, `MAX_BODY` (`apps/contracts/src/lib.rs`; 1 464 453 bytes spare) and the disk for 656 MB a contract. Done when each is kept or changed in a commit saying why.
+8. **External audit**, of Lichen's `crates/babe/src/bls12_381` and of the choice of curve by graph. Open questions for it: a hiding argument for tables seen before the input is chosen, with masks of the whole curve; the addition formula when the input equals a mask; where native code and gates disagree, on (0, 0) and on non-canonical coordinates (the tests of `bls12_381/garble.rs`); arkworks' multiplication in G1 of points outside G1; the pull request's key loader, which does not check subgroups (Lichen checks them after it); and the derivation of keys (`crates/licash-contract/src/keys.rs`), whose roots do not bind the curve. Done when its findings are fixed or accepted in writing.
+9. **Lift the mock-only gates on graph 26**, only after the audit. `on_a_trusted_curve` (`apps/contracts/src/holder.rs`, on opening and on resuming), `Timing::with_bls12_381` and the graph a quote names (`apps/contracts/src/hub/terms.rs`), and the holder's check in `crates/licash-contract/src/opening.rs`. Review before it: what a hub with live contracts of both curves installs, proves and reserves, and how an operator turns graph 26 on (no option does today). Freeze the fixture of `base8-graph26` in `crates/licash-contract/tests/generations`, and roll out as [Changing a generation](releases.md#changing-a-generation) says. Done when a contract opened with a genuine proof is disputed to its end on a test network.
 
 ## Measured
 
