@@ -983,6 +983,54 @@ mod tests {
         assert!(openings.reserved().is_empty());
     }
 
+    /// An Open reusing the id of a stored opening, of a graph on the other
+    /// curve, is refused and the stored opening left as it was.
+    #[tokio::test]
+    async fn an_openings_id_takes_no_open_on_the_other_curve() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut openings = crate::hub::tests::test_openings(dir.path());
+        openings.source = a_node().await;
+        let openings = Arc::new(openings);
+        let graphs = [
+            licash::recovery::SIGNED_INPUTS_FROM,
+            licash_contract::BLS12_381_GRAPH,
+        ];
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let owner = bitcoin::key::Keypair::from_seckey_slice(&secp, &[5; 32]).unwrap();
+        let deposit = crate::hub::tests::deposit(0);
+        let body = crate::hub::tests::opening_signed(&owner, Some(&owner), deposit);
+        let opening = crate::Opening::decode(&body).unwrap();
+        let envelope = Envelope::from_bytes_for(&opening.open, opening.quote.graph.id).unwrap();
+        for (at, (stored, sent)) in [(graphs[0], graphs[1]), (graphs[1], graphs[0])]
+            .into_iter()
+            .enumerate()
+        {
+            let id = [at as u8 + 1; 32];
+            let state = crate::testing::build_for(stored, [7; 32]).hub;
+            let held = crate::hub::tests::deposit(at as u32 + 1);
+            (openings.store())
+                .insert(&id, 0, true, false, &held, &[0; 32], &state)
+                .unwrap();
+            let open = Envelope {
+                id,
+                ..envelope.clone()
+            }
+            .to_bytes_for(sent);
+            let mut quote = opening.quote.clone();
+            quote.graph.id = sent;
+            let start = Start::New {
+                quote: Box::new(quote),
+                deposit: held,
+            };
+            let refused = openings.take(id, open, start, true, None).await;
+            let refused = refused.unwrap_err().reason;
+            assert!(refused.contains("opening version"), "{refused}");
+            let row = openings.store().row(&id).unwrap().unwrap();
+            assert_eq!((row.state, row.last), (state, [0; 32]));
+            assert!(!row.abandoned);
+        }
+    }
+
     /// A new opening answered 202 and refused only later still gives up
     /// the deposit bound to it.
     #[tokio::test(start_paused = true)]
