@@ -2,6 +2,8 @@
 
 This chapter specifies the recovery contract: its terms (the Base and its digest), the parameters in them and the bounds the Base enforces, the keys each party binds, the transactions on Bitcoin that Licash defines and the ones it takes from Lichen, how each ending pays, who pays the fees, and the graph versions. Read [01-primitives.md](01-primitives.md) and [02-notes.md](02-notes.md) first. How a holder and a hub agree on a Base and fund the contract is [08-opening.md](08-opening.md), the claim a holder files is [09-claim.md](09-claim.md), the recovery in time is [10-recovery.md](10-recovery.md) and the hub's statement and its programs are [11-statement.md](11-statement.md). Test vectors for this chapter are in [vectors/07-contract.json](vectors/07-contract.json), in the format of [vectors/README.md](vectors/README.md).
 
+**Curves.** A contract is on one of two pairing curves, by its graph id: BN254 for every id up to 24, and BLS12-381 for id 26, which keeps the rules of 24. No graph has id 25. The curve is that of the hub's proof, of the garbled instances and of the hub's key for $`\pi_1`$. Bitcoin's keys and signatures are on secp256k1 on both, `graph_version` is 3 on both, and both use the same programs. BLS12-381 contracts are experimental and not for production: SP1's Groth16 wrapper on BLS12-381 is an open pull request (succinctlabs/sp1#3086, pinned by commit in `sp1/host`), there is no public trusted setup for it yet, hubs accept graph 26 only with mock proofs, and the modified garbling has had no external audit. BN254 contracts are unchanged.
+
 ## Overview
 
 **Reference:** `crates/licash/src/base.rs` (`Base`, `Parts`), `crates/licash-contract/src/graph.rs` (`build`, `Spec`, `HubProves`), `crates/licash-contract/src/lib.rs`
@@ -42,9 +44,11 @@ The construction below Licash's own transactions is specified by reference to [L
 
 | Revision | Crates it provides |
 | --- | --- |
-| `lichen` at `78b6fb07dff3e1b2e2531742fc0e38571c0cd965`, on the host | `lichen-contract` (`crates/contract`), `lichen-babe` (`crates/babe`), and `lichen-payout` (`crates/payout`, re-exported as `lichen_contract::payout`) |
-| `lichen` at `9689ec5bb10187a167119ce7f08bae1dad50e978`, in the SP1 guests | `lichen-payout`, the same source as at `78b6fb0`, which adds to it only `lichen-babe`'s check of an instance's count of field elements |
+| `lichen` at `5f82573ed56d1d0ccb6e891221a4e96bde006e59`, on the host | `lichen-contract` (`crates/contract`), `lichen-babe` (`crates/babe`), and `lichen-payout` (`crates/payout`, re-exported as `lichen_contract::payout`) |
+| `lichen` at `9689ec5bb10187a167119ce7f08bae1dad50e978`, in the SP1 guests | `lichen-payout`, the same source as on the host |
 | `lichen-btc` at `d7d2de04f7f8d51b44f61a68c7e1789f36502071` | `lichen-btc` (taproot trees, transactions, MuSig2, sighashes), `lichen-wots` (Winternitz one-time signatures with HASH160 chains) |
+
+`crates/licash-contract/Cargo.toml` takes that `lichen` revision from a local `file://` source, an arrangement of the experimental BLS12-381 work: no build outside the machine that holds it, CI's included, can fetch it until the revision is published in Lichen's repository.
 
 An implementation MUST build the same scripts, trees and transactions as those revisions for the items this chapter names. What each section delegates, by Lichen item:
 
@@ -55,6 +59,13 @@ An implementation MUST build the same scripts, trees and transactions as those r
 | The outputs and leaves of a payout | `lichen_contract::{payout_less_signed, bit_leaf_signed, equiv_b_leaf_signed, reserve_leaf_signed, bit_tree_signed, reserve_tree_signed, default_outputs}` |
 | The chain of links, a link's leaf, the tail (`assert`, `challenge_assert`, `wrongly_challenged_k`, the two endings after them) | `lichen_babe::graph::{Graph, Front, FrontLink, Tail, Pi1, link_leaf}` |
 | Winternitz and Lamport verification in script, the adaptor signatures of `challenge_assert`, the garbled circuits, the cut-and-choose | `lichen_wots`, `lichen_babe::{garble, gadget, we, setup, vsss, reveal, opening}` |
+
+**On BLS12-381** (`lichen_babe::bls12_381`) the garbling differs from BN254's, and an implementation of graph 26 MUST follow it:
+
+- The gates check that $`\pi_1`$'s coordinates are below the base field's prime and satisfy the curve equation, not that the point is in $`\mathbb{G}_1`$, which keeps a subgroup check out of the circuit. An input that fails computes on the generator instead.
+- The scalar $`r`$ is garbled as the integer $`h_{\mathrm{eff}} \cdot s`$, with $`s = r / h_{\mathrm{eff}}`$ modulo the order of $`\mathbb{G}_1`$ and $`h_{\mathrm{eff}} = 1 - z = \texttt{0xd201000000010001}`$: 319 bits where $`r`$ alone is 255. $`h_{\mathrm{eff}}`$ erases every component of a point outside $`\mathbb{G}_1`$, so such a point counts as its $`\mathbb{G}_1`$ part. With $`r`$ below the order, $`r \cdot \pi_1`$ would reveal $`r`$ modulo the cofactor.
+- The masks $`\rho_i`$ are drawn from the whole curve, uniform subject to $`\sum 2^i \rho_i = O`$. A mask in $`\mathbb{G}_1`$ would vanish from $`q \cdot Q_i`$ ($`q`$ the order of $`\mathbb{G}_1`$) under a $`\pi_1`$ with a component of small order, and the hub would read $`r`$ bit by bit.
+- The points that are decoded whole, $`\pi_2`$, $`\pi_3`$ and the verifying key's, are refused outside their subgroups.
 
 ## The Base
 
@@ -228,7 +239,7 @@ Who chooses each value and how it is agreed is [08-opening.md](08-opening.md). T
 | --- | --- | --- | --- |
 | `graph_version` | number | Lichen's graph as Licash uses it. | Exactly 3. |
 | `program` | hash | The statement program's verifying key hash. | Not zero; the party's own trust ([11-statement.md](11-statement.md)). |
-| `setup` | hash | The Groth16 setup digest. | Not zero; for SP1's public setup it is $`\mathrm{SHA256}(\mathit{GROTH16\_VK\_BYTES} \mathbin{\Vert} \mathit{VK\_ROOT\_BYTES})`$ of `lichen_babe::sp1::setup_digest`. |
+| `setup` | hash | The Groth16 setup digest. | Not zero; for SP1's public setup it is $`\mathrm{SHA256}(\mathit{GROTH16\_VK\_BYTES} \mathbin{\Vert} \mathit{VK\_ROOT\_BYTES})`$ of `lichen_babe::sp1::setup_digest`. That setup is on BN254: on BLS12-381 SP1 has none, and the digest is that of the holder's own key on that curve ([08-opening.md](08-opening.md#how-a-setup-is-named)) or the mock's. |
 | `instances`, `kept` | count | Garbled instances made and kept by the hub. | $`1 \le \mathit{kept} < \mathit{instances}`$. |
 | `checkpoint` | bytes | A block both sides checked. | At most 256 bytes ([11-statement.md](11-statement.md)). |
 | `funding_depth` | blocks | The depth of `F` the statement and the holder wait for. | 1 to `max_headers`. |
@@ -256,8 +267,10 @@ Who chooses each value and how it is agreed is [08-opening.md](08-opening.md). T
 | One-time key for $`b`$ | Holder | Winternitz (`lichen_wots`, HASH160 chains), signs 4 bytes | 10 chain ends of 20 bytes | `holder_wots`; the leaf `request`. |
 | One-time key for $`E`$ | Holder | Winternitz, signs 32 bytes | 67 chain ends of 20 bytes | `holder_wots`; the leaf `request`. |
 | One-time key for $`b'`$ | Hub | Winternitz, signs 4 bytes | 10 chain ends of 20 bytes | The leaf `respond`, so the pre-signed set. |
-| Key for $`\pi_1`$ | Hub | Lamport below graph 18, Winternitz from 18 | `lichen_babe::reveal::LamportPub` (one entry for each of the 254 digits), or a Winternitz key of 64 signed bytes (128 message digits and 3 checksum digits) | The leaf `assert`, so the pre-signed set. |
-| Adaptor keys | Hub | BIP340 keys | 254 sets of 4 x-only keys (`DIGITS`, `VALUES` of `lichen_babe::setup`) | The leaf `challenge_assert`, so the pre-signed set. |
+| Key for $`\pi_1`$ | Hub | Lamport below graph 18, Winternitz from 18 | `lichen_babe::reveal::LamportPub` (one entry for each of the 254 digits), or a Winternitz key of 64 signed bytes (128 message digits and 3 checksum digits); 96 signed bytes (192 and 3) on BLS12-381 | The leaf `assert`, so the pre-signed set. |
+| Adaptor keys | Hub | BIP340 keys | 254 sets of 4 x-only keys, 381 on BLS12-381 (`DIGITS`, `VALUES` of `lichen_babe::setup`) | The leaf `challenge_assert`, so the pre-signed set. |
+
+$`\pi_1`$ is read as two-bit digits of its coordinates ($`x`$ then $`y`$): 508 bits in 254 digits on BN254, 762 bits in 381 on BLS12-381.
 
 A Winternitz key is the chain end of each digit of the signed bytes and its checksum (`lichen_wots::WotsParams::for_bytes`: 10 digits for 4 bytes, 67 for 32). The hub's keys for $`\pi_1`$, $`b'`$ and its adaptor keys are not in the Base: they enter the scripts of the graph, so they are bound by both parties' signatures on the pre-signed set when the contract opens ([08-opening.md](08-opening.md)). The contract output depends only on the Base and the holder's keys for $`b`$ and $`E`$, so `F` can be built before the instances are in.
 
@@ -423,7 +436,7 @@ The graph exists only when every link's value, after its floor, anchor and extra
 
 ## Graph versions
 
-**Reference:** `crates/licash/src/recovery.rs` (`COMPACT_FROM`, `LEAN_FROM`, `CHAINED_FROM`, `OWN_CLAIMS_FROM`, `BOUND_BASE_FROM`, `SIGNED_FROM`, `LEAF_FROM`, `PI1_ALONE_FROM`, `DISCLOSE_BY_FROM`, `SLIM_FROM`, `WIDE_FROM`, `TX_LOCK_FROM`, `POINT_LOCKS_FROM`, `SIGNATURE_LOCKS_FROM`, `supported`, `reserve_free`, `pi1_wots`, `no_equiv`), `crates/licash-contract/src/graph.rs` (`RETURNING`), `crates/licash-contract/src/wire.rs` (`VERSION`, `VERSION_WOTS`, `version_of`), `crates/licash/src/base.rs` (`GRAPH_VERSION`), `crates/licash-contract/src/opening.rs` (`Trust`, `Trust::program_for`), `apps/contracts/src/lib.rs` (`trust`, `SIGNET`, `SIGNET_GRAPH_21`, `SIGNET_GRAPH_20`, `SIGNET_GRAPH_19`)
+**Reference:** `crates/licash/src/recovery.rs` (`COMPACT_FROM`, `LEAN_FROM`, `CHAINED_FROM`, `OWN_CLAIMS_FROM`, `BOUND_BASE_FROM`, `SIGNED_FROM`, `LEAF_FROM`, `PI1_ALONE_FROM`, `DISCLOSE_BY_FROM`, `SLIM_FROM`, `WIDE_FROM`, `TX_LOCK_FROM`, `POINT_LOCKS_FROM`, `SIGNATURE_LOCKS_FROM`, `supported`, `reserve_free`, `pi1_wots`, `no_equiv`), `crates/licash-contract/src/graph.rs` (`RETURNING`), `crates/licash-contract/src/wire.rs` (`VERSION`, `VERSION_WOTS`, `VERSION_BLS12_381`, `version_of`), `crates/licash-contract/src/lib.rs` (`suite`, `BLS12_381_GRAPH`), `crates/licash/src/base.rs` (`GRAPH_VERSION`), `crates/licash-contract/src/opening.rs` (`Trust`, `Trust::program_for`), `apps/contracts/src/lib.rs` (`trust`, `SIGNET`, `SIGNET_GRAPH_21`, `SIGNET_GRAPH_20`, `SIGNET_GRAPH_19`)
 
 ### Three numbers
 
@@ -431,13 +444,13 @@ The graph exists only when every link's value, after its floor, anchor and extra
 | --- | --- | --- | --- |
 | Graph id | The Base's `id` | Any `u32` in the Base; 16 and above are built | Selects the rules of the contract: its transactions, its payouts and everything the statement and the claim read. Fixed for the life of the contract by its Base. |
 | `graph_version` | The Base's recipe | 3 | Lichen's graph shape (the hub proves, its statement under SP1; 2 was RISC Zero). It is the only value a reader accepts. |
-| Opening version | The envelope of each message of an opening | 3 below graph id 18, 4 from it | The version of the messages, a function of the graph id ([08-opening.md](08-opening.md)). |
+| Opening version | The envelope of each message of an opening | 3 below graph id 18, 4 from it, 6 on BLS12-381 (id 26); 5 is no version | The version of the messages, a function of the graph id ([08-opening.md](08-opening.md)). |
 
 Two more numbers live beside them: the Base's form byte (the last byte of its tag, 8), and the derivation version of the reference keys (`DERIVATION`, 2).
 
 ### The gates
 
-The ids from which each rule applies. Each is compared with $`\ge`$, so a rule applies to every higher id too.
+The ids from which each rule applies. Each is compared with $`\ge`$, so a rule applies to every higher id too. The curve alone is not such a rule: it is that of the ids [named above](#the-recovery-contract).
 
 | Id | Name | What it changes |
 | --- | --- | --- |
@@ -455,14 +468,17 @@ The ids from which each rule applies. Each is compared with $`\ge`$, so a rule a
 | 20 | `WIDE_FROM`, `TX_LOCK_FROM` | The statement reads spends of up to 64 outputs a branch (16 below), and transaction locks ([06-locks.md](06-locks.md)); the filing is the transaction-lock format. A hub accepts a spend of more than 16 outputs only while none of its live contracts is of a graph below 20. |
 | 21 | `POINT_LOCKS_FROM` | The statement reads point locks ([06-locks.md](06-locks.md)). |
 | 22 | `SIGNATURE_LOCKS_FROM` | The statement reads signature locks, the Pay signature evidence and a signature disclosed in two slots ([06-locks.md](06-locks.md), [10-recovery.md](10-recovery.md)). |
+| 26 | `BLS12_381_GRAPH` | The contract is on BLS12-381 (experimental): the hub's proof, the garbled instances and $`\pi_1`$. The opening's messages are version 6. The statement reads it by the rules of 24, under 24's program. |
 
 No rule starts at 19: the programs of ids 16 to 19 are one (the reference's comments call 19 the first id of value notes). The gates 8 to 15 hold in every graph built (16 and above), so for an implementation that builds only those they select nothing: they select a rule only for a contract of an older id, which the reference's statement and codec still read ([09-claim.md](09-claim.md)) but its graph no longer builds.
 
 ### The lowest graph and unknown ids
 
-A graph id below 16 carries $`\pi_2`$ and $`\pi_3`$ on chain; no contract was opened under one. The reference refuses to build its graph (`graph::build`) and a holder refuses to open one (`supported`, `Holder::start`), though a Base of such an id is a valid Base. The reference has no highest id: it compares every gate with $`\ge`$, so an id above 22 is read by the rules of 22. Nothing in the reference bounds an id from above. A holder accepts a quote's id when it is at least 16 and her trusted program decides every gate up to it ([08-opening.md](08-opening.md)); the program the Base must name is `Trust::program_for(id)`, which is one program for every id from 22 up, and she and the hub refuse a Base that names another. A reference hub quotes only the highest id whose rules its program decides, which is 22 for the reference's programs and lower for a program that decides fewer rules, so an id above 22 comes only from a hub that is not the reference.
+A graph id below 16 carries $`\pi_2`$ and $`\pi_3`$ on chain; no contract was opened under one. The reference refuses to build its graph (`graph::build`) and a holder refuses to open one (`supported`, `Holder::start`), though a Base of such an id is a valid Base.
 
-As this specification's own recommendation, not the reference's behavior: an implementation SHOULD NOT open a contract whose graph id it does not implement, since a later id may add a rule that the reference's $`\ge`$ would read without anyone having written it, and a wallet SHOULD refuse a quote or a Base of an id above the highest it implements.
+An implementation MUST refuse to garble for, open or build the graph of an id whose curve it does not know, and MUST NOT take a curve by default: an id it does not know is not read as BN254. The reference knows the ids up to 24, and 26, and refuses every other, 25 among them, as a graph of a later release (`licash_contract::suite`), though it compares every statement gate with $`\ge`$ and a Base of such an id is a valid Base.
+
+A holder accepts a quote's id when it is at least 16, her build knows its curve and her trusted program decides every gate up to it ([08-opening.md](08-opening.md)). The program the Base must name is `Trust::program_for(id)`, which is one program for every id from 24 up, and she and the hub refuse a Base that names another. A reference hub quotes the highest BN254 id whose rules its program decides (24 for the reference's programs, lower for a program that decides fewer rules), or 26 in its place when told to, under the mock program alone.
 
 ### The program of each id
 
@@ -475,6 +491,8 @@ The program in the Base is the one the hub proves with ([11-statement.md](11-sta
 | 21 | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` |
 | 22 | `00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8` |
 | 23 | `00a51b6997b1c83ef38f4183053d494663a65e68ac12bf287ea1c25887ab1a30` |
-| 24 and above | `00f6c4be28cf82dc4d7ef7c9cd3005d331277046b4a693b142a05f633a5d0554` |
+| 24 and 26 | `00f6c4be28cf82dc4d7ef7c9cd3005d331277046b4a693b142a05f633a5d0554` |
+
+SP1's public setup is on BN254, so no contract of graph 26 opens under it: the reference hub and wallet open graph 26 under the mock authority alone.
 
 On regtest the reference opens under a mock authority in which any proof verifies: its `program` is 32 bytes of `0x0b` and its `setup` 32 bytes of `0x0d`; a contract under it is for tests only. The reference opens no contract on mainnet.
