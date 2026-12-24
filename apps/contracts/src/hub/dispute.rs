@@ -2423,7 +2423,7 @@ impl Openings {
     /// The proof the hub asserted in opening `id`'s dispute: the one
     /// pinned before it signed. None before it asserts; one pinned that
     /// does not decode on `suite` is an error.
-    fn own_proof(&self, id: &[u8; 32], suite: Suite) -> Result<Option<Proof>> {
+    pub(super) fn own_proof(&self, id: &[u8; 32], suite: Suite) -> Result<Option<Proof>> {
         let pins = Responses::open(&self.data)?;
         let pinned = pins.evidence(&tagged(id, b"assert"))?;
         pinned

@@ -901,6 +901,15 @@ impl Openings {
         *timing = timing.with_before_slim();
     }
 
+    /// Quote the graph on BLS12-381 from now on
+    /// ([`Timing::with_bls12_381`]): under the mock program alone, those
+    /// open already keep theirs.
+    pub fn quote_bls12_381(&self) -> Result<()> {
+        let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
+        *timing = timing.with_bls12_381()?;
+        Ok(())
+    }
+
     /// Quote the slim graph again from now on ([`Timing::with_slim`]).
     pub fn quote_slim(&self) {
         let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
@@ -2620,6 +2629,42 @@ mod tests {
             txid: bitcoin::Txid::from_byte_array([9; 32]),
             vout,
         }
+    }
+
+    /// A pinned proof that does not decode on the contract's curve is an
+    /// error, and stays pinned; none pinned, or empty evidence, is none.
+    #[test]
+    fn a_pinned_proof_that_does_not_decode_is_an_error() {
+        use lichen_babe::Suite;
+        let dir = tempfile::tempdir().unwrap();
+        let openings = test_openings(dir.path());
+        let pins = responses::Responses::open(dir.path()).unwrap();
+        let request = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: Vec::new(),
+            output: Vec::new(),
+        };
+        let proof = lichen_babe::statement::mock_prove(Suite::Bn254, b"journal");
+        let proof = lichen_babe::statement::proof_to_bytes(&proof);
+        for (id, evidence) in [(1, &b""[..]), (2, b"not a proof"), (3, &proof)] {
+            let tag = dispute::tagged(&[id; 32], b"assert");
+            pins.pin(&tag, &request, evidence).unwrap();
+        }
+        for none in [0, 1] {
+            let pinned = openings.own_proof(&[none; 32], Suite::Bn254).unwrap();
+            assert!(pinned.is_none());
+        }
+        assert_eq!(
+            openings.own_proof(&[3; 32], Suite::Bn254).unwrap(),
+            Some(lichen_babe::statement::mock_prove(Suite::Bn254, b"journal"))
+        );
+        for (id, suite) in [(2, Suite::Bn254), (3, Suite::Bls12_381)] {
+            let e = openings.own_proof(&[id; 32], suite).unwrap_err();
+            assert!(e.to_string().contains("does not decode"), "{e}");
+        }
+        let tag = dispute::tagged(&[2; 32], b"assert");
+        assert_eq!(pins.evidence(&tag).unwrap().unwrap(), b"not a proof");
     }
 
     pub(super) fn test_openings(dir: &Path) -> Openings {

@@ -322,6 +322,8 @@ pub struct Timing {
     /// Whether it quotes the graph before the slim one where the program
     /// reads that too ([`Timing::with_before_slim`]).
     before_slim: bool,
+    /// Whether it quotes the graph on BLS12-381 ([`Timing::with_bls12_381`]).
+    bls12_381: bool,
     signature_quotes: bool,
     /// Whether it quotes graph 23 where the program reads it
     /// ([`Timing::with_partial_quotes`]).
@@ -409,6 +411,7 @@ impl Timing {
             work_depth: Floors::of(profile).work_depth,
             opening_fee: OPENING_FEE,
             before_slim: false,
+            bls12_381: false,
             signature_quotes: true,
             partial_quotes: true,
             signed_input_quotes: true,
@@ -447,6 +450,21 @@ impl Timing {
             signed_input_quotes,
             ..self
         }
+    }
+
+    /// These terms, quoting the graph on BLS12-381
+    /// ([`licash_contract::BLS12_381_GRAPH`]) in place of the newest, under
+    /// the mock program alone: an error under a genuine one, which reads no
+    /// such contract.
+    pub fn with_bls12_381(self) -> Result<Self> {
+        ensure!(
+            crate::trust(self.profile)?.mock,
+            "the graph on BLS12-381 is quoted under the mock program alone"
+        );
+        Ok(Self {
+            bls12_381: true,
+            ..self
+        })
     }
 
     /// These terms, quoting the graph before the slim one
@@ -818,6 +836,7 @@ impl Timing {
     /// alone, where no fixture binds it, and ignored under a genuine one.
     pub(super) fn graph_id(&self) -> u32 {
         match crate::trust(self.profile) {
+            Ok(t) if t.mock && self.bls12_381 => licash_contract::BLS12_381_GRAPH,
             Ok(t)
                 if t.point_locks
                     && t.tx_locks
@@ -967,6 +986,25 @@ mod tests {
     use licash_contract::opening::Hub;
     use licash_contract::wire::Writer;
     use sha2::{Digest, Sha256};
+
+    /// The graph on BLS12-381 is quoted when asked for, under the mock
+    /// program alone, and by default never.
+    #[test]
+    fn the_bls12_381_graph_is_quoted_when_asked_for_under_mock_proofs_alone() {
+        let timing = Timing::of(ChainProfile::Core30DefaultRegtest, RANGE).unwrap();
+        assert_eq!(timing.graph_id(), SIGNED_INPUTS_FROM);
+        let asked = timing.with_bls12_381().unwrap();
+        assert_eq!(asked.graph_id(), licash_contract::BLS12_381_GRAPH);
+        assert_eq!(
+            asked.with_before_slim().graph_id(),
+            licash_contract::BLS12_381_GRAPH
+        );
+        for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
+            let timing = Timing::of(profile, RANGE).unwrap();
+            let e = timing.with_bls12_381().unwrap_err();
+            assert!(e.to_string().contains("mock program alone"), "{e}");
+        }
+    }
 
     #[test]
     fn the_quoted_limits_read_every_spend_the_hub_retires_notes_for() {

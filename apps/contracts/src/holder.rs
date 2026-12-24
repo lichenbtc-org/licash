@@ -60,6 +60,20 @@ pub const AFTER_ASSERT: u32 = 140;
 /// published in them to confirm.
 const SPARE: u32 = 12;
 
+/// Refused unless a contract of graph `graph`, which `hub` quotes, opens
+/// under `trust`: one on BLS12-381 under the mock's alone.
+fn on_a_trusted_curve(
+    hub: &str,
+    graph: u32,
+    trust: &licash_contract::opening::Trust,
+) -> Result<()> {
+    ensure!(
+        graph != licash_contract::BLS12_381_GRAPH || trust.mock,
+        "{hub} quotes a contract on BLS12-381, which opens under mock proofs alone"
+    );
+    Ok(())
+}
+
 /// Blocks from a recovery's assertion deadline to the close on `quote`:
 /// the hub's challenge, her answer to it and the delays on what she is
 /// paid after, with `SPARE` blocks to confirm in; [`AFTER_ASSERT`] at
@@ -341,6 +355,7 @@ async fn open_once<T: Transport, C: Chain>(
         licash::recovery::reserve_free(offer.quote.graph.id),
         "{hub} quotes a graph before the slim one, whose contracts return her reserve to a deposit no hub takes: no contract opens there"
     );
+    on_a_trusted_curve(&hub, offer.quote.graph.id, &trust)?;
     // From the slim graph she has no reserve to afford one: her forced close
     // is paid from coins of her own, which it asks of her when she forces it.
     tracing::info!(
@@ -1620,6 +1635,21 @@ mod tests {
 
     use super::*;
     use licash::amount::Msat;
+
+    #[test]
+    fn a_holder_opens_on_bls12_381_under_mock_proofs_alone() {
+        use licash::spend::ChainProfile;
+        let graph = licash_contract::BLS12_381_GRAPH;
+        let mock = crate::trust(ChainProfile::Core30DefaultRegtest).unwrap();
+        assert!(on_a_trusted_curve("hub", graph, &mock).is_ok());
+        for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
+            let genuine = crate::trust(profile).unwrap();
+            let e = on_a_trusted_curve("hub", graph, &genuine).unwrap_err();
+            assert!(e.to_string().contains("mock proofs alone"), "{e}");
+            let before = licash::recovery::SIGNED_INPUTS_FROM;
+            assert!(on_a_trusted_curve("hub", before, &genuine).is_ok());
+        }
+    }
 
     #[test]
     fn codes_name_the_hubs_with_room_to_protect_more_then_the_least_held() {
