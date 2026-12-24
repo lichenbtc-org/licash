@@ -157,6 +157,10 @@ impl Limits {
     }
 }
 
+/// What the installer of BLS12-381 takes of the circuit's directory
+/// (`install_for`, `sp1/host/src/setup.rs`).
+const CIRCUIT_FILES: [&str; 3] = ["groth16_circuit.bin", "constraints.json", "groth16_vk.bin"];
+
 /// What taking setups on BLS12-381 needs.
 #[derive(Debug, PartialEq)]
 pub(super) struct Bls12381 {
@@ -165,7 +169,7 @@ pub(super) struct Bls12381 {
     /// The prover of BLS12-381, which installs its keys.
     pub installer: String,
     /// The directory of SP1's wrap circuit on BLS12-381, its files as SP1
-    /// built them: SP1 has no public setup of it.
+    /// built them ([`CIRCUIT_FILES`]): SP1 has no public setup of it.
     pub circuit: PathBuf,
 }
 
@@ -185,12 +189,24 @@ impl Bls12381 {
         };
         let installer = needed("LICASH_HP_PROVER_BLS12_381")?;
         let circuit = PathBuf::from(needed("LICASH_SETUP_BLS12_381_CIRCUIT")?);
-        let file = circuit.join("groth16_circuit.bin");
-        ensure!(
-            file.is_file(),
-            "LICASH_SETUP_BLS12_381_CIRCUIT: no SP1 circuit at {}",
-            file.display()
-        );
+        for name in CIRCUIT_FILES {
+            let file = circuit.join(name);
+            ensure!(
+                file.is_file(),
+                "LICASH_SETUP_BLS12_381_CIRCUIT: no file {}",
+                file.display()
+            );
+        }
+        let vk = circuit.join("groth16_vk.bin");
+        std::fs::read(&vk)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| crate::setup::key(Suite::Bls12_381, &bytes))
+            .with_context(|| {
+                format!(
+                    "LICASH_SETUP_BLS12_381_CIRCUIT: no key of BLS12-381 in {}",
+                    vk.display()
+                )
+            })?;
         Ok(Some(Self {
             verifier,
             installer,
@@ -2885,6 +2901,9 @@ mod tests {
     /// then only with all else they take.
     #[test]
     fn bls12_381_is_configured_whole_or_not_at_all() {
+        const DEV_KEY: &[u8] = include_bytes!(
+            "../../../../crates/licash-contract/tests/data/sp1-bls12-381-dev/sp1_bls12_381_dev_groth16_vk.bin"
+        );
         let tmp = tempfile::tempdir().unwrap();
         let circuit = tmp.path().to_str().unwrap().to_owned();
         let all = [
@@ -2898,13 +2917,19 @@ mod tests {
                 false => all.iter().find(|v| v.0 == var).map(|v| v.1.into()),
             })
         };
+        let refused = |name, value| format!("{:#}", with(name, value).unwrap_err());
         for off in [None, Some("")] {
             assert_eq!(with("LICASH_SETUP_BLS12_381", off).unwrap(), None);
         }
-        // No circuit file yet.
-        let why = with("none", None).unwrap_err().to_string();
-        assert!(why.contains("no SP1 circuit at"), "{why}");
-        std::fs::write(tmp.path().join("groth16_circuit.bin"), b"circuit").unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            std::fs::write(tmp.path().join(name), bytes).unwrap();
+        };
+        let whole = || {
+            write("groth16_circuit.bin", b"circuit");
+            write("constraints.json", b"[]");
+            write("groth16_vk.bin", DEV_KEY);
+        };
+        whole();
         assert_eq!(
             with("none", None).unwrap(),
             Some(Bls12381 {
@@ -2913,12 +2938,35 @@ mod tests {
                 circuit: tmp.path().into(),
             })
         );
+        for name in CIRCUIT_FILES {
+            let file = tmp.path().join(name);
+            let no_file = format!("no file {}", file.display());
+            std::fs::remove_file(&file).unwrap();
+            let why = refused("none", None);
+            assert!(why.contains(&no_file), "{why}");
+            std::fs::create_dir(&file).unwrap();
+            let why = refused("none", None);
+            assert!(why.contains(&no_file), "{why}");
+            std::fs::remove_dir(&file).unwrap();
+            whole();
+        }
+        // Not a key, one cut short, and one of the length of BN254's.
+        for wrong in [&b"key"[..], &DEV_KEY[..DEV_KEY.len() - 1], &[0; 492]] {
+            write("groth16_vk.bin", wrong);
+            let why = refused("none", None);
+            let vk = tmp.path().join("groth16_vk.bin");
+            assert!(
+                why.contains(&format!("no key of BLS12-381 in {}", vk.display())),
+                "{why}"
+            );
+        }
+        whole();
         for name in [
             "LICASH_HP_PROVER_BLS12_381",
             "LICASH_SETUP_BLS12_381_CIRCUIT",
         ] {
             for missing in [None, Some("")] {
-                let why = with(name, missing).unwrap_err().to_string();
+                let why = refused(name, missing);
                 assert!(why.contains(&format!("needs {name}")), "{why}");
             }
         }
