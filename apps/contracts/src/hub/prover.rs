@@ -1042,7 +1042,9 @@ impl Prover {
     /// The hub responded to `id`'s claim: its proof is to be made before
     /// `deadline`, from `release`, of `cycles` (its frozen input's, once it
     /// is). Called on each poll while it is needed: whether the plan makes
-    /// it in time (always, once made or while the prover is not ready).
+    /// it in time (always, once made or while the prover is not ready), a
+    /// proof running by what it has left, and the others after it
+    /// (`State::held`).
     #[allow(clippy::too_many_arguments)]
     pub fn commit(
         &self,
@@ -1083,7 +1085,7 @@ impl Prover {
                 Some(fits) => fits[id],
                 None => {
                     let lanes = s.lanes();
-                    lanes.is_empty() || plan(&s.committed(), &lanes, s.tip, self.0.spacing)[id]
+                    lanes.is_empty() || s.held(&s.committed(), &lanes, self.0.spacing)[id]
                 }
             },
         };
@@ -1099,7 +1101,11 @@ impl Prover {
     /// on a poll before this one (all the proofs committed to are known
     /// then, and its stake against the others'), and its proof fits with
     /// those committed to and those of larger stakes, none of which it
-    /// would make late. Why not, if not.
+    /// would make late. By two plans, both: with each proof running made
+    /// first where it runs (`State::held`), as the prover never sets one
+    /// aside for another; and with every proof in the order of its
+    /// deadline ([`plan`]), where one that the first leaves out as late,
+    /// which the prover tries still, takes its time. Why not, if not.
     #[allow(clippy::too_many_arguments)]
     pub fn admit(
         &self,
@@ -1175,8 +1181,7 @@ impl Prover {
             })
             .collect();
         before.extend(larger);
-        let fitted = plan(&before, &lanes, s.tip, self.0.spacing);
-        let mut with = before;
+        let mut with = before.clone();
         let work = Work {
             deadline,
             release,
@@ -1185,8 +1190,18 @@ impl Prover {
             local: own,
         };
         with.push((*id, work));
-        let fits = plan(&with, &lanes, s.tip, self.0.spacing);
-        if !fits[id] {
+        let spacing = self.0.spacing;
+        let plans = [
+            (
+                s.held(&before, &lanes, spacing),
+                s.held(&with, &lanes, spacing),
+            ),
+            (
+                plan(&before, &lanes, s.tip, spacing),
+                plan(&with, &lanes, s.tip, spacing),
+            ),
+        ];
+        if plans.iter().any(|(_, fits)| !fits[id]) {
             let fastest = lanes
                 .iter()
                 .filter(|l| l.local || !own)
@@ -1197,7 +1212,10 @@ impl Prover {
                 fastest / 60.0
             ));
         }
-        if fitted.iter().any(|(other, fit)| *fit && !fits[other]) {
+        let delays = plans
+            .iter()
+            .any(|(fitted, fits)| fitted.iter().any(|(other, fit)| *fit && !fits[other]));
+        if delays {
             return Admission::Withhold(
                 "its proof would delay one committed to, or of a larger stake".into(),
             );
@@ -1365,7 +1383,8 @@ impl State {
     /// late. Renting: those not made in time even with every machine it
     /// may rent, rented now. Else: those the plan makes in time that the
     /// hub's own prover alone would make late, as they count on the
-    /// machines its operator scaled it for.
+    /// machines its operator scaled it for; by either after the proof
+    /// running ([`State::held`]).
     fn to_rent(&self, spacing: f64) -> Option<String> {
         if let Some(pool) = &self.pool {
             let fits = self.fits_now(spacing)?;
@@ -1400,8 +1419,8 @@ impl State {
             retry: None,
         }];
         let jobs = self.committed();
-        let planned = plan(&jobs, &lanes, self.tip, spacing);
-        let fits = plan(&jobs, &alone, self.tip, spacing);
+        let planned = self.held(&jobs, &lanes, spacing);
+        let fits = self.held(&jobs, &alone, spacing);
         let late = jobs.iter().filter(|(id, _)| planned[id] && !fits[id]);
         let (count, first) = late.fold((0, u32::MAX), |(count, first), (_, work)| {
             (count + 1, first.min(work.deadline))
@@ -1442,6 +1461,49 @@ impl State {
             fits.insert(id, work.deadline >= self.tip && left <= by);
         }
         Some(fits)
+    }
+
+    /// Which of `jobs` are made in time on `lanes`, given as free of the
+    /// proofs running: each of those is made where it runs, in what it has
+    /// left there (on a lane planned as failing, that and a full proof
+    /// again), and holds that prover until then, as none is set aside for
+    /// another ([`Inner::stops`]); the others are planned after
+    /// ([`plan`]). One running on a prover that no lane is (let go of, or
+    /// not planned with) is planned as the others, in full.
+    fn held(
+        &self,
+        jobs: &[([u8; 32], Work)],
+        lanes: &[Lane],
+        spacing: f64,
+    ) -> HashMap<[u8; 32], bool> {
+        let mut lanes = lanes.to_vec();
+        let mut taken = vec![false; lanes.len()];
+        let mut waiting = Vec::new();
+        let mut fits = HashMap::new();
+        for (id, work) in jobs {
+            let on = self.running.get(id).map(|(_, slot)| *slot);
+            let on = on
+                .filter(|slot| *slot == LOCAL || self.machines.get(slot).is_some_and(|m| !m.stop));
+            let lane = on.and_then(|slot| {
+                (0..lanes.len()).find(|i| lanes[*i].local == (slot == LOCAL) && !taken[*i])
+            });
+            let Some(i) = lane else {
+                let work = Work {
+                    elapsed: 0.0,
+                    ..*work
+                };
+                waiting.push((*id, work));
+                continue;
+            };
+            taken[i] = true;
+            let full = lanes[i].speed.seconds(work.cycles);
+            let proven = full - work.seconds(&lanes[i].speed);
+            lanes[i].at = lanes[i].takes_cycles(full) - proven;
+            let by = f64::from((work.deadline + 1).saturating_sub(self.tip)) * spacing;
+            fits.insert(*id, work.deadline >= self.tip && lanes[i].at <= by);
+        }
+        fits.extend(plan(&waiting, &lanes, self.tip, spacing));
+        fits
     }
 
     /// The machines rented and not let go of.
@@ -2779,6 +2841,133 @@ pub(super) mod tests {
         assert_eq!(proved, [8, 6, 7, 5]);
     }
 
+    /// A proof running holds its prover until it is made, as it is never
+    /// set aside for another: a claim is responded to only if its proof is
+    /// in time made after it. 1 M cycles take 1,300 s; from tip 100, a
+    /// block every 600 s.
+    #[test]
+    fn a_claim_is_admitted_only_if_its_proof_is_in_time_after_the_one_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let speed = Speed {
+            device: "cuda".into(),
+            segment_cycles: 1_000_000,
+            segment: 1_000.0,
+            tail: 0.0,
+        };
+        let p = ready(dir.path(), speed);
+        // 5,200 s, due by 12,600 s: just started.
+        assert!(p.commit(&[1; 32], [0; 32], 120, 100, 4_000_000, true, false, 100));
+        p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
+        let admit =
+            |id: u8, deadline| p.admit(&[id; 32], &[0; 32], 10, 2_000_000, deadline, 100, 100);
+        assert_eq!(admit(2, 107), Admission::Wait);
+        p.polled();
+        // 2,600 s, due by 4,800 s: in time made first, not from 5,200 s.
+        let sooner = admit(2, 107);
+        assert!(
+            matches!(&sooner, Admission::Withhold(w) if w.contains("in time")),
+            "{sooner:?}"
+        );
+        // Due by 8,400 s: in time after it, at 7,800 s.
+        assert_eq!(admit(3, 113), Admission::Wait);
+        p.polled();
+        assert_eq!(admit(3, 113), Admission::Admit);
+    }
+
+    /// Of two proofs committed to, the one running is in time by what it
+    /// has left, and the other by what it takes after it, though due
+    /// sooner: as a hub finds them that responded to both before it
+    /// planned so.
+    #[test]
+    fn a_proof_due_sooner_than_the_one_running_is_planned_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let speed = Speed {
+            device: "cuda".into(),
+            segment_cycles: 1_000_000,
+            segment: 1_000.0,
+            tail: 0.0,
+        };
+        let p = ready(dir.path(), speed);
+        // 5,200 s, due by 6,000 s, running; 2,600 s, due by 4,800 s.
+        let running = || p.commit(&[1; 32], [0; 32], 109, 100, 4_000_000, true, false, 100);
+        let sooner = || p.commit(&[2; 32], [0; 32], 107, 100, 2_000_000, true, false, 100);
+        assert!(running());
+        p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
+        // The one running ends by 5,200 s, the other by 7,800 s.
+        assert_eq!((sooner(), running()), (false, true));
+        // The one running made, the other is in time again.
+        p.0.state().running.remove(&[1; 32]);
+        p.commit(&[1; 32], [0; 32], 109, 100, 4_000_000, true, true, 100);
+        assert!(sooner());
+    }
+
+    /// A proof that the one running makes late is tried still once the
+    /// prover is free, and holds it in its turn: a claim whose proof is in
+    /// time only if that one takes no time is not responded to.
+    #[test]
+    fn a_claim_is_not_admitted_on_the_time_of_a_proof_made_late_and_tried_still() {
+        let dir = tempfile::tempdir().unwrap();
+        let speed = Speed {
+            device: "cuda".into(),
+            segment_cycles: 1_000_000,
+            segment: 1_000.0,
+            tail: 0.0,
+        };
+        let p = ready(dir.path(), speed);
+        // 2,600 s, due by 12,600 s: just started.
+        p.commit(&[1; 32], [0; 32], 120, 100, 2_000_000, true, false, 100);
+        p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
+        // 5,200 s, due by 5,400 s: late after it, at 7,800 s.
+        assert!(!p.commit(&[2; 32], [0; 32], 108, 100, 4_000_000, true, false, 100));
+        // 2,600 s from block 105 (3,000 s), due by 6,000 s: in time at 5,600
+        // s were the late one not made, not after it.
+        let admit = || p.admit(&[3; 32], &[0; 32], 10, 2_000_000, 109, 105, 100);
+        assert_eq!(admit(), Admission::Wait);
+        p.polled();
+        let after = admit();
+        assert!(
+            matches!(&after, Admission::Withhold(w) if w.contains("in time")),
+            "{after:?}"
+        );
+        // The first made, four blocks on: the claim's proof can't start
+        // yet, and the prover tries the late one.
+        p.0.state().running.remove(&[1; 32]);
+        p.commit(&[1; 32], [0; 32], 120, 100, 2_000_000, true, true, 104);
+        p.commit(&[3; 32], [0; 32], 109, 105, 2_000_000, false, false, 104);
+        assert!(!p.commit(&[2; 32], [0; 32], 108, 100, 4_000_000, true, false, 104));
+        let next = p.0.next(&p.0.state()).map(|(id, _)| id);
+        assert_eq!(next, Some([2; 32]));
+    }
+
+    /// A prover scaled, proving one proof: its operator is told of the
+    /// proof in time after it only at the speed it is scaled to, not of
+    /// the one running, in time at either.
+    #[test]
+    fn a_scaled_prover_is_told_of_the_proof_late_after_the_one_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let speed = Speed {
+            device: "cuda".into(),
+            segment_cycles: 1_000_000,
+            segment: 1_000.0,
+            tail: 0.0,
+        };
+        let p = ready(dir.path(), speed);
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = told.clone();
+        p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
+        p.scale(0.5);
+        // 2,600 s as scaled, 5,200 s as benchmarked, due by 6,000 s.
+        p.commit(&[1; 32], [0; 32], 109, 100, 4_000_000, true, false, 100);
+        p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
+        // 1,300 s or 2,600 s after it, due by 4,800 s.
+        assert!(p.commit(&[2; 32], [0; 32], 107, 100, 2_000_000, true, false, 100));
+        p.polled();
+        let told = told.lock().unwrap();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].starts_with("1 of the 2 proofs"), "{}", told[0]);
+        assert!(told[0].contains("due by block 107"), "{}", told[0]);
+    }
+
     #[test]
     fn the_exits_defendable_are_the_smallest_proofs_a_window_holds() {
         let dir = tempfile::tempdir().unwrap();
@@ -3711,6 +3900,60 @@ esac"#;
         );
         // Due by 6,000 s: twice in time.
         assert_eq!(admit(2, 109), Admission::Admit);
+    }
+
+    /// A proof running on a machine rented holds it as it is planned
+    /// there, failing once and made again in full: with no other to rent,
+    /// a claim is responded to only if its proof is in time after that.
+    #[test]
+    fn a_claim_is_admitted_on_a_machine_rented_only_after_the_proof_it_makes() {
+        let dir = tempfile::tempdir().unwrap();
+        // 10 M cycles: 13,000 s here, 1,950 s on a machine rented, 4,830 s
+        // as planned there (twice, and 180 + 150 + 600 s between).
+        let p = ready(
+            dir.path(),
+            Speed {
+                device: "cuda".into(),
+                segment_cycles: 1_000_000,
+                segment: 1000.0,
+                tail: 0.0,
+            },
+        );
+        let pool = Pool {
+            machines: 1,
+            lead: 600.0,
+            speed: Some(Speed {
+                device: "cuda".into(),
+                segment_cycles: 1_000_000,
+                segment: 100.0,
+                tail: 0.0,
+            }),
+            why: String::new(),
+        };
+        p.rent_with(pool, Arc::new(|_| {})).unwrap();
+        // The one machine, proving for 1,000 s a proof due by 18,600 s: 950
+        // s left, then as failing, and 1,950 s again, 3,830 s in all.
+        let slot = p.renting(Instant::now());
+        p.0.state().machines.get_mut(&slot).unwrap().booting = None;
+        p.commit(&[1; 32], [7; 32], 130, 100, 10_000_000, true, false, 100);
+        let since = Instant::now() - Duration::from_secs(1_000);
+        p.0.state().running.insert([1; 32], (since, slot));
+        let admit = |id: u8, stake, deadline| {
+            p.admit(&[id; 32], &[7; 32], stake, 10_000_000, deadline, 100, 100)
+        };
+        assert_eq!(admit(2, 10, 113), Admission::Wait);
+        p.polled();
+        // Due by 8,400 s: in time on a machine free from its lead, at 5,430
+        // s, not on this one, at 8,660 s.
+        let sooner = admit(2, 10, 113);
+        assert!(
+            matches!(&sooner, Admission::Withhold(w) if w.contains("in time")),
+            "{sooner:?}"
+        );
+        // Due by 9,000 s: in time after it.
+        assert_eq!(admit(3, 20, 114), Admission::Wait);
+        p.polled();
+        assert_eq!(admit(3, 20, 114), Admission::Admit);
     }
 
     /// Renting, the hub's own GPU lost is told, once: not the hub's having
