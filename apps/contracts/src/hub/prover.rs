@@ -1381,10 +1381,10 @@ impl State {
 
     /// What to tell the operator of the proofs committed to, if any are
     /// late. Renting: those not made in time even with every machine it
-    /// may rent, rented now. Else: those the plan makes in time that the
-    /// hub's own prover alone would make late, as they count on the
-    /// machines its operator scaled it for; by either after the proof
-    /// running ([`State::held`]).
+    /// may rent, rented now. Else, scaled below its benchmark: those the
+    /// plan makes in time that the hub's own prover alone would make late,
+    /// as they count on the machines its operator scaled it for; by either
+    /// after the proof running ([`State::held`]).
     fn to_rent(&self, spacing: f64) -> Option<String> {
         if let Some(pool) = &self.pool {
             let fits = self.fits_now(spacing)?;
@@ -1408,7 +1408,7 @@ impl State {
             return None;
         };
         let lanes = self.lanes();
-        if lanes.is_empty() {
+        if lanes.is_empty() || self.scale.unwrap_or(1.0) >= 1.0 {
             return None;
         }
         let alone = [Lane {
@@ -2966,6 +2966,39 @@ pub(super) mod tests {
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].starts_with("1 of the 2 proofs"), "{}", told[0]);
         assert!(told[0].contains("due by block 107"), "{}", told[0]);
+    }
+
+    /// A prover scaled as slower than its benchmark counts on no machine
+    /// beside its own: its operator is not told of a proof as in time only
+    /// by its being faster, when the plan as scaled makes it in time by
+    /// leaving out one that the benchmark alone makes first.
+    #[test]
+    fn a_prover_scaled_as_slower_is_not_told_its_proofs_count_on_a_faster_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let speed = Speed {
+            device: "cuda".into(),
+            segment_cycles: 1_000_000,
+            segment: 1_000.0,
+            tail: 0.0,
+        };
+        let p = ready(dir.path(), speed);
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = told.clone();
+        p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
+        p.scale(2.0);
+        // 2,600 s as scaled, 1,300 s as benchmarked: just started.
+        p.commit(&[1; 32], [0; 32], 130, 100, 1_000_000, true, false, 100);
+        p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
+        // 7,800 s or 3,900 s, due by 5,400 s: late after it as scaled, at
+        // 10,400 s, in time as benchmarked, at 5,200 s.
+        assert!(!p.commit(&[2; 32], [0; 32], 108, 100, 3_000_000, true, false, 100));
+        // 2,600 s or 1,300 s, due by 6,000 s: in time as scaled, at 5,200 s
+        // with the one before left out, late as benchmarked, at 6,500 s
+        // after it.
+        assert!(p.commit(&[3; 32], [0; 32], 109, 100, 1_000_000, true, false, 100));
+        p.polled();
+        let told = told.lock().unwrap();
+        assert!(told.is_empty(), "{told:?}");
     }
 
     #[test]
