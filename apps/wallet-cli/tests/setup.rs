@@ -113,6 +113,8 @@ struct Script {
     once: bool,
     /// Whether it answers 404 under `/v1/contracts/`.
     gone: bool,
+    /// What its status says in place of unpaid.
+    status: Option<&'static str>,
     /// The requests under `/v1/contracts/`, as `METHOD path`, and, before
     /// each payment posted, none other of it.
     asked: Vec<String>,
@@ -157,7 +159,8 @@ impl Front {
                             return StatusCode::NOT_FOUND.into_response();
                         }
                         if path == status {
-                            return r#"{"state":"unpaid"}"#.into_response();
+                            let said = script.lock().unwrap().status;
+                            return said.unwrap_or(r#"{"state":"unpaid"}"#).into_response();
                         }
                         if request.method() == Method::PUT && path.starts_with(&status) {
                             let mut body = request.into_body().into_data_stream();
@@ -203,6 +206,10 @@ impl Front {
 
     fn answer(&self, answers: &[Answer]) {
         self.script.lock().unwrap().answers = answers.iter().copied().collect();
+    }
+
+    fn says(&self, status: &'static str) {
+        self.script.lock().unwrap().status = Some(status);
     }
 
     fn takes_bls12_381(&self) {
@@ -967,5 +974,42 @@ fn a_setup_phase_2_of_no_whole_number_of_points_is_refused_before_anything_is_pa
         let paid = payer.payments();
         assert!(matches!(paid, [Some(_), None]), "{paid:?}");
         assert_eq!(front.posted(), [payer.release(&paid[0])]);
+    }
+}
+
+/// A `phase1.bin` of a wrong size is told so by `upload` though the hub
+/// holds that part or the setup is ready, nothing paid; `status` looks at
+/// no part.
+#[test]
+fn an_upload_refuses_a_wrong_phase_1_the_hub_holds_and_status_does_not_look() {
+    let hub = Server::start(FEE);
+    let payer = Payer::new();
+    let front = Front::start(&hub, &payer.digest);
+    payer.fund(&hub, &front);
+    payer.part(Part::Phase1, 5);
+    let digest = hex::encode(payer.digest);
+    let cases = [
+        (
+            r#"{"state":"uploading","parts":["phase1"]}"#,
+            "uploading: the hub holds phase1",
+        ),
+        (
+            r#"{"state":"ready"}"#,
+            "ready: contracts open under it (contract open --setup)",
+        ),
+    ];
+    for (status, said) in cases {
+        front.says(status);
+        failed(
+            payer.upload(&front),
+            "phase1.bin: 5 bytes, no phase1 on BN254",
+        );
+        assert!(front.asked().is_empty());
+        assert!(front.posted().is_empty());
+        assert_eq!(payer.payments(), [None, None]);
+
+        let answered = ok(payer.command("status", &front, &[]));
+        assert_eq!(answered, format!("setup {digest}: {said}\n"));
+        front.asked();
     }
 }
