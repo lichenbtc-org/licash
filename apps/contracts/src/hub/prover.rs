@@ -140,7 +140,7 @@ pub(super) const MARGIN: f64 = 1.3;
 /// Not seen in this many polls, a contract's proof is no longer needed:
 /// its assertion confirmed, or her timeout paid her. A poll that failed
 /// for a contract is no reason to drop its proof.
-const FORGET_POLLS: u64 = 10;
+pub(super) const FORGET_POLLS: u64 = 10;
 
 /// After a prover failure, or a failed probe, how long until it is tried
 /// again.
@@ -1117,6 +1117,11 @@ impl Prover {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
         }
+    }
+
+    /// The cycles `id`'s proof was last committed to with, if it is.
+    pub fn cycles_of(&self, id: &[u8; 32]) -> Option<u64> {
+        self.0.state().jobs.get(id).map(|job| job.cycles)
     }
 
     /// The seal of `id`'s proof, once made: its `proof.json`, set aside
@@ -4030,7 +4035,7 @@ pub(super) mod tests {
         )
     }
 
-    fn until(what: &str, f: impl Fn() -> bool) {
+    pub(in crate::hub) fn until(what: &str, f: impl Fn() -> bool) {
         let start = Instant::now();
         while !f() {
             assert!(start.elapsed() < Duration::from_secs(20), "{what}");
@@ -5209,7 +5214,7 @@ esac
         assert_eq!(p.proof(&[1; 32], &[7; 32]).unwrap(), None);
     }
 
-    const BN254_SCRIPT: &str = r#"echo "$@" >> "$(dirname "$0")/calls"
+    pub(in crate::hub) const BN254_SCRIPT: &str = r#"echo "$@" >> "$(dirname "$0")/calls"
 case "$1" in
 probe) echo '{"device":"cuda","programs":["0707070707070707070707070707070707070707070707070707070707070707","0909090909090909090909090909090909090909090909090909090909090909"],"problems":[]}' ;;
 bench) echo '{"device":"cuda","segment_cycles":1000000,"segment":1.0,"tail":60.0}' > "$2" ;;
@@ -5231,6 +5236,14 @@ esac
         let first = stand_in(dir, "prover.sh", BN254_SCRIPT);
         let second = stand_in(dir, "bls.sh", bls);
         start_fake(dir, first, Some(second), None)
+    }
+
+    /// `id`'s proof as committed to: its cycles, whether its input is
+    /// frozen, and whether it is being made.
+    pub(in crate::hub) fn job(p: &Prover, id: &[u8; 32]) -> Option<(u64, bool, bool)> {
+        let s = p.0.state();
+        let job = s.jobs.get(id)?;
+        Some((job.cycles, job.frozen, s.running.contains_key(id)))
     }
 
     fn logged(dir: &Path, name: &str) -> Vec<String> {

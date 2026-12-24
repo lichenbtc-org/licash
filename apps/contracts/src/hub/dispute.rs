@@ -1954,10 +1954,27 @@ impl Openings {
                 ));
             }
         };
-        let frozen = prover.map(|p| p.frozen(id)).transpose()?.flatten();
-        let bytes = match frozen {
-            Some(bytes) => bytes,
-            None => {
+        // None: frozen, and unreadable. No other is built in its place: its
+        // proof is asserted if made, else its job kept until it reads.
+        let bytes = match prover
+            .map(|p| p.frozen(id))
+            .transpose()
+            .map(Option::flatten)
+        {
+            Ok(Some(bytes)) => Some(bytes),
+            Err(e) => {
+                if self.once(id, "unreadable input") {
+                    self.alert(&format!(
+                        "contract {}: its proof's frozen input cannot be read ({e:#}), and \
+                         nothing is written over it. Unless its proof is made already, or the \
+                         input reads again in time to make it before its assertion's deadline, \
+                         block {deadline} (now {tip}), her timeout pays her what she claims",
+                        crate::hex_id(id)
+                    ));
+                }
+                None
+            }
+            Ok(None) => {
                 let pinned = self.responded_on(id).await?;
                 if pinned.is_none() && self.once(id, "pin lost") {
                     // Its response is in a block: no answer of another
@@ -2006,11 +2023,17 @@ impl Openings {
                     }
                 };
                 let bytes = input.to_bytes();
-                match prover {
+                Some(match prover {
                     Some(prover) => prover.freeze(id, &bytes, receipt.as_deref())?,
                     None => bytes,
-                }
+                })
             }
+        };
+        // Unread, those last committed to, or else its Base's at most.
+        let cycles = || match &bytes {
+            Some(bytes) => prover::input_cycles(bytes, o.base.parts().graph.id),
+            None => (prover.and_then(|p| p.cycles_of(id)))
+                .unwrap_or_else(|| super::run::base_cycles(&o.base)),
         };
         let journal = graph::journal(&o.base);
         let kind = graph::kind(&o.base, o.mock, o.setup.as_ref())?;
@@ -2028,12 +2051,8 @@ impl Openings {
                             return Ok(Err(Played::Idle));
                         }
                         None => {
-                            commit(
-                                tip,
-                                prover::input_cycles(&bytes, o.base.parts().graph.id),
-                                true,
-                                false,
-                            );
+                            // Unread, it is not to be started.
+                            commit(tip, cycles(), bytes.is_some(), false);
                             return Ok(Err(Played::Idle));
                         }
                     };
@@ -2041,12 +2060,7 @@ impl Openings {
                     prover.reject(id, "it does not verify for this contract")?;
                     return Ok(Err(Played::Idle));
                 }
-                commit(
-                    tip,
-                    prover::input_cycles(&bytes, o.base.parts().graph.id),
-                    true,
-                    true,
-                );
+                commit(tip, cycles(), true, true);
                 proof
             }
         };
@@ -5315,5 +5329,189 @@ mod tests {
             assert_eq!(looked(seen(&found), Some(hash(2)), 100), Err(100));
             assert_eq!(looked(seen(&found), None, 100), Err(100));
         }
+    }
+
+    /// A contract of `graph` whose response she contested, in a hub with
+    /// `prover`, driven to its assertion's proof.
+    struct Contested {
+        openings: Openings,
+        hub: Hub,
+        o: HubOpening,
+        r: Transaction,
+        told: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Contested {
+        const ID: [u8; 32] = [4; 32];
+        const C_AT: u32 = 1_000;
+
+        fn new(dir: &std::path::Path, prover: prover::Prover, graph: u32) -> Self {
+            let mut openings = crate::hub::tests::test_openings(dir);
+            openings.prover = Some(prover);
+            let told: Arc<Mutex<Vec<String>>> = Arc::default();
+            let kept = told.clone();
+            openings.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
+            let ctx = licash_contract::opening::Context {
+                tip: 0,
+                trust: licash_contract::opening::Trust::mock(),
+            };
+            let hub = Hub::load(crate::hub::tests::funded(), &ctx).unwrap();
+            let mut o = hub.signed().unwrap();
+            o.mock = false;
+            let mut parts = o.base.parts().clone();
+            parts.graph.id = graph;
+            parts.recipe.setup = lichen_babe::sp1::setup_digest();
+            o.base = licash::base::Base::new(parts).unwrap();
+            let output = TxOut {
+                value: Amount::from_sat(1_000),
+                script_pubkey: ScriptBuf::new(),
+            };
+            let r = Transaction {
+                version: bitcoin::transaction::Version::TWO,
+                lock_time: bitcoin::absolute::LockTime::ZERO,
+                input: Vec::new(),
+                output: vec![output; SLOT as usize + 1],
+            };
+            let responses = Responses::open(&openings.data).unwrap();
+            let evidence = recovery::evidence_to_bytes(&[]);
+            responses.pin(&Self::ID, &r, &evidence).unwrap();
+            Self {
+                openings,
+                hub,
+                o,
+                r,
+                told,
+            }
+        }
+
+        /// The dispute's step at `tip`, its response in a block at `x_at`.
+        /// Her request is past `tip`: nothing of it is asked of a node.
+        async fn prove(&self, x_at: u32, tip: u32) -> Result<std::result::Result<Proof, Played>> {
+            let Self {
+                openings,
+                hub,
+                o,
+                r,
+                ..
+            } = self;
+            openings
+                .prove(&Self::ID, o, r, tip + 1, (r, x_at), Self::C_AT, tip, hub)
+                .await
+        }
+
+        async fn idle(&self, tip: u32) {
+            let step = self.prove(990, tip).await.unwrap();
+            assert!(matches!(step, Err(Played::Idle)));
+        }
+
+        fn prover(&self) -> &prover::Prover {
+            self.openings.prover.as_ref().unwrap()
+        }
+
+        fn job(&self) -> (u64, bool, bool) {
+            prover::tests::job(self.prover(), &Self::ID).unwrap()
+        }
+
+        fn told(&self) -> Vec<String> {
+            self.told.lock().unwrap().clone()
+        }
+    }
+
+    /// A stand-in prover whose proof, no proof, is made once `go` is.
+    fn held(dir: &std::path::Path) -> prover::Prover {
+        let script = prover::tests::BN254_SCRIPT.replace(
+            "hp-prove) ",
+            r#"hp-prove) while [ ! -e "$(dirname "$0")/go" ]; do sleep 0.1; done; "#,
+        );
+        prover::tests::fake(dir, &script)
+    }
+
+    /// Makes the frozen input in `work` unreadable, kept aside.
+    fn hide(work: &std::path::Path) {
+        std::fs::rename(work.join("input.bin"), work.join("input.kept")).unwrap();
+        std::fs::create_dir(work.join("input.bin")).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_frozen_input_unreadable_for_a_poll_is_neither_lost_nor_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let graph = licash::recovery::PI1_ALONE_FROM;
+        let c = Contested::new(dir.path(), held(dir.path()), graph);
+        let work = c.prover().dir(&Contested::ID);
+        c.prover().freeze(&Contested::ID, b"input", None).unwrap();
+        c.idle(Contested::C_AT).await;
+        let (cycles, frozen, _) = c.job();
+        assert!(frozen);
+        hide(&work);
+        c.idle(Contested::C_AT).await;
+        c.idle(Contested::C_AT).await;
+        let (held, frozen, _) = c.job();
+        assert_eq!((held, frozen), (cycles, false));
+        let told = c.told();
+        let deadline = assert_deadline(&c.o, Contested::C_AT);
+        let unread: Vec<_> = told
+            .iter()
+            .filter(|m| m.contains("cannot be read"))
+            .collect();
+        assert_eq!(unread.len(), 1, "{told:?}");
+        for part in ["input.bin", &format!("block {deadline} ")] {
+            assert!(unread[0].contains(part), "{told:?}");
+        }
+        std::fs::remove_dir(work.join("input.bin")).unwrap();
+        std::fs::rename(work.join("input.kept"), work.join("input.bin")).unwrap();
+        c.idle(Contested::C_AT).await;
+        assert!(c.job().1);
+        assert_eq!(std::fs::read(work.join("input.bin")).unwrap(), b"input");
+        assert_eq!(c.told(), told);
+        std::fs::write(dir.path().join("go"), "").unwrap();
+    }
+
+    /// As after a restart: kept as the largest of its Base's, and its
+    /// deadline told as near as ever.
+    #[tokio::test]
+    async fn a_frozen_input_never_read_is_kept_at_its_bases_largest() {
+        let dir = tempfile::tempdir().unwrap();
+        let graph = licash::recovery::PI1_ALONE_FROM;
+        let c = Contested::new(dir.path(), held(dir.path()), graph);
+        let work = c.prover().dir(&Contested::ID);
+        std::fs::create_dir_all(work.join("input.bin")).unwrap();
+        c.idle(Contested::C_AT).await;
+        let largest = crate::hub::run::base_cycles(&c.o.base);
+        assert_eq!(c.job(), (largest, false, false));
+        let told = c.told();
+        assert!(
+            told.iter().any(|m| m.contains("cannot be read")),
+            "{told:?}"
+        );
+        assert!(told.iter().any(|m| m.contains("is near")), "{told:?}");
+    }
+
+    /// Its proof running goes on however long its input is unreadable, and,
+    /// made, is read beside it: the stand-in's is no proof, so set aside.
+    #[tokio::test]
+    async fn an_unreadable_frozen_input_stops_no_proof_and_a_proof_made_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let graph = licash::recovery::PI1_ALONE_FROM;
+        let c = Contested::new(dir.path(), held(dir.path()), graph);
+        let work = c.prover().dir(&Contested::ID);
+        c.prover().freeze(&Contested::ID, b"input", None).unwrap();
+        c.idle(Contested::C_AT).await;
+        let (cycles, ..) = c.job();
+        prover::tests::until("proving", || c.job().2);
+        hide(&work);
+        for _ in 0..prover::FORGET_POLLS + 2 {
+            c.idle(Contested::C_AT).await;
+            c.prover().polled();
+        }
+        assert_eq!(c.job(), (cycles, false, true));
+        let unread = |m: &&String| m.contains("cannot be read");
+        assert_eq!(c.told().iter().filter(unread).count(), 1, "{:?}", c.told());
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        prover::tests::until("made", || work.join("proof.json").exists());
+        c.idle(Contested::C_AT).await;
+        assert!(work.join("proof.rejected").exists());
+        let told = c.told();
+        assert!(told.last().unwrap().contains("rejected"), "{told:?}");
+        assert_eq!(std::fs::read(work.join("input.kept")).unwrap(), b"input");
     }
 }
