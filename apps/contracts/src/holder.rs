@@ -1309,6 +1309,7 @@ async fn offer_of<T: Transport>(
         String::from_utf8_lossy(&response.body[..response.body.len().min(500)])
     );
     let offer = Offer::decode(&response.body).with_context(|| format!("{hub}'s offer"))?;
+    licash_contract::suite(offer.quote.graph.id).with_context(|| format!("{hub}'s offer"))?;
     let (quoted, lock) = (offer.quote.cap, offer.bounds.lock);
     ensure!(
         (quoted, lock) == (cap, blocks),
@@ -1637,6 +1638,44 @@ mod tests {
 
     use super::*;
     use licash::amount::Msat;
+
+    /// Every quote answered with these bytes.
+    struct Quotes(Vec<u8>);
+
+    impl Transport for Quotes {
+        async fn request(&self, _: &str, _: Option<Vec<u8>>) -> Result<Response, String> {
+            Ok(Response {
+                status: 200,
+                body: self.0.clone(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_offer_of_a_graph_of_no_curve_is_refused_as_it_arrives() {
+        let dir = tempfile::tempdir().unwrap();
+        let peek = licash_contract::opening::Hub::peek(&crate::testing::opened().hub).unwrap();
+        for graph in [25, 27] {
+            let mut quote = Quote::from_base(&peek.base);
+            quote.graph.id = graph;
+            let bounds = licash_contract::opening::Bounds {
+                lock: 100,
+                response_window: 8,
+            };
+            let offered = Offer { quote, bounds };
+            let wallet = Wallet::create(
+                &dir.path().join(format!("{graph}.sqlite")),
+                &[7; 32],
+                licash::spend::ChainProfile::Core30DefaultRegtest,
+                Quotes(offered.encode()),
+            )
+            .unwrap();
+            let chosen = (offered.quote.cap, offered.bounds.lock);
+            let e = super::offer(&wallet, "http://hub", chosen, offered.funded()).await;
+            let e = e.map(drop).unwrap_err();
+            assert!(format!("{e:#}").contains("of a later release"), "{e:#}");
+        }
+    }
 
     #[test]
     fn a_quote_of_a_graph_of_no_curve_is_refused() {

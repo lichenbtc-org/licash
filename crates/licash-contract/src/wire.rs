@@ -138,8 +138,10 @@ impl Envelope {
     /// The message of an opening of graph `graph`: refused if it is of
     /// another version than its graph's ([`version_of`]), a version 3 of a
     /// graph whose hub key is a Winternitz one as much as a version 4 of
-    /// one whose key is a Lamport one.
+    /// one whose key is a Lamport one. None is read of a graph of no curve
+    /// ([`crate::suite`]).
     pub fn from_bytes_for(bytes: &[u8], graph: u32) -> Result<Self> {
+        crate::suite(graph)?;
         let (version, envelope) = Self::read(bytes)?;
         ensure!(
             version == version_of(graph),
@@ -970,6 +972,23 @@ pub(crate) mod tests {
             bad[5] = version;
             assert!(Envelope::from_bytes(&bad).is_err());
             assert_eq!(Kind::peek(&bad), None);
+        }
+    }
+
+    /// No message is read for a graph of no curve, of whichever version it
+    /// is, its own version's too.
+    #[test]
+    fn a_message_of_a_graph_of_no_curve_is_refused() {
+        let e = Envelope {
+            kind: Kind::Choose,
+            id: [5; 32],
+            body: vec![1, 2, 3],
+        };
+        for graph in [25, 27] {
+            for bytes in [e.to_bytes(), e.to_bytes_for(graph)] {
+                let e = Envelope::from_bytes_for(&bytes, graph).unwrap_err();
+                assert!(e.to_string().contains("of a later release"), "{e}");
+            }
         }
     }
 
