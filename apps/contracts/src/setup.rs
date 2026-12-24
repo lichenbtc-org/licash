@@ -143,6 +143,22 @@ impl Part {
             Part::Phase2 => (2 + g1 + 8 + (n - 1) * g1 + g2 + proof + CHALLENGE)..=most,
         }
     }
+
+    /// Whether a part can be of `length` bytes on `suite`: within
+    /// [`Part::sizes`] and, of Phase 2, its least and a whole number of
+    /// compressed points of G1. `phase2Size(pkk, z)` of `sp1/setup` and of
+    /// `sp1/setup-bls12-381` is that least and a point for each of the `pkk`
+    /// private wires of the circuit, and their `verify` refuses a transcript
+    /// of any other size. A hub checks an upload against [`Part::sizes`]
+    /// alone.
+    pub fn can_be(self, suite: Suite, length: u64) -> bool {
+        let point = match suite {
+            Suite::Bn254 => 32,
+            Suite::Bls12_381 => 48,
+        };
+        let sizes = self.sizes(suite);
+        sizes.contains(&length) && (length - sizes.start()).is_multiple_of(point)
+    }
 }
 
 /// How far a setup got at a hub ([`SETUP`]).
@@ -197,6 +213,25 @@ mod tests {
         assert_eq!(Part::Phase1.sizes(Suite::Bls12_381), phase1..=phase1);
         let least = 2 + g1 + 4 + 4 + (n - 1) * g1 + g2 + proof + challenge;
         assert_eq!(Part::Phase2.sizes(Suite::Bls12_381), least..=3 << 30);
+    }
+
+    #[test]
+    fn a_part_can_be_of_its_least_and_whole_points_of_g1_alone() {
+        for (suite, point) in [(Suite::Bn254, 32), (Suite::Bls12_381, 48)] {
+            let (least, most) = Part::Phase2.sizes(suite).into_inner();
+            let can = |length| Part::Phase2.can_be(suite, length);
+            assert!(can(least) && can(least + point));
+            assert!(!can(least - point) && !can(least + 1) && !can(least + point - 1));
+            let last = most - (most - least) % point;
+            assert!(last < most && can(last));
+            assert!(!can(most) && !can(last + point));
+
+            let exact = *Part::Phase1.sizes(suite).start();
+            assert!(Part::Phase1.can_be(suite, exact));
+            for off in [exact - point, exact - 1, exact + 1, exact + point] {
+                assert!(!Part::Phase1.can_be(suite, off));
+            }
+        }
     }
 
     #[test]

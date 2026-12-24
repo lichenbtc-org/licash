@@ -933,3 +933,39 @@ fn a_setup_part_that_cannot_be_looked_at_is_refused_before_anything_is_paid() {
         assert_eq!(payer.payments(), [None, None]);
     }
 }
+
+/// A Phase 2 within the sizes a hub takes and not its least and whole
+/// points, as one whose copy stopped, is refused before anything is paid;
+/// one a point past the least is paid for.
+#[test]
+fn a_setup_phase_2_of_no_whole_number_of_points_is_refused_before_anything_is_paid() {
+    let hub = Server::start(FEE);
+    let cases = [
+        (bn254(), None, 32, "BN254"),
+        (BLS12_381, Some("bls12-381"), 48, "BLS12-381"),
+    ];
+    for (curve, suite, point, name) in cases {
+        let payer = Payer::of(curve, suite);
+        let front = Front::of(&hub, curve, &payer.digest);
+        front.takes_bls12_381();
+        payer.fund(&hub, &front);
+        front.answer(&[READY]);
+        let least = size(curve, Part::Phase2);
+
+        payer.part(Part::Phase2, least + 1);
+        let says = format!(
+            "phase2.bin: {} bytes, no phase2 on {name}: not a whole number of points past \
+             its least (cut short?)",
+            least + 1
+        );
+        failed(payer.upload(&front), &says);
+        assert!(front.posted().is_empty());
+        assert_eq!(payer.payments(), [None, None]);
+
+        payer.part(Part::Phase2, least + point);
+        ok(payer.upload(&front));
+        let paid = payer.payments();
+        assert!(matches!(paid, [Some(_), None]), "{paid:?}");
+        assert_eq!(front.posted(), [payer.release(&paid[0])]);
+    }
+}

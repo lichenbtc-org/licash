@@ -83,10 +83,10 @@ pub fn key_of(dir: &Path, suite: Suite) -> anyhow::Result<Arc<Key>> {
 }
 
 /// Refused if `part`'s file in `dir` is of a size no such part on `suite`
-/// is: a hub's sizes of Phase 2 do not tell the curves apart, and a
-/// transcript it checks and refuses uses up its payment, where Phase 1's,
-/// exact, does. A file not found is left to its sending: the hub may hold
-/// it.
+/// can be ([`Part::can_be`]). A hub takes any size in [`Part::sizes`], and
+/// a transcript it checks and refuses uses up its payment: of Phase 2 the
+/// curves' sizes overlap, and a file cut short is within them. A file not
+/// found is left to its sending: the hub may hold it.
 fn check_size(dir: &Path, part: Part, suite: Suite) -> anyhow::Result<()> {
     let path = dir.join(part.file());
     let length = match std::fs::metadata(&path) {
@@ -94,19 +94,22 @@ fn check_size(dir: &Path, part: Part, suite: Suite) -> anyhow::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e).with_context(|| format!("{}", path.display())),
     };
-    if part.sizes(suite).contains(&length) {
+    if part.can_be(suite, length) {
         return Ok(());
     }
     let (asked, other, named) = match suite {
         Suite::Bn254 => ("BN254", Suite::Bls12_381, "BLS12-381 (--suite bls12-381)"),
         Suite::Bls12_381 => ("BLS12-381", Suite::Bn254, "BN254 (--suite bn254)"),
     };
-    let of_other = match Part::Phase1.sizes(other).contains(&length) {
-        true => format!(": the size of a Phase 1 on {named}"),
-        false => String::new(),
+    let why = if Part::Phase1.sizes(other).contains(&length) {
+        format!(": the size of a Phase 1 on {named}")
+    } else if part.sizes(suite).contains(&length) {
+        ": not a whole number of points past its least (cut short?)".into()
+    } else {
+        String::new()
     };
     bail!(
-        "{}: {length} bytes, no {} on {asked}{of_other}: nothing is paid or sent",
+        "{}: {length} bytes, no {} on {asked}{why}: nothing is paid or sent",
         path.display(),
         part.name()
     )
