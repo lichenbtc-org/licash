@@ -272,6 +272,10 @@ impl Openings {
         new: bool,
     ) -> Result<(), Refused> {
         let mut terms = self.terms_for(own)?;
+        if !new {
+            let begun = quote.graph.id == licash_contract::BLS12_381_GRAPH;
+            terms = terms.with_bls12_381_quotes(begun);
+        }
         if !new && quote.graph.id == licash::recovery::POINT_LOCKS_FROM {
             terms = terms.with_signature_quotes(false);
         }
@@ -827,6 +831,58 @@ mod tests {
         }
         assert_eq!(most.load(Ordering::SeqCst), 1);
         assert_eq!(running.load(Ordering::SeqCst), 0);
+    }
+
+    /// A node whose chain is regtest's first block alone.
+    async fn a_node() -> licash_chain_client::Source {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let header = bitcoin::constants::genesis_block(bitcoin::Network::Regtest).header;
+        let app = axum::Router::new().fallback(move |body: String| async move {
+            let call: serde_json::Value = serde_json::from_str(&body).unwrap();
+            let hash = header.block_hash().to_string();
+            let result = match call["method"].as_str().unwrap() {
+                "getblockchaininfo" => serde_json::json!({"blocks": 0, "bestblockhash": hash}),
+                "getblockhash" => serde_json::json!(hash),
+                "getblockheader" => {
+                    serde_json::json!(bitcoin::consensus::encode::serialize_hex(&header))
+                }
+                other => panic!("asked {other}"),
+            };
+            axum::Json(serde_json::json!({"result": result, "error": null, "id": call["id"]}))
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        format!("http://{at}").parse().unwrap()
+    }
+
+    /// An opening begun with the BLS12-381 opt-in on or off is sent again
+    /// with it the other way and taken on its own graph, where a new one is
+    /// refused.
+    #[tokio::test]
+    async fn an_opening_begun_is_sent_again_on_its_graph_whatever_the_opt_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut openings = crate::hub::tests::test_openings(dir.path());
+        openings.source = a_node().await;
+        let checkpoint = openings.source.checkpoint(0).await.unwrap();
+        let without = openings.timing();
+        let with = without.with_bls12_381().unwrap();
+        let range = without.range();
+        for (begun, now, graph) in [
+            (with, without, licash_contract::BLS12_381_GRAPH),
+            (without, with, licash::recovery::SIGNED_INPUTS_FROM),
+        ] {
+            let keyset = openings.keyset.clone();
+            let (cap, blocks) = (range.min_cap, range.min_blocks);
+            let quote = begun.quote_for(keyset, checkpoint.clone(), cap, blocks, 0);
+            assert_eq!(quote.graph.id, graph);
+            *openings.timing.write().unwrap() = now;
+            let steps = 0..=terms::MAX_STEP;
+            let again = openings.terms_of(&quote, steps.clone(), None, false).await;
+            again.unwrap_or_else(|e| panic!("{graph}: {}", e.reason));
+            let new = openings.terms_of(&quote, steps, None, true).await;
+            let refused = new.unwrap_err().reason;
+            assert!(refused.contains("not the hub's quote"), "{refused}");
+        }
     }
 
     /// A new opening answered 202 and refused only later still gives up

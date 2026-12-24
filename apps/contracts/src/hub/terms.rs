@@ -452,6 +452,16 @@ impl Timing {
         }
     }
 
+    /// These terms, quoting the graph on BLS12-381 or not as
+    /// `bls12_381_quotes` says, whatever the hub quotes new openings (one
+    /// begun finishes on its own graph), still under the mock program alone.
+    pub(super) fn with_bls12_381_quotes(self, bls12_381_quotes: bool) -> Self {
+        Self {
+            bls12_381: bls12_381_quotes,
+            ..self
+        }
+    }
+
     /// These terms, quoting the graph on BLS12-381
     /// ([`licash_contract::BLS12_381_GRAPH`]) in place of the newest, under
     /// the mock program alone: an error under a genuine one, which reads no
