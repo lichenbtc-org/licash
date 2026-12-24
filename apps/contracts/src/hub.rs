@@ -441,8 +441,7 @@ pub fn openings(data: &Path) -> Result<Vec<Summary>> {
             abandoned: row.abandoned,
             created_at: row.created_at.max(0) as u64,
             updated_at: row.updated_at.max(0) as u64,
-            terms: store::READ
-                .contains(&row.format)
+            terms: (store::READ.contains(&row.format) && store::agrees(row.format, &row.state))
                 .then(|| peek(&row.state))
                 .flatten(),
         })
@@ -2135,6 +2134,10 @@ fn refuse_unreadable(store: &Store, data: &Path) -> Result<()> {
     let ids: Vec<_> = unreadable.iter().map(|(id, _)| crate::hex_id(id)).collect();
     let (by, run) = match *format > store::BLS12_381_OWN_KEY {
         true => ("a later release", "run that release"),
+        false if store::READ.contains(format) => (
+            "no release, their states of another curve's than their rows'",
+            "restore them from a backup",
+        ),
         false => (
             "an earlier release (up to 4, proven with RISC Zero)",
             "run the release before until they end",
@@ -2647,7 +2650,7 @@ mod tests {
 
     /// Every file under `dir` with its bytes, but SQLite's shared memory
     /// index, which a reader writes.
-    fn files(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    pub(super) fn files(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
         let mut all = std::collections::BTreeMap::new();
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();

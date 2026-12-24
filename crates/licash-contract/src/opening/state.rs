@@ -48,12 +48,20 @@ pub fn risc_zero(state: &[u8]) -> bool {
     state.len() >= 6 && state[..4] == MAGIC && u16::from_be_bytes([state[4], state[5]]) == RISC_ZERO
 }
 
-/// Whether `state` (its first bytes are enough) is a snapshot of a contract
-/// on BLS12-381, of either side ([`BLS12_381`] or [`BLS12_381_OWN_KEY`]).
-pub fn on_bls12_381(state: &[u8]) -> bool {
-    state
-        .get(4..6)
-        .is_some_and(|f| f == BLS12_381.to_be_bytes() || f == BLS12_381_OWN_KEY.to_be_bytes())
+/// The format of the snapshot `state` (its first bytes are enough), of
+/// either side: none of bytes that are no snapshot, an error of one cut
+/// short or of a format this build writes none of.
+pub fn snapshot_format(state: &[u8]) -> Result<Option<u16>> {
+    if !state.starts_with(&MAGIC) && !state.starts_with(&COMPACT) {
+        return Ok(None);
+    }
+    let bytes = state.get(4..6).context("a snapshot cut short")?;
+    let format = u16::from_be_bytes([bytes[0], bytes[1]]);
+    ensure!(
+        [FORMAT, OWN_KEY, BLS12_381, BLS12_381_OWN_KEY].contains(&format),
+        "opening state format {format}, unknown"
+    );
+    Ok(Some(format))
 }
 
 #[derive(Clone, Debug)]

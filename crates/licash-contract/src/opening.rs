@@ -45,7 +45,7 @@ fn par<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
 }
 pub use fate::{Fate, Funding, Spent};
 pub use graph::journal;
-pub use state::{on_bls12_381, risc_zero, Deadlines, Peek};
+pub use state::{risc_zero, snapshot_format, Deadlines, Peek};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Trust {
