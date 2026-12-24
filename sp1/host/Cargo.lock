@@ -131,6 +131,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "ark-bls12-381"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3df4dcc01ff89867cd86b0da835f23c3f02738353aaee7dde7495af71363b8d5"
+dependencies = [
+ "ark-ec",
+ "ark-ff",
+ "ark-serialize",
+ "ark-std",
+]
+
+[[package]]
 name = "ark-bn254"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2240,6 +2252,7 @@ name = "licash-sp1"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "ark-bls12-381",
  "ark-bn254",
  "ark-groth16",
  "hex",
@@ -2251,7 +2264,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "sp1-sdk",
- "sp1-verifier",
+ "sp1-verifier 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-verifier 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "tempfile",
  "tokio",
 ]
@@ -2923,6 +2937,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cff962f8eaa5f36e0447cee7c241f6b4b475fadf3ee61f154327a26bb4e009ba"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "pairing"
+version = "0.23.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81fec4625e73cf41ef4bb6846cafa6d44736525f442ba45e407c4a000a13996f"
+dependencies = [
+ "group",
 ]
 
 [[package]]
@@ -3874,10 +3897,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "slop-air"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "p3-air",
+]
+
+[[package]]
 name = "slop-algebra"
 version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b44536b0d3267951634cd7f768c3ba73e0b64e05b2ca4783616d4e54cbf324d"
+dependencies = [
+ "itertools 0.14.0",
+ "p3-field",
+ "serde",
+]
+
+[[package]]
+name = "slop-algebra"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
 dependencies = [
  "itertools 0.14.0",
  "p3-field",
@@ -3891,7 +3932,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59327ed65482fd7232e9e0ed1cc90f79068318f45e8d223208a601a01fb8fa84"
 dependencies = [
  "serde",
- "slop-algebra",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "slop-alloc"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "thiserror 1.0.69",
 ]
 
@@ -3904,10 +3955,24 @@ dependencies = [
  "lazy_static",
  "p3-baby-bear",
  "serde",
- "slop-algebra",
- "slop-challenger",
- "slop-poseidon2",
- "slop-symmetric",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-poseidon2 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "slop-baby-bear"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "lazy_static",
+ "p3-baby-bear",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-poseidon2 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-symmetric 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
 ]
 
 [[package]]
@@ -3919,17 +3984,39 @@ dependencies = [
  "derive-where",
  "itertools 0.14.0",
  "serde",
- "slop-algebra",
- "slop-alloc",
- "slop-baby-bear",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-baby-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "slop-bn254",
- "slop-challenger",
- "slop-koala-bear",
- "slop-merkle-tree",
- "slop-multilinear",
- "slop-primitives",
- "slop-tensor",
- "slop-utils",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-koala-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-merkle-tree 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-multilinear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-tensor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-utils 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "slop-basefold"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "derive-where",
+ "itertools 0.14.0",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-baby-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-bls12-381",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-koala-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-merkle-tree 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-multilinear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-primitives 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-tensor 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-utils 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "thiserror 1.0.69",
 ]
 
@@ -3943,20 +4030,59 @@ dependencies = [
  "itertools 0.14.0",
  "rand 0.8.8",
  "serde",
- "slop-algebra",
- "slop-alloc",
- "slop-baby-bear",
- "slop-basefold",
- "slop-challenger",
- "slop-commit",
- "slop-dft",
- "slop-fri",
- "slop-futures",
- "slop-koala-bear",
- "slop-merkle-tree",
- "slop-multilinear",
- "slop-tensor",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-baby-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-basefold 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-commit 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-dft 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-fri 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-futures 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-koala-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-merkle-tree 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-multilinear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-tensor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "thiserror 1.0.69",
+]
+
+[[package]]
+name = "slop-basefold-prover"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "derive-where",
+ "itertools 0.14.0",
+ "rand 0.8.8",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-baby-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-basefold 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-commit 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-dft 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-fri 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-futures 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-koala-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-merkle-tree 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-multilinear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-tensor 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "slop-bls12-381"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "ff",
+ "num-bigint 0.4.8",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-poseidon2 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-symmetric 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
 ]
 
 [[package]]
@@ -3968,10 +4094,10 @@ dependencies = [
  "ff",
  "p3-bn254-fr",
  "serde",
- "slop-algebra",
- "slop-challenger",
- "slop-poseidon2",
- "slop-symmetric",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-poseidon2 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -3982,8 +4108,19 @@ checksum = "aebbf4fde396e40eeb534981be75547ab89b4a348c4136961627c06d0cbcd51f"
 dependencies = [
  "p3-challenger",
  "serde",
- "slop-algebra",
- "slop-symmetric",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "slop-challenger"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "p3-challenger",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-symmetric 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
 ]
 
 [[package]]
@@ -3994,7 +4131,17 @@ checksum = "0aef0897bdd3aef3b7f139b9cb15dd33beb4e467dcc0463f530400208ad9c89c"
 dependencies = [
  "p3-commit",
  "serde",
- "slop-alloc",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "slop-commit"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "p3-commit",
+ "serde",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
 ]
 
 [[package]]
@@ -4005,10 +4152,23 @@ checksum = "90d48f0b85d59371b587ee614e42740f0157320417738f33a7e626c0d3c342cd"
 dependencies = [
  "p3-dft",
  "serde",
- "slop-algebra",
- "slop-alloc",
- "slop-matrix",
- "slop-tensor",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-matrix 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-tensor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "slop-dft"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "p3-dft",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-matrix 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-tensor 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
 ]
 
 [[package]]
@@ -4021,10 +4181,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "slop-fri"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "p3-fri",
+]
+
+[[package]]
 name = "slop-futures"
 version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "964c2323823022979fff449d5e6b406a42c5d0e54b2eb0a200c7311426104321"
+dependencies = [
+ "crossbeam",
+ "futures",
+ "pin-project",
+ "rayon",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "slop-futures"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
 dependencies = [
  "crossbeam",
  "futures",
@@ -4046,22 +4228,52 @@ dependencies = [
  "rand 0.8.8",
  "rayon",
  "serde",
- "slop-algebra",
- "slop-alloc",
- "slop-baby-bear",
- "slop-basefold",
- "slop-basefold-prover",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-baby-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-basefold 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-basefold-prover 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "slop-bn254",
- "slop-challenger",
- "slop-commit",
- "slop-koala-bear",
- "slop-merkle-tree",
- "slop-multilinear",
- "slop-stacked",
- "slop-sumcheck",
- "slop-symmetric",
- "slop-tensor",
- "slop-utils",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-commit 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-koala-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-merkle-tree 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-multilinear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-stacked 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-sumcheck 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-tensor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-utils 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
+name = "slop-jagged"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "itertools 0.14.0",
+ "num_cpus",
+ "rand 0.8.8",
+ "rayon",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-baby-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-basefold 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-basefold-prover 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-bls12-381",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-commit 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-koala-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-merkle-tree 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-multilinear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-stacked 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-sumcheck 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-symmetric 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-tensor 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-utils 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "thiserror 1.0.69",
  "tracing",
 ]
@@ -4084,10 +4296,24 @@ dependencies = [
  "lazy_static",
  "p3-koala-bear",
  "serde",
- "slop-algebra",
- "slop-challenger",
- "slop-poseidon2",
- "slop-symmetric",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-poseidon2 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "slop-koala-bear"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "lazy_static",
+ "p3-koala-bear",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-poseidon2 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-symmetric 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
 ]
 
 [[package]]
@@ -4095,6 +4321,14 @@ name = "slop-matrix"
 version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "625c7de1ad72d33d2b9d5941807da232fad6584636a62c50610730c5919cde8a"
+dependencies = [
+ "p3-matrix",
+]
+
+[[package]]
+name = "slop-matrix"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
 dependencies = [
  "p3-matrix",
 ]
@@ -4109,6 +4343,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "slop-maybe-rayon"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "p3-maybe-rayon",
+]
+
+[[package]]
 name = "slop-merkle-tree"
 version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4117,18 +4359,42 @@ dependencies = [
  "itertools 0.14.0",
  "p3-merkle-tree",
  "serde",
- "slop-algebra",
- "slop-alloc",
- "slop-baby-bear",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-baby-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "slop-bn254",
- "slop-challenger",
- "slop-commit",
- "slop-futures",
- "slop-koala-bear",
- "slop-matrix",
- "slop-symmetric",
- "slop-tensor",
- "slop-utils",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-commit 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-futures 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-koala-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-matrix 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-tensor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-utils 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "slop-merkle-tree"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "itertools 0.14.0",
+ "p3-merkle-tree",
+ "rayon",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-baby-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-bls12-381",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-commit 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-futures 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-koala-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-matrix 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-symmetric 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-tensor 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-utils 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "thiserror 1.0.69",
 ]
 
@@ -4143,12 +4409,30 @@ dependencies = [
  "rand 0.8.8",
  "rayon",
  "serde",
- "slop-algebra",
- "slop-alloc",
- "slop-challenger",
- "slop-commit",
- "slop-matrix",
- "slop-tensor",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-commit 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-matrix 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-tensor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "slop-multilinear"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "derive-where",
+ "num_cpus",
+ "rand 0.8.8",
+ "rayon",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-commit 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-matrix 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-tensor 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
 ]
 
 [[package]]
@@ -4161,10 +4445,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "slop-poseidon2"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "p3-poseidon2",
+]
+
+[[package]]
 name = "slop-primitives"
 version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "91992a8acf6a9a4c52dee00142840d30c8cc9bbb3ff30ca3d56dcde428a591dd"
+
+[[package]]
+name = "slop-primitives"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
 
 [[package]]
 name = "slop-stacked"
@@ -4175,15 +4472,35 @@ dependencies = [
  "derive-where",
  "itertools 0.14.0",
  "serde",
- "slop-algebra",
- "slop-alloc",
- "slop-basefold",
- "slop-basefold-prover",
- "slop-challenger",
- "slop-commit",
- "slop-merkle-tree",
- "slop-multilinear",
- "slop-tensor",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-basefold 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-basefold-prover 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-commit 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-merkle-tree 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-multilinear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-tensor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "slop-stacked"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "derive-where",
+ "itertools 0.14.0",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-basefold 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-basefold-prover 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-commit 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-merkle-tree 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-multilinear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-tensor 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "thiserror 1.0.69",
 ]
 
@@ -4196,11 +4513,27 @@ dependencies = [
  "itertools 0.14.0",
  "rayon",
  "serde",
- "slop-algebra",
- "slop-alloc",
- "slop-baby-bear",
- "slop-challenger",
- "slop-multilinear",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-baby-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-multilinear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "slop-sumcheck"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "itertools 0.14.0",
+ "rayon",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-baby-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-multilinear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "thiserror 1.0.69",
 ]
 
@@ -4209,6 +4542,14 @@ name = "slop-symmetric"
 version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9cb116ad23028ab41fe5228905a17bbeaf7b5fb7ec6790163bb8e8fef7092ffc"
+dependencies = [
+ "p3-symmetric",
+]
+
+[[package]]
+name = "slop-symmetric"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
 dependencies = [
  "p3-symmetric",
 ]
@@ -4225,9 +4566,27 @@ dependencies = [
  "rand 0.8.8",
  "rayon",
  "serde",
- "slop-algebra",
- "slop-alloc",
- "slop-matrix",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-matrix 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thiserror 1.0.69",
+ "transpose",
+]
+
+[[package]]
+name = "slop-tensor"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "arrayvec",
+ "derive-where",
+ "itertools 0.14.0",
+ "rand 0.8.8",
+ "rayon",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-matrix 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "thiserror 1.0.69",
  "transpose",
 ]
@@ -4242,10 +4601,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "slop-uni-stark"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "p3-uni-stark",
+]
+
+[[package]]
 name = "slop-utils"
 version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd4f9dab0f96b5352dee9ef86b6c39a423ecc69dbe22f0d5baf52e4cf97d43c5"
+dependencies = [
+ "p3-util",
+ "tracing-forest",
+ "tracing-subscriber 0.3.23",
+]
+
+[[package]]
+name = "slop-utils"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
 dependencies = [
  "p3-util",
  "tracing-forest",
@@ -4263,19 +4640,45 @@ dependencies = [
  "rand 0.8.8",
  "rayon",
  "serde",
- "slop-algebra",
- "slop-alloc",
- "slop-baby-bear",
- "slop-challenger",
- "slop-commit",
- "slop-dft",
- "slop-jagged",
- "slop-koala-bear",
- "slop-matrix",
- "slop-merkle-tree",
- "slop-multilinear",
- "slop-tensor",
- "slop-utils",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-baby-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-commit 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-dft 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-jagged 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-koala-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-matrix 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-merkle-tree 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-multilinear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-tensor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-utils 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "slop-whir"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "derive-where",
+ "itertools 0.14.0",
+ "rand 0.8.8",
+ "rayon",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-baby-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-commit 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-dft 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-jagged 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-koala-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-matrix 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-merkle-tree 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-multilinear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-tensor 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-utils 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "thiserror 1.0.69",
 ]
 
@@ -4319,7 +4722,7 @@ dependencies = [
  "chrono",
  "clap",
  "dirs",
- "sp1-primitives",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -4343,14 +4746,14 @@ dependencies = [
  "serde",
  "serde_arrays",
  "serde_json",
- "slop-air",
- "slop-algebra",
- "slop-maybe-rayon",
- "slop-symmetric",
+ "slop-air 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-maybe-rayon 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-curves",
- "sp1-hypercube",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-jit",
- "sp1-primitives",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "strum",
  "subenum",
  "thiserror 1.0.69",
@@ -4376,7 +4779,7 @@ dependencies = [
  "sp1-core-executor",
  "sp1-core-executor-runner-binary",
  "sp1-jit",
- "sp1-primitives",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sysinfo",
  "tracing",
  "uuid",
@@ -4415,20 +4818,20 @@ dependencies = [
  "rrs-succinct",
  "serde",
  "serde_json",
- "slop-air",
- "slop-algebra",
- "slop-challenger",
+ "slop-air 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "slop-keccak-air",
- "slop-matrix",
- "slop-maybe-rayon",
- "slop-uni-stark",
+ "slop-matrix 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-maybe-rayon 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-uni-stark 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-core-executor",
  "sp1-core-executor-runner",
  "sp1-curves",
- "sp1-derive",
- "sp1-hypercube",
+ "sp1-derive 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-jit",
- "sp1-primitives",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "static_assertions",
  "struct-reflection",
  "strum",
@@ -4453,8 +4856,8 @@ dependencies = [
  "serde",
  "sp1-core-executor",
  "sp1-core-machine",
- "sp1-hypercube",
- "sp1-primitives",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-prover",
  "sp1-prover-types",
  "thiserror 1.0.69",
@@ -4479,9 +4882,9 @@ dependencies = [
  "num",
  "p256",
  "serde",
- "slop-algebra",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "snowbridge-amcl",
- "sp1-primitives",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "typenum",
 ]
 
@@ -4490,6 +4893,16 @@ name = "sp1-derive"
 version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fce1a95bd3a435c374e634a1a8ee5f2c54e649f0f7393ff3d959a7a75fc390c"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 1.0.109",
+]
+
+[[package]]
+name = "sp1-derive"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4513,28 +4926,74 @@ dependencies = [
  "rayon",
  "rayon-scan",
  "serde",
- "slop-air",
- "slop-algebra",
- "slop-alloc",
- "slop-basefold",
+ "slop-air 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-basefold 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "slop-bn254",
- "slop-challenger",
- "slop-commit",
- "slop-futures",
- "slop-jagged",
- "slop-koala-bear",
- "slop-matrix",
- "slop-merkle-tree",
- "slop-multilinear",
- "slop-poseidon2",
- "slop-stacked",
- "slop-sumcheck",
- "slop-symmetric",
- "slop-tensor",
- "slop-uni-stark",
- "slop-whir",
- "sp1-derive",
- "sp1-primitives",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-commit 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-futures 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-jagged 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-koala-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-matrix 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-merkle-tree 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-multilinear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-poseidon2 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-stacked 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-sumcheck 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-tensor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-uni-stark 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-whir 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-derive 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "struct-reflection",
+ "strum",
+ "thiserror 1.0.69",
+ "thousands",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "sp1-hypercube"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "arrayref",
+ "deepsize2",
+ "derive-where",
+ "hashbrown 0.14.5",
+ "itertools 0.14.0",
+ "num-bigint 0.4.8",
+ "num-traits",
+ "num_cpus",
+ "rayon",
+ "rayon-scan",
+ "serde",
+ "slop-air 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-alloc 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-basefold 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-bls12-381",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-commit 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-futures 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-jagged 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-koala-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-matrix 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-merkle-tree 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-multilinear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-poseidon2 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-stacked 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-sumcheck 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-symmetric 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-tensor 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-uni-stark 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-whir 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1-derive 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1-primitives 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "struct-reflection",
  "strum",
  "thiserror 1.0.69",
@@ -4555,7 +5014,7 @@ dependencies = [
  "memfd",
  "memmap2",
  "serde",
- "sp1-primitives",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "tracing",
  "uuid",
 ]
@@ -4569,7 +5028,7 @@ dependencies = [
  "bincode",
  "elliptic-curve",
  "serde",
- "sp1-primitives",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -4587,13 +5046,36 @@ dependencies = [
  "num-bigint 0.4.8",
  "serde",
  "sha2",
- "slop-algebra",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "slop-bn254",
- "slop-challenger",
- "slop-koala-bear",
- "slop-poseidon2",
- "slop-primitives",
- "slop-symmetric",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-koala-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-poseidon2 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "sp1-primitives"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "bincode",
+ "blake3",
+ "elf",
+ "hex",
+ "itertools 0.14.0",
+ "lazy_static",
+ "num-bigint 0.4.8",
+ "serde",
+ "sha2",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-bls12-381",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-koala-bear 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-poseidon2 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-primitives 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-symmetric 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
 ]
 
 [[package]]
@@ -4624,26 +5106,26 @@ dependencies = [
  "serde_json",
  "serial_test",
  "sha2",
- "slop-air",
- "slop-algebra",
- "slop-basefold",
+ "slop-air 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-basefold 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "slop-bn254",
- "slop-challenger",
- "slop-futures",
- "slop-symmetric",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-futures 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-core-executor",
  "sp1-core-executor-runner",
  "sp1-core-machine",
- "sp1-hypercube",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-jit",
- "sp1-primitives",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-prover-types",
  "sp1-recursion-circuit",
  "sp1-recursion-compiler",
- "sp1-recursion-executor",
+ "sp1-recursion-executor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-recursion-gnark-ffi",
- "sp1-recursion-machine",
- "sp1-verifier",
+ "sp1-recursion-machine 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-verifier 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "static_assertions",
  "tempfile",
  "thiserror 1.0.69",
@@ -4669,8 +5151,8 @@ dependencies = [
  "prost",
  "serde",
  "sp1-core-machine",
- "sp1-hypercube",
- "sp1-primitives",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "tokio",
  "tonic",
  "tonic-prost",
@@ -4689,32 +5171,32 @@ dependencies = [
  "rand 0.8.8",
  "rayon",
  "serde",
- "slop-air",
- "slop-algebra",
- "slop-alloc",
- "slop-basefold",
- "slop-basefold-prover",
+ "slop-air 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-alloc 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-basefold 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-basefold-prover 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "slop-bn254",
- "slop-challenger",
- "slop-commit",
- "slop-jagged",
- "slop-koala-bear",
- "slop-matrix",
- "slop-merkle-tree",
- "slop-multilinear",
- "slop-stacked",
- "slop-sumcheck",
- "slop-symmetric",
- "slop-tensor",
- "slop-whir",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-commit 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-jagged 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-koala-bear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-matrix 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-merkle-tree 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-multilinear 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-stacked 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-sumcheck 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-tensor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-whir 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-core-executor",
  "sp1-core-machine",
- "sp1-derive",
- "sp1-hypercube",
- "sp1-primitives",
+ "sp1-derive 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-recursion-compiler",
- "sp1-recursion-executor",
- "sp1-recursion-machine",
+ "sp1-recursion-executor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-recursion-machine 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "tracing",
 ]
 
@@ -4728,13 +5210,13 @@ dependencies = [
  "cfg-if",
  "itertools 0.14.0",
  "serde",
- "slop-algebra",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "slop-bn254",
- "slop-symmetric",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-core-machine",
- "sp1-hypercube",
- "sp1-primitives",
- "sp1-recursion-executor",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-recursion-executor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "tracing",
  "vec_map",
 ]
@@ -4751,13 +5233,36 @@ dependencies = [
  "itertools 0.14.0",
  "range-set-blaze",
  "serde",
- "slop-algebra",
- "slop-maybe-rayon",
- "slop-poseidon2",
- "slop-symmetric",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-maybe-rayon 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-poseidon2 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "smallvec",
- "sp1-derive",
- "sp1-hypercube",
+ "sp1-derive 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "static_assertions",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
+name = "sp1-recursion-executor"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "backtrace",
+ "cfg-if",
+ "hashbrown 0.14.5",
+ "itertools 0.14.0",
+ "range-set-blaze",
+ "serde",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-maybe-rayon 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-poseidon2 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-symmetric 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "smallvec",
+ "sp1-derive 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1-hypercube 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "static_assertions",
  "thiserror 1.0.69",
  "tracing",
@@ -4777,12 +5282,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "slop-algebra",
- "slop-symmetric",
- "sp1-hypercube",
- "sp1-primitives",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-recursion-compiler",
- "sp1-verifier",
+ "sp1-verifier 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "tempfile",
  "tracing",
 ]
@@ -4795,16 +5300,37 @@ checksum = "b0bb544ab428659976308a875b5863d2417b0a77a86dd6f963d2571372ba4b43"
 dependencies = [
  "itertools 0.14.0",
  "rand 0.8.8",
- "slop-air",
- "slop-algebra",
- "slop-basefold",
- "slop-matrix",
- "slop-maybe-rayon",
- "slop-symmetric",
- "sp1-derive",
- "sp1-hypercube",
- "sp1-primitives",
- "sp1-recursion-executor",
+ "slop-air 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-basefold 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-matrix 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-maybe-rayon 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-derive 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-recursion-executor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "strum",
+ "tracing",
+]
+
+[[package]]
+name = "sp1-recursion-machine"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "itertools 0.14.0",
+ "rand 0.8.8",
+ "slop-air 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-basefold 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-matrix 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-maybe-rayon 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-symmetric 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1-derive 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1-hypercube 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1-primitives 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1-recursion-executor 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
  "strum",
  "tracing",
 ]
@@ -4831,13 +5357,13 @@ dependencies = [
  "sp1-core-executor-runner",
  "sp1-core-machine",
  "sp1-cuda",
- "sp1-hypercube",
- "sp1-primitives",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-prover",
  "sp1-prover-types",
- "sp1-recursion-executor",
+ "sp1-recursion-executor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "sp1-recursion-gnark-ffi",
- "sp1-verifier",
+ "sp1-verifier 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -4862,17 +5388,61 @@ dependencies = [
  "lazy_static",
  "serde",
  "sha2",
- "slop-algebra",
- "slop-challenger",
- "slop-primitives",
- "slop-symmetric",
- "sp1-hypercube",
- "sp1-primitives",
- "sp1-recursion-executor",
- "sp1-recursion-machine",
+ "slop-algebra 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-challenger 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "slop-symmetric 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-hypercube 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-primitives 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-recursion-executor 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-recursion-machine 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "strum",
  "substrate-bn-succinct-rs",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sp1-verifier"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "ark-bls12-381",
+ "ark-ff",
+ "ark-groth16",
+ "ark-serialize",
+ "bincode",
+ "blake3",
+ "cfg-if",
+ "hex",
+ "lazy_static",
+ "serde",
+ "sha2",
+ "slop-algebra 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-challenger 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-primitives 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "slop-symmetric 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1-hypercube 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1-primitives 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1-recursion-executor 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1-recursion-machine 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
+ "sp1_bls12_381",
+ "strum",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sp1_bls12_381"
+version = "0.8.0-sp1-6.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b2ad1e32db3c05d37e4385e3e48795f14d687a5797bf2eee0a7753d7eaa9661"
+dependencies = [
+ "cfg-if",
+ "ff",
+ "group",
+ "pairing",
+ "rand_core 0.6.4",
+ "sp1-lib",
+ "subtle",
 ]
 
 [[package]]

@@ -26,6 +26,11 @@ licash-statement = { path = "../../crates/licash-statement" }
 sp1-sdk = { version = "=6.10.0", features = ["native-gnark"] }
 sp1-verifier = { version = "=6.10.0", features = ["ark"] }
 ark-bn254 = "0.5"
+# SP1's BLS12-381 verifier, of an unmerged pull request (succinctlabs/sp1#3086):
+# development only. The release's above proves, on BN254 alone; the pull
+# request's prover, which proves on BLS12-381 alone, is not built in.
+sp1-verifier-bls12-381 = { package = "sp1-verifier", git = "https://github.com/succinctlabs/sp1", rev = "3549a2730dd752524bb56913891f15b0270cbad9", features = ["ark"] }
+ark-bls12-381 = "0.5"
 ark-groth16 = "0.5"
 anyhow = "1"
 hex = "0.4"
