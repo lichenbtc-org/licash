@@ -499,7 +499,7 @@ in all.
 Admission lasts through response delivery, with a five-minute deadline for
 request handling. An opening's first request takes at most 1 MiB, and
 each next message (her commitment and openings, about 2.3 MB each at 78
-instances) at most 16 MiB. Requests about a contract opened (folds, evidence,
+instances, 3.5 MB on BLS12-381) at most 16 MiB. Requests about a contract opened (folds, evidence,
 proofs) take bodies of at most 256 KiB, which must arrive within 30
 seconds. Each such route reads up to 32 bodies at once, and answers two
 requests at a time only once their bodies have arrived, so clients
@@ -509,7 +509,7 @@ await instances: of an opening unknown or past them, it is refused unread.
 A holder turned away as unavailable asks again after a
 jittered wait that doubles from about 2 seconds to 30, for up to 3 minutes:
 in place for an opening under way (an instance upload cut short too, which
-a 25 MB body learns of as its connection closed rather than as the 503,
+a 25 MB body (66 MB on BLS12-381) learns of as its connection closed rather than as the 503,
 and a 503 whose body that close broke off still counts as the 503;
 not one whose answer alone was lost, which the opening's resumption sends
 again only if the hub did not answer it),
@@ -720,6 +720,8 @@ the holder's wallet, kept in `<data>/opening-instances/`. The hub takes one open
 builds one instance, at a time, the others waiting their turn: each opening
 takes about 30 CPU seconds over a few threads, and the hub holds about
 700 MB once it has opened a few: allow it 2 GB of memory.
+
+A contract keeps ten instances: 250 MB on BN254, 656 MB on BLS12-381 ([Contracts on BLS12-381](#contracts-on-bls12-381)).
 
 The hub never removes an instance itself. It quotes and opens no new
 contract (503, logged as an error) while the filesystem of `<data>` has
@@ -1071,6 +1073,12 @@ whose evidence is lost is not asserted on. Where it signs none the operator
 is alerted, and her timeout pays her what she claims, with the hub's reserve
 once a response is in a block: restoring the newer `hub.sqlite` is the only
 way back without witnesses.
+
+#### Contracts on BLS12-381
+
+BLS12-381 contracts are experimental and not for production: SP1's Groth16 wrapper on BLS12-381 is an open pull request (succinctlabs/sp1#3086, pinned by commit in `sp1/host`), there is no public trusted setup for it yet, hubs accept graph 26 only with mock proofs, and the modified garbling has had no external audit. BN254 contracts are unchanged.
+
+No option makes a hub quote graph 26: its tests alone do, under the mock authority. Holders' own setups, their routes and their payment are BN254's alone, and the hub's image holds the BN254 prover alone. Sizes and what is left to do are in [sp1.md](sp1.md#bls12-381). Upgrading to a release that knows graph 26 changes nothing for a hub's contracts; going back over an active graph 26 opening is not supported ([releases.md](releases.md#contract-generations)).
 
 #### Her own setup
 

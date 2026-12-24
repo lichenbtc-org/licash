@@ -683,7 +683,7 @@ of it but less than dust: a coin short of the price, or beyond what the hub's
 largest contract takes, opens none, and says so. Until the notes come the
 contract can't be closed early, and should the hub never issue them, forcing
 it closed claims them. It uploads about 250 MB to the hub, the garbled
-instances the hub keeps (25 MB each), and keeps none of them: it derives
+instances the hub keeps (25 MB each; 656 MB of 66 MB each on BLS12-381, experimental and under mock proofs alone), and keeps none of them: it derives
 them again when needed. The contracts are in the wallet file (a snapshot of
 it, such as `sqlite3 wallet.sqlite ".backup FILE"`, holds the wallet and its
 contracts as one); `contracts/` next to it holds what a forced close under way uses. `--blocks` sets the blocks to its close (by default half a year, within the hub's range), `--max-price` the most to pay besides your part (by default no more
