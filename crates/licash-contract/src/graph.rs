@@ -1137,6 +1137,38 @@ mod tests {
     /// would pay the hub everything): the graph every open contract
     /// signed. Only the hub's reserve is less, by what `challenge_assert`
     /// took (its floor and anchor).
+    /// As [`the_hub_reserve_is_at_least_its_links_floors_and_the_purse`] of
+    /// the slim graphs, of no reserve of the holder's. The links of graph 26
+    /// (BLS12-381) are larger than graph 24's (BN254), and their floors with
+    /// them; the hub's reserve on Bitcoin's network, 60 000 sat, is past
+    /// both.
+    #[test]
+    fn a_slim_graphs_least_hub_reserve_is_of_its_curve() {
+        for (graph, least) in [
+            (licash::recovery::SIGNED_INPUTS_FROM, 25_533),
+            (crate::BLS12_381_GRAPH, 35_487),
+        ] {
+            let holder = HolderKeys::derive(&[1; 32], &[3; 32]).public();
+            let hub = HubKeys::for_graph(&[2; 32], graph).public();
+            let set = |reserve_hub: u64| {
+                let mut p = crate::opening::testing::base_at(&[3; 32], graph)
+                    .parts()
+                    .clone();
+                p.graph.reserve_hub = reserve_hub;
+                p.recipe.instances = 78;
+                p.recipe.kept = 10;
+                build(&Base::new(p)?, &holder, &hub, draft_hmsg(10))?.presign(OutPoint::null())
+            };
+            assert!(set(60_000).is_ok(), "{graph}");
+            assert!(set(least).is_ok(), "{graph}");
+            let error = set(least - 1).unwrap_err().to_string();
+            assert!(
+                error.contains("exceed the hub's reserve"),
+                "{graph}: {error}"
+            );
+        }
+    }
+
     #[test]
     fn wrongly_challenged_pays_as_success() {
         let base = crate::opening::testing::base(&[3; 32]);
