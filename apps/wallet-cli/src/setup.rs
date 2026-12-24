@@ -85,12 +85,14 @@ pub fn key_of(dir: &Path, suite: Suite) -> anyhow::Result<Arc<Key>> {
 /// Refused if `part`'s file in `dir` is of a size no such part on `suite`
 /// is: a hub's sizes of Phase 2 do not tell the curves apart, and a
 /// transcript it checks and refuses uses up its payment, where Phase 1's,
-/// exact, does. A file not there is left to its sending: the hub may hold
+/// exact, does. A file not found is left to its sending: the hub may hold
 /// it.
 fn check_size(dir: &Path, part: Part, suite: Suite) -> anyhow::Result<()> {
     let path = dir.join(part.file());
-    let Ok(length) = std::fs::metadata(&path).map(|m| m.len()) else {
-        return Ok(());
+    let length = match std::fs::metadata(&path) {
+        Ok(metadata) => metadata.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("{}", path.display())),
     };
     if part.sizes(suite).contains(&length) {
         return Ok(());

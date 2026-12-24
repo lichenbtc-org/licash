@@ -912,3 +912,24 @@ fn a_bls12_381_payment_waits_for_its_hub_to_take_the_curve_again() {
     );
     assert_eq!(front.posted(), [payer.release(&paid[0])]);
 }
+
+/// A part's file that is there and can't be looked at, as a link to itself,
+/// is no file to leave to its sending: refused, named, before anything is
+/// paid.
+#[cfg(unix)]
+#[test]
+fn a_setup_part_that_cannot_be_looked_at_is_refused_before_anything_is_paid() {
+    let hub = Server::start(FEE);
+    for part in [Part::Phase1, Part::Phase2] {
+        let payer = Payer::new();
+        let front = Front::start(&hub, &payer.digest);
+        payer.fund(&hub, &front);
+        front.answer(&[READY]);
+        std::os::unix::fs::symlink(part.file(), payer.setup.join(part.file())).unwrap();
+
+        let says = format!("{}: Too many levels of symbolic links", part.file());
+        failed(payer.upload(&front), &says);
+        assert!(front.posted().is_empty());
+        assert_eq!(payer.payments(), [None, None]);
+    }
+}
