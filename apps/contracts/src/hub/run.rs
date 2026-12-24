@@ -121,7 +121,7 @@ impl Openings {
             .map_err(Refused::bad)?;
         self.terms_of(&opening.quote, steps, own, new).await?;
         // Before she garbles for it; again, held, as it is funded.
-        self.room_for(&envelope.id, quote_cycles(&opening.quote))?;
+        self.room_for(&envelope.id, suite, quote_cycles(&opening.quote))?;
         let confirmed = self.confirmed(open.deposit, &open.coin).await;
         if !confirmed.map_err(Refused::unavailable)? {
             return Err(Refused::bad(
@@ -483,8 +483,9 @@ impl Openings {
                     let base = hub
                         .base()
                         .ok_or_else(|| Refused::unavailable("F before Base"))?;
-                    self.room_for(&id, base_cycles(base))?;
                     let p = base.parts();
+                    let suite = licash_contract::suite(p.graph.id).map_err(Refused::unavailable)?;
+                    self.room_for(&id, suite, base_cycles(base))?;
                     let hers = u64::from(p.graph.deposit_units) * p.graph.unit_sats;
                     let lent = u64::from(p.cap).saturating_sub(hers);
                     self.lends(&id, u32::try_from(lent).unwrap_or(u32::MAX))?;
@@ -573,39 +574,45 @@ impl Openings {
 
     /// Refused 503 unless the hub's prover makes, in an assert window (the
     /// shortest of theirs), the largest proof of an exit of each contract
-    /// it committed to and one of `cycles` for opening `id`, one after
-    /// another: their holders may all exit at once, and a claim it does not
-    /// prove in time is paid all it asks. Without a prover (the mock
+    /// it committed to and one of `cycles` on `suite` for opening `id`, one
+    /// after another: their holders may all exit at once, and a claim it
+    /// does not prove in time is paid all it asks. Without a prover (the mock
     /// authority's proofs), room for any.
-    pub(super) fn room_for(&self, id: &[u8; 32], cycles: u64) -> Result<(), Refused> {
+    pub(super) fn room_for(&self, id: &[u8; 32], suite: Suite, cycles: u64) -> Result<(), Refused> {
         let Some(prover) = &self.prover else {
             return Ok(());
         };
         let states = self.store().committed(id).map_err(Refused::unavailable)?;
-        let mut all = vec![cycles];
+        let mut beside = Vec::new();
         // The shortest window any of them is proven in: a contract opened
         // before the hub's terms changed keeps its own.
         let mut blocks = self.timing().proof_blocks();
         // The header chain's batch a dispute may wait for, made once for all
         // of them: the blocks since the last receipt are at most a day's.
         if let Some(chain) = &self.chain {
-            all.push(prover::chain_batch_cycles(chain.batch_blocks()));
+            let batch = prover::chain_batch_cycles(chain.batch_blocks());
+            beside.push((Suite::Bn254, batch));
         }
         for state in states {
             let peek = Hub::peek(&state).map_err(|e| {
                 Refused::unavailable(format!("a contract the hub committed to is unread: {e:#}"))
             })?;
-            all.push(base_cycles(&peek.base));
+            let theirs = licash_contract::suite(peek.base.parts().graph.id).map_err(|e| {
+                Refused::unavailable(format!("a contract the hub committed to is unread: {e:#}"))
+            })?;
+            beside.push((theirs, base_cycles(&peek.base)));
             blocks = blocks.min(terms::proof_blocks_of(&peek.base));
         }
-        let (need, have) = prover.room(&all, blocks).map_err(|why| {
-            Refused::unavailable(format!("the hub's prover is not ready ({why}): later"))
-        })?;
+        let (need, have) = prover
+            .room((suite, cycles), &beside, blocks)
+            .map_err(|why| {
+                Refused::unavailable(format!("the hub's prover is not ready ({why}): later"))
+            })?;
         if need > have {
             return Err(Refused::unavailable(format!(
                 "no room for another contract: the hub proves an exit of each of {} at once in \
                  about {need:.0} s, and has {have:.0} s ({blocks} blocks): later",
-                all.len()
+                beside.len() + 1
             )));
         }
         Ok(())

@@ -1191,7 +1191,9 @@ impl Openings {
         }
         // A response commits the hub to a proof in time: none unless its
         // prover has room for it (once signed, it is posted again whatever).
-        let prover = self.prover.as_ref().filter(|_| !o.mock && !forced);
+        let prover = (self.prover.as_ref().filter(|_| !o.mock && !forced))
+            .map(|p| anyhow::Ok((p, licash_contract::suite(o.base.parts().graph.id)?)))
+            .transpose()?;
         let responded = pins.response(id)?.is_some();
         // At the earliest, its response confirms in the next block.
         let job = |evidence: &[Evidence]| {
@@ -1202,7 +1204,7 @@ impl Openings {
             let cycles = estimated_cycles(o, filed.len(), evidence, release);
             (deadline, release, cycles)
         };
-        if let Some(prover) = prover.filter(|_| !responded) {
+        if let Some((prover, suite)) = prover.filter(|_| !responded) {
             let (deadline, release, cycles) = job(&evidence);
             // In sats: what responding saves the hub.
             let unit = o.base.parts().graph.unit_sats;
@@ -1211,7 +1213,7 @@ impl Openings {
             if let Some(key) = &o.setup {
                 prover.under_setup(id, key.digest());
             }
-            match prover.admit(id, program, stake, cycles, deadline, release, tip) {
+            match prover.admit(id, program, suite, stake, cycles, deadline, release, tip) {
                 Admission::Admit => {}
                 Admission::Wait => {
                     // A poll's wait as a rule. A prover that never says
@@ -1317,13 +1319,15 @@ impl Openings {
                 })?
             }
         };
-        if let Some(prover) = prover {
+        if let Some((prover, suite)) = prover {
             let (deadline, release, cycles) = job(&evidence);
             let program = o.base.parts().recipe.program;
             if let Some(key) = &o.setup {
                 prover.under_setup(id, key.digest());
             }
-            prover.commit(id, program, deadline, release, cycles, false, false, tip);
+            prover.commit(
+                id, program, suite, deadline, release, cycles, false, false, tip,
+            );
         }
         let window = (r_at, respond_deadline(o, r_at));
         let unit = Amount::from_sat(o.base.parts().graph.unit_sats);
@@ -1923,12 +1927,15 @@ impl Openings {
         let prover = self.prover.as_ref().filter(|_| !o.mock);
         let deadline = assert_deadline(o, c_at);
         let program = parts.recipe.program;
+        let suite = licash_contract::suite(parts.graph.id)?;
         let commit = |release: u32, cycles: u64, frozen: bool, proven: bool| {
             let Some(prover) = prover else { return };
             if let Some(key) = &o.setup {
                 prover.under_setup(id, key.digest());
             }
-            let fits = prover.commit(id, program, deadline, release, cycles, frozen, proven, tip);
+            let fits = prover.commit(
+                id, program, suite, deadline, release, cycles, frozen, proven, tip,
+            );
             if proven {
                 return;
             }
@@ -2005,7 +2012,6 @@ impl Openings {
                 }
             }
         };
-        let suite = licash_contract::suite(o.base.parts().graph.id)?;
         let journal = graph::journal(&o.base);
         let kind = graph::kind(&o.base, o.mock, o.setup.as_ref())?;
         let proof = match prover {

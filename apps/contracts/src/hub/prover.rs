@@ -22,16 +22,30 @@
 //! for the contract whatever blocks followed), its log, and `proof.json`.
 //! A proof stopped is made again whole. (RISC Zero's prover kept its work
 //! in `hp-proofs/`, which this one neither reads nor clears.)
+//!
+//! A contract's curve is its graph's ([`licash_contract::suite`]): its
+//! proof is made on BLS12-381 by a second command alone
+//! (`LICASH_HP_PROVER_BLS12_381`, none by default), on this machine, one
+//! proof at a time with the others, never on a rented one. It is probed
+//! and benchmarked apart, its report kept in
+//! `sp1-proofs/bench-bls12-381.json`, both yielding to any other work. Not
+//! configured or not ready, the claims of BLS12-381 contracts get no
+//! response and BN254 proving is as without it. Not the other way round:
+//! the hub's own prover plans and proves only while the first command is
+//! ready, so it proves on BLS12-381 only while its BN254 prover is ready
+//! too.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context as _, Result};
 use licash::recovery::{Evidence, COMPACT_FROM};
 use licash::spend::ChainProfile;
+use lichen_babe::Suite;
 
 /// Cycles the statement takes for each header of an input, and for each
 /// other byte (its filing, evidence and transactions). "Cycles" are SP1's
@@ -133,6 +147,14 @@ const FORGET_POLLS: u64 = 10;
 const RETRY: Duration = Duration::from_secs(60);
 const REPROBE: Duration = Duration::from_secs(15 * 60);
 
+/// BLS12-381 as the prover's commands and reports name it.
+const BLS12_381: &str = "bls12-381";
+/// Its benchmark's report, in `sp1-proofs/`.
+const BLS_BENCH: &str = "bench-bls12-381.json";
+/// How long the second command's probe is waited for: it holds the one
+/// worker.
+const PROBE_WITHIN: Duration = Duration::from_secs(5 * 60);
+
 use super::chain::HubChain;
 use super::remote::{self, Remote};
 use super::setups::Setups;
@@ -191,6 +213,50 @@ pub(super) enum Admission {
 pub(super) enum Readiness {
     Ready(Speed),
     NotReady(String),
+}
+
+/// The second command, of BLS12-381, as the hub found it.
+#[derive(Default)]
+struct Second {
+    status: Status,
+    /// The programs its probe found installed.
+    programs: Vec<[u8; 32]>,
+    /// While not ready: when to probe it again.
+    retry: Option<Instant>,
+    /// What the operator was last told of its not being ready.
+    told: Option<String>,
+    /// The contracts whose proof the operator was told cannot be made.
+    unproven: HashSet<[u8; 32]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Status {
+    Unprobed,
+    NotReady(String),
+    /// Probed, on this device, and not benchmarked on it.
+    Unmeasured(String),
+    Ready(Speed),
+}
+
+impl Default for Status {
+    fn default() -> Self {
+        Self::NotReady("no prover of it is configured (LICASH_HP_PROVER_BLS12_381)".into())
+    }
+}
+
+impl Second {
+    /// Whether it is to be probed or benchmarked.
+    fn due(&self) -> bool {
+        match self.status {
+            Status::Unprobed | Status::Unmeasured(_) => true,
+            Status::NotReady(_) => self.retry.is_some_and(|r| r <= Instant::now()),
+            Status::Ready(_) => false,
+        }
+    }
+}
+
+fn no_bls(why: &str) -> String {
+    format!("its proof is on BLS12-381, which the hub cannot prove now: {why}")
 }
 
 fn not_ready(why: &str) -> String {
@@ -268,6 +334,7 @@ pub(super) struct Work {
     pub cycles: u64,
     pub elapsed: f64,
     pub local: bool,
+    pub suite: Suite,
 }
 
 /// Who proves, as planned: a prover free from `at` seconds from now, of
@@ -275,7 +342,11 @@ pub(super) struct Work {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Lane {
     pub at: f64,
+    /// On BN254.
     pub speed: Speed,
+    /// On BLS12-381: of the hub's own prover alone, once its second
+    /// command is ready.
+    pub bls12_381: Option<Speed>,
     pub local: bool,
     /// The slot it is ([`LOCAL`], or a machine's): none for one not
     /// rented yet.
@@ -294,12 +365,22 @@ impl Work {
 }
 
 impl Lane {
-    /// The seconds `work` takes on it as planned: once, or, of a lane
-    /// planned as failing, its time to fail late ([`OVERRUN`] past it, and
-    /// [`failing_noticed`]), and then a full proof again after
+    fn speed_on(&self, suite: Suite) -> Option<&Speed> {
+        match suite {
+            Suite::Bn254 => Some(&self.speed),
+            Suite::Bls12_381 => self.bls12_381.as_ref(),
+        }
+    }
+
+    /// The seconds `work` takes on it as planned, if it makes it: once, or,
+    /// of a lane planned as failing, its time to fail late ([`OVERRUN`]
+    /// past it, and [`failing_noticed`]), and then a full proof again after
     /// [`Lane::retry`].
-    fn takes(&self, work: &Work) -> f64 {
-        self.takes_cycles(work.seconds(&self.speed))
+    fn takes(&self, work: &Work) -> Option<f64> {
+        if work.local && !self.local {
+            return None;
+        }
+        Some(self.takes_cycles(work.seconds(self.speed_on(work.suite)?)))
     }
 
     fn takes_cycles(&self, seconds: f64) -> f64 {
@@ -331,8 +412,7 @@ pub(super) fn schedule(
         let best = lanes
             .iter()
             .enumerate()
-            .filter(|(_, lane)| lane.local || !w.local)
-            .map(|(i, lane)| (i, f64::max(free[i], release) + lane.takes(w)))
+            .filter_map(|(i, lane)| Some((i, f64::max(free[i], release) + lane.takes(w)?)))
             .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
         let lane = best.filter(|(_, end)| w.deadline >= tip && *end <= by);
         if let Some((i, end)) = lane {
@@ -356,20 +436,19 @@ pub(super) fn plan(
         .collect()
 }
 
-/// The seconds `lanes` take to make one proof of each of `cycles`, all
-/// free now, each on the lane that finishes it first.
-fn makespan(cycles: &[u64], lanes: &[Lane]) -> f64 {
+/// The seconds `lanes` take to make one proof of each of `proofs` (its
+/// curve and cycles), all free now, each on the lane that finishes it
+/// first. One no lane makes takes none.
+fn makespan(proofs: &[(Suite, u64)], lanes: &[Lane]) -> f64 {
     let mut free: Vec<f64> = lanes.iter().map(|l| l.at).collect();
-    let mut sorted = cycles.to_vec();
+    let mut sorted = proofs.to_vec();
     // The largest first: the closest to the best of list scheduling.
-    sorted.sort_unstable_by(|a, b| b.cmp(a));
-    for c in sorted {
+    sorted.sort_unstable_by_key(|(_, cycles)| std::cmp::Reverse(*cycles));
+    for (suite, c) in sorted {
         let best = (0..lanes.len())
-            .map(|i| {
-                (
-                    i,
-                    free[i] + lanes[i].takes_cycles(lanes[i].speed.seconds(c)),
-                )
+            .filter_map(|i| {
+                let seconds = lanes[i].speed_on(suite)?.seconds(c);
+                Some((i, free[i] + lanes[i].takes_cycles(seconds)))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((i, end)) = best {
@@ -383,6 +462,7 @@ fn makespan(cycles: &[u64], lanes: &[Lane]) -> f64 {
 #[derive(Clone, Debug)]
 struct Job {
     program: [u8; 32],
+    suite: Suite,
     deadline: u32,
     release: u32,
     cycles: u64,
@@ -400,6 +480,7 @@ struct Job {
 /// responding saves it, and its proof's cycles.
 #[derive(Clone, Debug)]
 struct Candidate {
+    suite: Suite,
     stake: u64,
     cycles: u64,
     first: u64,
@@ -492,6 +573,7 @@ pub(super) enum Report {
 #[derive(Default)]
 struct State {
     readiness: Option<Readiness>,
+    second: Second,
     jobs: HashMap<[u8; 32], Job>,
     candidates: HashMap<[u8; 32], Candidate>,
     /// The jobs being proved: since when, on which slot.
@@ -537,6 +619,8 @@ struct State {
 struct Inner {
     dir: PathBuf,
     command: String,
+    /// The second command, of BLS12-381.
+    bls_command: Option<String>,
     /// The program contracts open under: benchmarked.
     program: [u8; 32],
     /// Those contracts opened under before, proven with still.
@@ -647,12 +731,14 @@ impl Prover {
         chain: Option<(Arc<HubChain>, [u8; 32])>,
     ) -> Self {
         let command = std::env::var("LICASH_HP_PROVER").unwrap_or_else(|_| "licash-sp1".into());
-        Self::start_with(data, command, program, before, spacing, chain)
+        let bls_command = std::env::var("LICASH_HP_PROVER_BLS12_381").ok();
+        Self::start_with(data, command, bls_command, program, before, spacing, chain)
     }
 
     fn start_with(
         data: &Path,
         command: String,
+        bls_command: Option<String>,
         program: [u8; 32],
         before: &[[u8; 32]],
         spacing: f64,
@@ -662,15 +748,20 @@ impl Prover {
             Some((chain, program)) => (Some(chain), Some(program)),
             None => (None, None),
         };
+        let mut state = State::default();
+        if bls_command.is_some() {
+            state.second.status = Status::Unprobed;
+        }
         let inner = Arc::new(Inner {
             dir: data.join("sp1-proofs"),
             command,
+            bls_command,
             program,
             before: before.to_vec(),
             spacing,
             chain,
             chain_program,
-            state: Mutex::default(),
+            state: Mutex::new(state),
             wake: Condvar::new(),
             alert: OnceLock::new(),
             setups: OnceLock::new(),
@@ -689,12 +780,15 @@ impl Prover {
     pub fn alert_with(&self, f: Arc<Alert>) {
         let _ = self.0.alert.set(f);
         // Found not ready before: told now.
-        let (readiness, renting) = {
+        let (readiness, renting, second) = {
             let s = self.0.state();
-            (s.readiness.clone(), s.pool.is_some())
+            (s.readiness.clone(), s.pool.is_some(), s.second.told.clone())
         };
         if let (Some(Readiness::NotReady(why)), false) = (readiness, renting) {
             self.0.alert(&not_ready(&why));
+        }
+        if let Some(message) = second {
+            self.0.alert(&message);
         }
     }
 
@@ -744,18 +838,34 @@ impl Prover {
         Some(made)
     }
 
-    /// The seconds proofs of each of `cycles` take, made by the hub's own
-    /// prover one after another and by each machine it may rent once up,
-    /// and the seconds the prover has in `blocks`; why not if it isn't
-    /// ready.
-    pub fn room(&self, cycles: &[u64], blocks: u32) -> Result<(f64, f64), String> {
+    /// The seconds the proof `opening` asks room for and those of `beside`
+    /// take (each its curve and cycles), made by the hub's own prover one
+    /// after another and by each machine it may rent once up, and the
+    /// seconds the prover has in `blocks`; why not if it isn't ready, or
+    /// not on `opening`'s curve. Those of `beside` it can't make now count
+    /// for nothing.
+    pub fn room(
+        &self,
+        opening: (Suite, u64),
+        beside: &[(Suite, u64)],
+        blocks: u32,
+    ) -> Result<(f64, f64), String> {
         let s = self.0.state();
         if let Some(why) = s.unready() {
             return Err(why);
         }
         let lanes = s.lanes();
+        if lanes.iter().all(|l| l.speed_on(opening.0).is_none()) {
+            let why = s.second_lacks();
+            return Err(no_bls(why.as_deref().unwrap_or("it is not ready yet")));
+        }
         drop(s);
-        Ok((makespan(cycles, &lanes), f64::from(blocks) * self.0.spacing))
+        let mut proofs = vec![opening];
+        proofs.extend(beside);
+        Ok((
+            makespan(&proofs, &lanes),
+            f64::from(blocks) * self.0.spacing,
+        ))
     }
 
     /// Plan with each proof taking `by` times what the prover's benchmark
@@ -851,6 +961,7 @@ impl Prover {
                 && j.retry.is_none_or(|r| r <= now)
                 && !s.running.contains_key(id)
                 && !s.own.contains_key(id)
+                && j.suite == Suite::Bn254
         });
         let due = runnable || (s.speed().is_none() && s.background.is_none() && self.0.batch_due());
         s.wanted(self.0.spacing, due)
@@ -938,6 +1049,7 @@ impl Prover {
         let inner = Arc::new(Inner {
             dir: dir.to_owned(),
             command: "false".into(),
+            bls_command: None,
             program: [0; 32],
             before: Vec::new(),
             spacing: 600.0,
@@ -1048,14 +1160,16 @@ impl Prover {
     /// The hub responded to `id`'s claim: its proof is to be made before
     /// `deadline`, from `release`, of `cycles` (its frozen input's, once it
     /// is). Called on each poll while it is needed: whether the plan makes
-    /// it in time (always, once made or while the prover is not ready), a
-    /// proof running by what it has left, and the others after it
+    /// it in time (always, once made or while the prover is not ready, or
+    /// not on its curve `suite`, which the operator is told once), a proof
+    /// running by what it has left, and the others after it
     /// (`State::held`).
     #[allow(clippy::too_many_arguments)]
     pub fn commit(
         &self,
         id: &[u8; 32],
         program: [u8; 32],
+        suite: Suite,
         deadline: u32,
         release: u32,
         cycles: u64,
@@ -1069,6 +1183,7 @@ impl Prover {
         s.candidates.remove(id);
         let job = s.jobs.entry(*id).or_insert(Job {
             program,
+            suite,
             deadline,
             release,
             cycles,
@@ -1084,7 +1199,11 @@ impl Prover {
         job.frozen = frozen;
         job.proven = proven;
         job.seen = seen;
-        let fits = match proven {
+        let second =
+            !proven && suite == Suite::Bls12_381 && !matches!(s.second.status, Status::Ready(_));
+        let lacks = second.then(|| s.second_lacks()).flatten();
+        let cannot = lacks.filter(|_| s.second.unproven.insert(*id));
+        let fits = match proven || second {
             true => true,
             false => match s.fits_now(self.0.spacing) {
                 // Renting: by who proves now and the machines yet to rent.
@@ -1096,14 +1215,22 @@ impl Prover {
             },
         };
         drop(s);
+        if let Some(why) = cannot {
+            self.alert(&format!(
+                "contract {}: {}. Unless it can before block {deadline} (now {tip}), her \
+                 timeout pays her what she claims",
+                crate::hex_id(id),
+                no_bls(&why)
+            ));
+        }
         self.0.wake.notify_all();
         fits
     }
 
     /// Whether the hub may respond to `id`'s claim, opened under
-    /// `program`, which saves it `stake` sat if proved, and whose proof of
+    /// `program`, on the curve `suite`, which saves it `stake` sat if proved, and whose proof of
     /// `cycles` it would make before `deadline`, from `release`: its
-    /// prover is ready and installs `program`, the claim was seen
+    /// prover of that curve is ready and installs `program`, the claim was seen
     /// on a poll before this one (all the proofs committed to are known
     /// then, and its stake against the others'), and its proof fits with
     /// those committed to and those of larger stakes, none of which it
@@ -1117,6 +1244,7 @@ impl Prover {
         &self,
         id: &[u8; 32],
         program: &[u8; 32],
+        suite: Suite,
         stake: u64,
         cycles: u64,
         deadline: u32,
@@ -1130,6 +1258,7 @@ impl Prover {
         s.candidates.insert(
             *id,
             Candidate {
+                suite,
                 stake,
                 cycles,
                 first,
@@ -1141,14 +1270,36 @@ impl Prover {
         if s.probing() {
             return Admission::Wait;
         }
+        if suite == Suite::Bls12_381 {
+            if let Some(why) = s.second_lacks() {
+                return Admission::Withhold(no_bls(&why));
+            }
+            match s.second.status {
+                Status::Unprobed => return Admission::Wait,
+                Status::Unmeasured(_) => {
+                    return Admission::Withhold(no_bls("it is yet to be benchmarked"))
+                }
+                Status::NotReady(_) | Status::Ready(_) => {}
+            }
+        }
         if let Some(why) = s.unready() {
             return Admission::Withhold(format!("the prover is not ready: {why}"));
         }
         let lanes = s.lanes();
-        let lacking = s.installed.as_ref().is_some_and(|i| !i.contains(program));
-        if lacking || s.uninstalled.contains(program) {
+        let lacking = match suite {
+            Suite::Bn254 => {
+                s.installed.as_ref().is_some_and(|i| !i.contains(program))
+                    || s.uninstalled.contains(program)
+            }
+            Suite::Bls12_381 => !s.second.programs.contains(program),
+        };
+        if lacking {
             let program = hex::encode(program);
-            return Admission::Withhold(format!("its program, {program}, is not installed"));
+            let of = match suite {
+                Suite::Bn254 => "",
+                Suite::Bls12_381 => " in its prover of BLS12-381",
+            };
+            return Admission::Withhold(format!("its program, {program}, is not installed{of}"));
         }
         let own = s.own.contains_key(id);
         if own && s.speed().is_none() {
@@ -1182,6 +1333,7 @@ impl Prover {
                     cycles: o.cycles,
                     elapsed: 0.0,
                     local: s.own.contains_key(other),
+                    suite: o.suite,
                 };
                 (*other, work)
             })
@@ -1194,6 +1346,7 @@ impl Prover {
             cycles,
             elapsed: 0.0,
             local: own,
+            suite,
         };
         with.push((*id, work));
         let spacing = self.0.spacing;
@@ -1210,8 +1363,7 @@ impl Prover {
         if plans.iter().any(|(_, fits)| !fits[id]) {
             let fastest = lanes
                 .iter()
-                .filter(|l| l.local || !own)
-                .map(|l| l.takes(&work))
+                .filter_map(|l| l.takes(&work))
                 .fold(f64::INFINITY, f64::min);
             return Admission::Withhold(format!(
                 "its proof (about {:.0} min) would not be made in time",
@@ -1245,9 +1397,12 @@ impl Prover {
             own,
             jobs,
             candidates,
+            second,
             ..
         } = &mut *s;
-        own.retain(|id, _| jobs.contains_key(id) || candidates.contains_key(id));
+        let seen = |id: &[u8; 32]| jobs.contains_key(id) || candidates.contains_key(id);
+        own.retain(|id, _| seen(id));
+        second.unproven.retain(seen);
         // A running job forgotten is stopped by its slot ([`Inner::stops`]).
         let rent = s.to_rent(self.0.spacing);
         let told = std::mem::replace(&mut s.renting, rent.is_some());
@@ -1264,6 +1419,28 @@ impl State {
     fn speed(&self) -> Option<Speed> {
         match &self.readiness {
             Some(Readiness::Ready(speed)) => Some(speed.scaled(self.scale.unwrap_or(1.0))),
+            _ => None,
+        }
+    }
+
+    /// Its speed on BLS12-381 as planned with, once its second command is
+    /// ready.
+    fn second_speed(&self) -> Option<Speed> {
+        match &self.second.status {
+            Status::Ready(speed) => Some(speed.scaled(self.scale.unwrap_or(1.0))),
+            _ => None,
+        }
+    }
+
+    /// Why nothing is proven on BLS12-381, as far as is known: the second
+    /// command's not being ready, else the first's, without which the hub's
+    /// own prover proves nothing.
+    fn second_lacks(&self) -> Option<String> {
+        match (&self.second.status, &self.readiness) {
+            (Status::NotReady(why), _) => Some(why.clone()),
+            (_, Some(Readiness::NotReady(why))) => Some(format!(
+                "the hub proves on it only while its BN254 prover is ready too: {why}"
+            )),
             _ => None,
         }
     }
@@ -1285,6 +1462,7 @@ impl State {
             .map(|speed| Lane {
                 at: 0.0,
                 speed,
+                bls12_381: self.second_speed(),
                 local: true,
                 slot: Some(LOCAL),
                 retry: None,
@@ -1295,6 +1473,7 @@ impl State {
             lanes.extend((0..pool.machines).map(|_| Lane {
                 at: pool.lead,
                 speed: speed.clone(),
+                bls12_381: None,
                 local: false,
                 slot: None,
                 retry: Some(pool.lead),
@@ -1331,39 +1510,45 @@ impl State {
     /// rented, each free once its job is done or it is up.
     fn present(&self) -> Vec<Lane> {
         let now = Instant::now();
-        let left = |slot: u64, speed: &Speed| {
+        let left = |slot: u64, lane: &Lane| {
             self.running
                 .iter()
                 .filter(|(_, (_, on))| *on == slot)
                 .filter_map(|(id, (since, _))| {
                     let job = self.jobs.get(id)?;
-                    Some((speed.seconds(job.cycles) - since.elapsed().as_secs_f64()).max(0.0))
+                    let seconds = lane.speed_on(job.suite)?.seconds(job.cycles);
+                    Some((seconds - since.elapsed().as_secs_f64()).max(0.0))
                 })
                 .fold(0.0, f64::max)
         };
         let mut lanes = Vec::new();
         if let Some(speed) = self.speed() {
-            lanes.push(Lane {
-                at: left(LOCAL, &speed),
+            let mut own = Lane {
+                at: 0.0,
                 speed,
+                bls12_381: self.second_speed(),
                 local: true,
                 slot: Some(LOCAL),
                 retry: None,
-            });
+            };
+            own.at = left(LOCAL, &own);
+            lanes.push(own);
         }
         if let Some(speed) = self.rented_speed() {
             for (slot, m) in self.machines.iter().filter(|(_, m)| !m.stop) {
-                let at = match m.booting {
-                    Some(up) => up.saturating_duration_since(now).as_secs_f64(),
-                    None => left(*slot, &speed),
-                };
-                lanes.push(Lane {
-                    at,
+                let mut lane = Lane {
+                    at: 0.0,
                     speed: speed.clone(),
+                    bls12_381: None,
                     local: false,
                     slot: Some(*slot),
                     retry: None,
-                });
+                };
+                lane.at = match m.booting {
+                    Some(up) => up.saturating_duration_since(now).as_secs_f64(),
+                    None => left(*slot, &lane),
+                };
+                lanes.push(lane);
             }
         }
         lanes
@@ -1378,6 +1563,7 @@ impl State {
             .map(|_| Lane {
                 at,
                 speed: speed.clone(),
+                bls12_381: None,
                 local: false,
                 slot: None,
                 retry: None,
@@ -1395,7 +1581,10 @@ impl State {
         if let Some(pool) = &self.pool {
             let fits = self.fits_now(spacing)?;
             let jobs = self.committed();
-            let late = jobs.iter().filter(|(id, _)| !fits[id]);
+            // No machine makes a BLS12-381 proof: none to tell of.
+            let late = jobs
+                .iter()
+                .filter(|(id, work)| work.suite == Suite::Bn254 && !fits[id]);
             let (count, first) = late.fold((0, u32::MAX), |(count, first), (_, work)| {
                 (count + 1, first.min(work.deadline))
             });
@@ -1420,6 +1609,10 @@ impl State {
         let alone = [Lane {
             at: 0.0,
             speed: own.clone(),
+            bls12_381: match &self.second.status {
+                Status::Ready(speed) => Some(speed.clone()),
+                _ => None,
+            },
             local: true,
             slot: Some(LOCAL),
             retry: None,
@@ -1458,8 +1651,9 @@ impl State {
         lanes.extend(self.unrented(free, pool.lead));
         let mut fits = plan(&waiting, &lanes, self.tip, spacing);
         for (id, work) in running {
-            let speed = match self.running[&id].1 {
-                LOCAL => self.speed(),
+            let speed = match (self.running[&id].1, work.suite) {
+                (LOCAL, Suite::Bn254) => self.speed(),
+                (LOCAL, Suite::Bls12_381) => self.second_speed(),
                 _ => Some(rented.clone()),
             };
             let by = f64::from((work.deadline + 1).saturating_sub(self.tip)) * spacing;
@@ -1475,7 +1669,8 @@ impl State {
     /// again), and holds that prover until then, as none is set aside for
     /// another ([`Inner::stops`]); the others are planned after
     /// ([`plan`]). One running on a prover that no lane is (let go of, or
-    /// not planned with) is planned as the others, in full.
+    /// not planned with), or on a lane with no speed of its curve, is
+    /// planned as the others, in full.
     fn held(
         &self,
         jobs: &[([u8; 32], Work)],
@@ -1493,7 +1688,11 @@ impl State {
             let lane = on.and_then(|slot| {
                 (0..lanes.len()).find(|i| lanes[*i].local == (slot == LOCAL) && !taken[*i])
             });
-            let Some(i) = lane else {
+            let held = lane.and_then(|i| {
+                let speed = lanes[i].speed_on(work.suite)?;
+                Some((i, speed.seconds(work.cycles), work.seconds(speed)))
+            });
+            let Some((i, full, left)) = held else {
                 let work = Work {
                     elapsed: 0.0,
                     ..*work
@@ -1502,8 +1701,7 @@ impl State {
                 continue;
             };
             taken[i] = true;
-            let full = lanes[i].speed.seconds(work.cycles);
-            let proven = full - work.seconds(&lanes[i].speed);
+            let proven = full - left;
             lanes[i].at = lanes[i].takes_cycles(full) - proven;
             let by = f64::from((work.deadline + 1).saturating_sub(self.tip)) * spacing;
             fits.insert(*id, work.deadline >= self.tip && lanes[i].at <= by);
@@ -1534,6 +1732,7 @@ impl State {
                     cycles: j.cycles,
                     elapsed,
                     local: self.own.contains_key(id),
+                    suite: j.suite,
                 };
                 (*id, work)
             })
@@ -1555,10 +1754,13 @@ impl State {
             .filter(|(id, w)| w.deadline >= self.tip && !self.running.contains_key(id))
             .collect();
         let base = self.present();
+        // A BLS12-381 proof takes the hub's own prover's time, and is no
+        // reason to rent: machines make none.
+        let rentable = |id: &[u8; 32]| self.jobs[id].suite == Suite::Bn254;
         let late = |lanes: &[Lane]| -> Vec<[u8; 32]> {
             let mut late: Vec<_> = plan(&jobs, lanes, self.tip, spacing)
                 .into_iter()
-                .filter(|(_, fits)| !fits)
+                .filter(|(id, fits)| !fits && rentable(id))
                 .map(|(id, _)| id)
                 .collect();
             late.sort();
@@ -1582,7 +1784,7 @@ impl State {
             lanes.extend(self.unrented(now, pool.lead));
             let mut late: Vec<_> = plan(&released, &lanes, self.tip, spacing)
                 .into_iter()
-                .filter(|(_, fits)| !fits)
+                .filter(|(id, fits)| !fits && rentable(id))
                 .map(|(id, _)| id)
                 .collect();
             late.sort();
@@ -1690,16 +1892,36 @@ impl Inner {
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Command::new(&self.command);
-        cmd.stdin(Stdio::null());
-        // Stopped, or the hub gone, the prover leaves nothing proving: it
-        // leads a process group of its own, with the GPU server it starts,
-        // which is killed whole ([`stop`]) and kills itself if the hub ends
-        // (sp1/host).
-        cmd.env("LICASH_SP1_WITH_PARENT", "1");
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        cmd
+        command_of(&self.command)
+    }
+
+    /// What the probe's report `probe` says keeps its prover from being
+    /// ready: its problems, and the programs it lacks of those the hub
+    /// proves with.
+    fn problems(&self, probe: &serde_json::Value) -> Vec<String> {
+        let mut problems: Vec<String> = probe["problems"]
+            .as_array()
+            .map(|p| {
+                p.iter()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !uninstalled(probe, &[self.program]).is_empty() {
+            problems.push(format!(
+                "the program contracts open under, {}, is not installed",
+                hex::encode(self.program)
+            ));
+        }
+        if let Some(chain) = self.chain_program {
+            if !uninstalled(probe, &[chain]).is_empty() {
+                problems.push(format!(
+                    "the chain program its statement verifies, {}, is not installed",
+                    hex::encode(chain)
+                ));
+            }
+        }
+        problems
     }
 
     /// Probe, then benchmark unless measured on this device before. The
@@ -1722,27 +1944,7 @@ impl Inner {
             );
         }
         let probe: serde_json::Value = serde_json::from_slice(&out.stdout)?;
-        let mut problems: Vec<String> = probe["problems"]
-            .as_array()
-            .map(|p| {
-                p.iter()
-                    .filter_map(|p| p.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if !uninstalled(&probe, &[self.program]).is_empty() {
-            problems.push(format!(
-                "the program contracts open under, {program}, is not installed"
-            ));
-        }
-        if let Some(chain) = self.chain_program {
-            if !uninstalled(&probe, &[chain]).is_empty() {
-                problems.push(format!(
-                    "the chain program its statement verifies, {}, is not installed",
-                    hex::encode(chain)
-                ));
-            }
-        }
+        let problems = self.problems(&probe);
         if !problems.is_empty() {
             bail!("{}", problems.join("; "));
         }
@@ -1788,11 +1990,172 @@ impl Inner {
         Speed::from_json(&v).context("its benchmark's report")
     }
 
+    /// Whether other work waits for the hub's one worker, which the second
+    /// command's probe and benchmark yield to: a dispute's proof that can
+    /// run, a batch of the header chain a dispute waits for, a holder's
+    /// setup to test.
+    fn others_wait(&self) -> bool {
+        let now = Instant::now();
+        let due = |retry: Option<Instant>| retry.is_none_or(|r| r <= now);
+        let setup_due = {
+            let s = self.state();
+            if self.next(&s).is_some()
+                || (s.background.is_none() && due(s.chain_retry) && self.batch_due())
+            {
+                return true;
+            }
+            due(s.setup_retry)
+        };
+        setup_due && (self.setups.get()).is_some_and(|setups| !setups.to_test().is_empty())
+    }
+
+    /// The second command's next step to being ready, if one is due and
+    /// nothing else waits: probed, then, with `bench`, benchmarked. Whether
+    /// there is more to do at once.
+    fn second_step(&self, bench: bool) -> bool {
+        let Some(command) = &self.bls_command else {
+            return false;
+        };
+        let status = {
+            let s = self.state();
+            if !s.second.due() {
+                return false;
+            }
+            s.second.status.clone()
+        };
+        if self.others_wait() {
+            return false;
+        }
+        let step = match status {
+            Status::Unmeasured(device) if bench => self.measure_second(command, &device),
+            Status::Unmeasured(_) => return false,
+            _ => self.probe_second(command),
+        };
+        match step {
+            Ok(Some(status)) => {
+                let more = matches!(status, Status::Unmeasured(_));
+                self.set_second(status);
+                more
+            }
+            // Stopped for other work.
+            Ok(None) => true,
+            Err(e) => {
+                self.set_second(Status::NotReady(format!("{e:#}")));
+                false
+            }
+        }
+    }
+
+    /// The second command's probe: none if stopped for other work.
+    fn probe_second(&self, command: &str) -> Result<Option<Status>> {
+        let program = hex::encode(self.program);
+        let mut probe = command_of(command);
+        probe.args(["probe", &program, "--suite", BLS12_381]);
+        let started = Instant::now();
+        let stop = || started.elapsed() >= PROBE_WITHIN || self.others_wait();
+        let out = output_unless(probe, &stop)
+            .with_context(|| format!("no prover: {command} doesn't run"))?;
+        let Some(out) = out else {
+            ensure!(
+                started.elapsed() < PROBE_WITHIN,
+                "{command} probe did not answer in {} s",
+                PROBE_WITHIN.as_secs()
+            );
+            return Ok(None);
+        };
+        ensure!(
+            out.status.success(),
+            "{command} probe --suite {BLS12_381}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let probe: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        ensure!(
+            probe["suite"] == BLS12_381,
+            "{command} probe: its report does not say it answers for {BLS12_381}, as a \
+             prover of a previous release's does not"
+        );
+        let problems = self.problems(&probe);
+        ensure!(problems.is_empty(), "{}", problems.join("; "));
+        self.state().second.programs = installed(&probe);
+        let device = probe["device"].as_str().unwrap_or("cpu");
+        Ok(Some(match self.kept_second(device) {
+            Some(speed) => Status::Ready(speed),
+            None => Status::Unmeasured(device.to_owned()),
+        }))
+    }
+
+    /// The second command benchmarked: none if stopped for other work, to
+    /// be run again whole.
+    fn measure_second(&self, command: &str, device: &str) -> Result<Option<Status>> {
+        std::fs::create_dir_all(&self.dir)?;
+        let log = self.dir.join("bench-bls12-381.log");
+        let _ = std::fs::remove_file(&log);
+        let mut bench = command_of(command);
+        bench
+            .arg("bench")
+            .arg(self.dir.join(BLS_BENCH))
+            .arg(hex::encode(self.program))
+            .args(["--suite", BLS12_381]);
+        tracing::warn!(%device, "benchmarking the hub's prover of BLS12-381: minutes");
+        let done = self
+            .run_here(bench, &log, &|| self.others_wait())
+            .map_err(|e| {
+                anyhow::anyhow!("its benchmark failed ({e:#}): see sp1-proofs/bench-bls12-381.log")
+            })?;
+        if !done {
+            return Ok(None);
+        }
+        let speed = self.kept_second(device);
+        let speed = speed.context("its benchmark's report is not of BLS12-381 on this device")?;
+        Ok(Some(Status::Ready(speed)))
+    }
+
+    /// The second command's kept benchmark, if it is of BLS12-381 on
+    /// `device`.
+    fn kept_second(&self, device: &str) -> Option<Speed> {
+        let bytes = std::fs::read(self.dir.join(BLS_BENCH)).ok()?;
+        let report: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        Speed::from_json(&report).filter(|s| report["suite"] == BLS12_381 && s.device == device)
+    }
+
+    fn set_second(&self, status: Status) {
+        let message = match &status {
+            Status::NotReady(why) => Some(format!(
+                "the hub's prover of BLS12-381 is not ready: BN254 proving continues, and \
+                 claims on BLS12-381 contracts get no response: {why}"
+            )),
+            _ => None,
+        };
+        let mut s = self.state();
+        if let Status::Ready(speed) = &status {
+            tracing::info!(
+                device = %speed.device,
+                segment_cycles = speed.segment_cycles,
+                segment_s = speed.segment,
+                tail_s = speed.tail,
+                "the hub's prover of BLS12-381 is ready"
+            );
+            s.second.told = None;
+        }
+        s.second.retry = message.is_some().then(|| Instant::now() + REPROBE);
+        s.second.status = status;
+        let tell = message.filter(|m| s.second.told.as_ref() != Some(m));
+        if tell.is_some() {
+            s.second.told.clone_from(&tell);
+        }
+        drop(s);
+        if let Some(message) = tell {
+            self.alert(&message);
+        }
+        self.wake.notify_all();
+    }
+
     fn run(self: Arc<Self>) {
         loop {
             match self.ready() {
                 Ok(speed) => {
                     self.set_readiness(Readiness::Ready(speed));
+                    self.second_step(false);
                     self.prove_all(LOCAL, &Exec::Local);
                 }
                 Err(e) => {
@@ -1862,18 +2225,15 @@ impl Inner {
             .collect();
         let placed = schedule(&jobs, &lanes, s.tip, self.spacing);
         let mine = &lanes[me];
-        let in_time = |w: &Work| {
-            let by = f64::from((w.deadline + 1).saturating_sub(s.tip)) * self.spacing;
-            w.seconds(&mine.speed) <= by
-        };
+        let by = |w: &Work| f64::from((w.deadline + 1).saturating_sub(s.tip)) * self.spacing;
         let mut order: Vec<_> = jobs
             .iter()
-            .filter(|(_, w)| mine.local || !w.local)
             .filter_map(|(id, w)| {
+                let takes = mine.takes(w)?;
                 let rank = match placed[id] {
                     Some(lane) if lane == me => 0,
                     None => 1,
-                    Some(_) if in_time(w) => 2,
+                    Some(_) if takes <= by(w) => 2,
                     Some(_) => return None,
                 };
                 Some((rank, w.deadline, *id))
@@ -1908,9 +2268,12 @@ impl Inner {
     /// as the hub runs, or the machine is let go of.
     fn prove_all(&self, slot: u64, exec: &Exec) {
         loop {
-            let (id, program) = {
+            let ((id, program), suite) = {
                 let mut s = self.state();
                 let mut chained = false;
+                // Whether the second command was looked after since the
+                // last wait, and has more to do at once.
+                let (mut tended, mut more) = (false, false);
                 // What the disputes asked of the header chain, and asked
                 // when its batch was last looked for.
                 let demanded = || self.chain.as_ref().map(|chain| chain.demanded());
@@ -1925,7 +2288,7 @@ impl Inner {
                     }
                     if let Some(next) = self.next_for(&s, slot) {
                         s.running.insert(next.0, (Instant::now(), slot));
-                        break next;
+                        break (next, s.jobs[&next.0].suite);
                     }
                     // Nothing to contest: the header chain's batches, once.
                     // The lock is not held while one runs, so the next
@@ -1951,12 +2314,19 @@ impl Inner {
                         }
                         continue;
                     }
+                    if slot == LOCAL && !tended && s.second.due() {
+                        tended = true;
+                        drop(s);
+                        more = self.second_step(true);
+                        s = self.state();
+                        continue;
+                    }
                     // Just looked for, it is looked for again, not waited
                     // for, if a dispute asked for more since: its wake,
                     // before this waits, would be lost. Checked last, as
                     // close to the wait as can be.
-                    let again = chained && demanded() != looked;
-                    chained = false;
+                    let again = (chained && demanded() != looked) || more;
+                    (chained, tended, more) = (false, false, false);
                     if !again {
                         s = self
                             .wake
@@ -1966,7 +2336,7 @@ impl Inner {
                     }
                 }
             };
-            let ran = self.prove(&id, &program, slot, exec);
+            let ran = self.prove(&id, &program, suite, slot, exec);
             let mut s = self.state();
             s.running.remove(&id);
             if let Some(m) = s.machines.get_mut(&slot) {
@@ -2037,11 +2407,12 @@ impl Inner {
             .create(true)
             .append(true)
             .open(log)?;
+        let program = command.get_program().to_string_lossy().into_owned();
         let mut child = command
             .stdout(log.try_clone()?)
             .stderr(log)
             .spawn()
-            .with_context(|| format!("run {}", self.command))?;
+            .with_context(|| format!("run {program}"))?;
         loop {
             if let Some(status) = child.try_wait()? {
                 ensure!(status.success(), "{status}");
@@ -2262,8 +2633,17 @@ impl Inner {
         }
     }
 
-    /// Prove `id`'s frozen input with `program` on `slot`.
-    fn prove(&self, id: &[u8; 32], program: &[u8; 32], slot: u64, exec: &Exec) -> Ran {
+    /// Prove `id`'s frozen input with `program` on `slot`, on the curve
+    /// `suite`: a BLS12-381 one here alone, by the second command (no
+    /// machine rented is planned one).
+    fn prove(
+        &self,
+        id: &[u8; 32],
+        program: &[u8; 32],
+        suite: Suite,
+        slot: u64,
+        exec: &Exec,
+    ) -> Ran {
         let dir = self.dir.join(crate::hex_id(id));
         let started = Instant::now();
         tracing::warn!(id = %crate::hex_id(id), slot, "proving the hub's statement");
@@ -2272,7 +2652,12 @@ impl Inner {
         let chain = dir.join("chain.receipt");
         let ran = match exec {
             Exec::Local => (|| -> Result<bool> {
-                let mut command = self.command();
+                let mut command = match suite {
+                    Suite::Bn254 => self.command(),
+                    Suite::Bls12_381 => {
+                        command_of((self.bls_command.as_deref()).context("no prover of BLS12-381")?)
+                    }
+                };
                 command
                     .arg("hp-prove")
                     .arg(dir.join("input.bin"))
@@ -2291,6 +2676,9 @@ impl Inner {
                 }
                 if chain.exists() {
                     command.arg("--assume").arg(&chain);
+                }
+                if suite == Suite::Bls12_381 {
+                    command.args(["--suite", BLS12_381]);
                 }
                 if !self.run_here(command, &dir.join("prover.log"), &stop)? {
                     return Ok(false);
@@ -2345,6 +2733,52 @@ impl Inner {
     }
 }
 
+/// A run of the prover `command`.
+fn command_of(command: &str) -> Command {
+    let mut cmd = Command::new(command);
+    cmd.stdin(Stdio::null());
+    // Stopped, or the hub gone, the prover leaves nothing proving: it
+    // leads a process group of its own, with the GPU server it starts,
+    // which is killed whole ([`stop_child`]) and kills itself if the hub
+    // ends (sp1/host).
+    cmd.env("LICASH_SP1_WITH_PARENT", "1");
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    cmd
+}
+
+/// What `command` says, unless `stop` says so first: then it is stopped.
+fn output_unless(mut command: Command, stop: &dyn Fn() -> bool) -> std::io::Result<Option<Output>> {
+    fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut read = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut read);
+            }
+            read
+        })
+    }
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (stdout, stderr) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(Output {
+                status,
+                stdout: stdout.join().unwrap_or_default(),
+                stderr: stderr.join().unwrap_or_default(),
+            }));
+        }
+        if stop() {
+            stop_child(&mut child);
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// The most headers the batch input at `path` holds: 80 bytes each.
 fn headers_in(path: &Path) -> u32 {
     let len = std::fs::metadata(path).map_or(0, |m| m.len());
@@ -2376,6 +2810,7 @@ pub(super) mod tests {
             cycles: seconds as u64,
             elapsed: 0.0,
             local: false,
+            suite: Suite::Bn254,
         }
     }
 
@@ -2389,6 +2824,7 @@ pub(super) mod tests {
                 segment: 1.0 / MARGIN,
                 tail: 0.0,
             },
+            bls12_381: None,
             local,
             slot: None,
             retry: None,
@@ -2462,7 +2898,10 @@ pub(super) mod tests {
         assert!(plan(&jobs, &[lane(0.0, false)], 100, 600.0)[&[2; 32]]);
         // The hub's own prover is planned as it proves.
         assert!(plan(&jobs, &[retrying(0.0), lane(0.0, true)], 100, 600.0)[&[2; 32]]);
-        assert_eq!(makespan(&[1_000], &[retrying(0.0)]), 2_930.0);
+        assert_eq!(
+            makespan(&[(Suite::Bn254, 1_000)], &[retrying(0.0)]),
+            2_930.0
+        );
         // Within 150 s of its deadline, one fitting but for the failure's
         // wait and looks is not committed to: from tip 100, due by 3,600 s.
         let close = [([3; 32], work(105, 100, 1_340.0))];
@@ -2513,9 +2952,10 @@ pub(super) mod tests {
     fn the_makespan_spreads_proofs_over_the_provers() {
         let lanes = [lane(0.0, true), lane(100.0, false)];
         // 1,000 on one, 600 + 400 from 100 on the other.
-        let span = makespan(&[1_000, 600, 400], &lanes);
+        let proofs = [1_000, 600, 400].map(|c| (Suite::Bn254, c));
+        let span = makespan(&proofs, &lanes);
         assert!((span - 1_100.0).abs() < 1e-6, "{span}");
-        let span = makespan(&[1_000, 600, 400], &one());
+        let span = makespan(&proofs, &one());
         assert!((span - 2_000.0).abs() < 1e-6, "{span}");
     }
 
@@ -2665,39 +3105,141 @@ pub(super) mod tests {
         let p = ready(dir.path(), speed);
         // Not before a poll saw it.
         assert_eq!(
-            p.admit(&[1; 32], &[0; 32], 10, 2_000_000, 110, 100, 100),
+            p.admit(
+                &[1; 32],
+                &[0; 32],
+                Suite::Bn254,
+                10,
+                2_000_000,
+                110,
+                100,
+                100
+            ),
             Admission::Wait
         );
         p.polled();
         assert_eq!(
-            p.admit(&[1; 32], &[0; 32], 10, 2_000_000, 110, 100, 100),
+            p.admit(
+                &[1; 32],
+                &[0; 32],
+                Suite::Bn254,
+                10,
+                2_000_000,
+                110,
+                100,
+                100
+            ),
             Admission::Admit
         );
-        p.commit(&[1; 32], [0; 32], 110, 100, 2_000_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [0; 32],
+            Suite::Bn254,
+            110,
+            100,
+            2_000_000,
+            true,
+            false,
+            100,
+        );
         // Two more claims, one of a larger stake: room for one of them.
-        let _ = p.admit(&[2; 32], &[0; 32], 5, 2_000_000, 110, 100, 100);
-        let _ = p.admit(&[3; 32], &[0; 32], 50, 2_000_000, 110, 100, 100);
+        let _ = p.admit(
+            &[2; 32],
+            &[0; 32],
+            Suite::Bn254,
+            5,
+            2_000_000,
+            110,
+            100,
+            100,
+        );
+        let _ = p.admit(
+            &[3; 32],
+            &[0; 32],
+            Suite::Bn254,
+            50,
+            2_000_000,
+            110,
+            100,
+            100,
+        );
         p.polled();
-        let small = p.admit(&[2; 32], &[0; 32], 5, 2_000_000, 110, 100, 100);
+        let small = p.admit(
+            &[2; 32],
+            &[0; 32],
+            Suite::Bn254,
+            5,
+            2_000_000,
+            110,
+            100,
+            100,
+        );
         assert!(
             matches!(&small, Admission::Withhold(w) if w.contains("larger stake")),
             "{small:?}"
         );
         assert_eq!(
-            p.admit(&[3; 32], &[0; 32], 50, 2_000_000, 110, 100, 100),
+            p.admit(
+                &[3; 32],
+                &[0; 32],
+                Suite::Bn254,
+                50,
+                2_000_000,
+                110,
+                100,
+                100
+            ),
             Admission::Admit
         );
-        p.commit(&[3; 32], [0; 32], 110, 100, 2_000_000, false, false, 100);
+        p.commit(
+            &[3; 32],
+            [0; 32],
+            Suite::Bn254,
+            110,
+            100,
+            2_000_000,
+            false,
+            false,
+            100,
+        );
         // Seen later, it would not be in time now.
-        let late = p.admit(&[2; 32], &[0; 32], 5, 2_000_000, 111, 101, 100);
+        let late = p.admit(
+            &[2; 32],
+            &[0; 32],
+            Suite::Bn254,
+            5,
+            2_000_000,
+            111,
+            101,
+            100,
+        );
         assert!(
             matches!(&late, Admission::Withhold(w) if w.contains("in time")),
             "{late:?}"
         );
         // A proof made frees its room.
-        p.commit(&[1; 32], [0; 32], 110, 100, 2_000_000, true, true, 100);
+        p.commit(
+            &[1; 32],
+            [0; 32],
+            Suite::Bn254,
+            110,
+            100,
+            2_000_000,
+            true,
+            true,
+            100,
+        );
         assert_eq!(
-            p.admit(&[2; 32], &[0; 32], 5, 2_000_000, 111, 101, 100),
+            p.admit(
+                &[2; 32],
+                &[0; 32],
+                Suite::Bn254,
+                5,
+                2_000_000,
+                111,
+                101,
+                100
+            ),
             Admission::Admit
         );
     }
@@ -2719,29 +3261,55 @@ pub(super) mod tests {
         let told: Arc<Mutex<Vec<String>>> = Arc::default();
         let kept = told.clone();
         p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
-        assert_eq!(p.room(&[2_000_000], 11), Ok((2_600.0, 6_600.0)));
+        assert_eq!(
+            p.room((Suite::Bn254, 2_000_000), &[], 11),
+            Ok((2_600.0, 6_600.0))
+        );
         p.scale(0.5);
         // Set once.
         p.scale(4.0);
-        assert_eq!(p.room(&[2_000_000], 11), Ok((1_300.0, 6_600.0)));
+        assert_eq!(
+            p.room((Suite::Bn254, 2_000_000), &[], 11),
+            Ok((1_300.0, 6_600.0))
+        );
         let claims = [[1; 32], [2; 32], [3; 32]];
         for id in &claims {
-            let _ = p.admit(id, &[0; 32], 10, 2_000_000, 110, 100, 100);
+            let _ = p.admit(id, &[0; 32], Suite::Bn254, 10, 2_000_000, 110, 100, 100);
         }
         p.polled();
         for id in &claims {
             assert_eq!(
-                p.admit(id, &[0; 32], 10, 2_000_000, 110, 100, 100),
+                p.admit(id, &[0; 32], Suite::Bn254, 10, 2_000_000, 110, 100, 100),
                 Admission::Admit
             );
         }
         // Two of them alone need none of those machines.
         for id in &claims[..2] {
-            assert!(p.commit(id, [0; 32], 110, 100, 2_000_000, true, false, 100));
+            assert!(p.commit(
+                id,
+                [0; 32],
+                Suite::Bn254,
+                110,
+                100,
+                2_000_000,
+                true,
+                false,
+                100
+            ));
         }
         p.polled();
         assert!(told.lock().unwrap().is_empty());
-        assert!(p.commit(&claims[2], [0; 32], 110, 100, 2_000_000, true, false, 100));
+        assert!(p.commit(
+            &claims[2],
+            [0; 32],
+            Suite::Bn254,
+            110,
+            100,
+            2_000_000,
+            true,
+            false,
+            100
+        ));
         p.polled();
         p.polled();
         {
@@ -2756,20 +3324,43 @@ pub(super) mod tests {
             assert!(told[0].contains("due by block 110"), "{}", told[0]);
         }
         // Told again once it needs them anew.
-        p.commit(&claims[0], [0; 32], 110, 100, 2_000_000, true, true, 100);
+        p.commit(
+            &claims[0],
+            [0; 32],
+            Suite::Bn254,
+            110,
+            100,
+            2_000_000,
+            true,
+            true,
+            100,
+        );
         p.polled();
         assert_eq!(told.lock().unwrap().len(), 1);
-        p.commit(&[4; 32], [0; 32], 110, 100, 2_000_000, true, false, 100);
+        p.commit(
+            &[4; 32],
+            [0; 32],
+            Suite::Bn254,
+            110,
+            100,
+            2_000_000,
+            true,
+            false,
+            100,
+        );
         p.polled();
         assert_eq!(told.lock().unwrap().len(), 2);
         // More than even those machines make is withheld as ever.
         for id in [[5; 32], [6; 32], [7; 32]] {
-            let _ = p.admit(&id, &[0; 32], 10, 2_000_000, 110, 100, 100);
+            let _ = p.admit(&id, &[0; 32], Suite::Bn254, 10, 2_000_000, 110, 100, 100);
         }
         p.polled();
         let admitted = [[5; 32], [6; 32], [7; 32]]
             .iter()
-            .filter(|id| p.admit(id, &[0; 32], 10, 2_000_000, 110, 100, 100) == Admission::Admit)
+            .filter(|id| {
+                p.admit(id, &[0; 32], Suite::Bn254, 10, 2_000_000, 110, 100, 100)
+                    == Admission::Admit
+            })
             .count();
         assert_eq!(admitted, 2);
     }
@@ -2796,7 +3387,16 @@ pub(super) mod tests {
         let found = [3u8, 7, 1, 8, 5, 2, 6, 4];
         let admit = |i: u8| {
             let stake = 10 * u64::from(i);
-            p.admit(&[i; 32], &[0; 32], stake, 2_000_000, deadline(i), 100, 100)
+            p.admit(
+                &[i; 32],
+                &[0; 32],
+                Suite::Bn254,
+                stake,
+                2_000_000,
+                deadline(i),
+                100,
+                100,
+            )
         };
         for i in found {
             assert_eq!(admit(i), Admission::Wait);
@@ -2809,6 +3409,7 @@ pub(super) mod tests {
                     p.commit(
                         &[i; 32],
                         [0; 32],
+                        Suite::Bn254,
                         deadline(i),
                         100,
                         2_000_000,
@@ -2836,6 +3437,7 @@ pub(super) mod tests {
             p.commit(
                 &id,
                 [0; 32],
+                Suite::Bn254,
                 deadline(id[0]),
                 100,
                 2_000_000,
@@ -2862,10 +3464,30 @@ pub(super) mod tests {
         };
         let p = ready(dir.path(), speed);
         // 5,200 s, due by 12,600 s: just started.
-        assert!(p.commit(&[1; 32], [0; 32], 120, 100, 4_000_000, true, false, 100));
+        assert!(p.commit(
+            &[1; 32],
+            [0; 32],
+            Suite::Bn254,
+            120,
+            100,
+            4_000_000,
+            true,
+            false,
+            100
+        ));
         p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
-        let admit =
-            |id: u8, deadline| p.admit(&[id; 32], &[0; 32], 10, 2_000_000, deadline, 100, 100);
+        let admit = |id: u8, deadline| {
+            p.admit(
+                &[id; 32],
+                &[0; 32],
+                Suite::Bn254,
+                10,
+                2_000_000,
+                deadline,
+                100,
+                100,
+            )
+        };
         assert_eq!(admit(2, 107), Admission::Wait);
         p.polled();
         // 2,600 s, due by 4,800 s: in time made first, not from 5,200 s.
@@ -2895,15 +3517,49 @@ pub(super) mod tests {
         };
         let p = ready(dir.path(), speed);
         // 5,200 s, due by 6,000 s, running; 2,600 s, due by 4,800 s.
-        let running = || p.commit(&[1; 32], [0; 32], 109, 100, 4_000_000, true, false, 100);
-        let sooner = || p.commit(&[2; 32], [0; 32], 107, 100, 2_000_000, true, false, 100);
+        let running = || {
+            p.commit(
+                &[1; 32],
+                [0; 32],
+                Suite::Bn254,
+                109,
+                100,
+                4_000_000,
+                true,
+                false,
+                100,
+            )
+        };
+        let sooner = || {
+            p.commit(
+                &[2; 32],
+                [0; 32],
+                Suite::Bn254,
+                107,
+                100,
+                2_000_000,
+                true,
+                false,
+                100,
+            )
+        };
         assert!(running());
         p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
         // The one running ends by 5,200 s, the other by 7,800 s.
         assert_eq!((sooner(), running()), (false, true));
         // The one running made, the other is in time again.
         p.0.state().running.remove(&[1; 32]);
-        p.commit(&[1; 32], [0; 32], 109, 100, 4_000_000, true, true, 100);
+        p.commit(
+            &[1; 32],
+            [0; 32],
+            Suite::Bn254,
+            109,
+            100,
+            4_000_000,
+            true,
+            true,
+            100,
+        );
         assert!(sooner());
     }
 
@@ -2921,13 +3577,44 @@ pub(super) mod tests {
         };
         let p = ready(dir.path(), speed);
         // 2,600 s, due by 12,600 s: just started.
-        p.commit(&[1; 32], [0; 32], 120, 100, 2_000_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [0; 32],
+            Suite::Bn254,
+            120,
+            100,
+            2_000_000,
+            true,
+            false,
+            100,
+        );
         p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
         // 5,200 s, due by 5,400 s: late after it, at 7,800 s.
-        assert!(!p.commit(&[2; 32], [0; 32], 108, 100, 4_000_000, true, false, 100));
+        assert!(!p.commit(
+            &[2; 32],
+            [0; 32],
+            Suite::Bn254,
+            108,
+            100,
+            4_000_000,
+            true,
+            false,
+            100
+        ));
         // 2,600 s from block 105 (3,000 s), due by 6,000 s: in time at 5,600
         // s were the late one not made, not after it.
-        let admit = || p.admit(&[3; 32], &[0; 32], 10, 2_000_000, 109, 105, 100);
+        let admit = || {
+            p.admit(
+                &[3; 32],
+                &[0; 32],
+                Suite::Bn254,
+                10,
+                2_000_000,
+                109,
+                105,
+                100,
+            )
+        };
         assert_eq!(admit(), Admission::Wait);
         p.polled();
         let after = admit();
@@ -2938,9 +3625,39 @@ pub(super) mod tests {
         // The first made, four blocks on: the claim's proof can't start
         // yet, and the prover tries the late one.
         p.0.state().running.remove(&[1; 32]);
-        p.commit(&[1; 32], [0; 32], 120, 100, 2_000_000, true, true, 104);
-        p.commit(&[3; 32], [0; 32], 109, 105, 2_000_000, false, false, 104);
-        assert!(!p.commit(&[2; 32], [0; 32], 108, 100, 4_000_000, true, false, 104));
+        p.commit(
+            &[1; 32],
+            [0; 32],
+            Suite::Bn254,
+            120,
+            100,
+            2_000_000,
+            true,
+            true,
+            104,
+        );
+        p.commit(
+            &[3; 32],
+            [0; 32],
+            Suite::Bn254,
+            109,
+            105,
+            2_000_000,
+            false,
+            false,
+            104,
+        );
+        assert!(!p.commit(
+            &[2; 32],
+            [0; 32],
+            Suite::Bn254,
+            108,
+            100,
+            4_000_000,
+            true,
+            false,
+            104
+        ));
         let next = p.0.next(&p.0.state()).map(|(id, _)| id);
         assert_eq!(next, Some([2; 32]));
     }
@@ -2963,10 +3680,30 @@ pub(super) mod tests {
         p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
         p.scale(0.5);
         // 2,600 s as scaled, 5,200 s as benchmarked, due by 6,000 s.
-        p.commit(&[1; 32], [0; 32], 109, 100, 4_000_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [0; 32],
+            Suite::Bn254,
+            109,
+            100,
+            4_000_000,
+            true,
+            false,
+            100,
+        );
         p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
         // 1,300 s or 2,600 s after it, due by 4,800 s.
-        assert!(p.commit(&[2; 32], [0; 32], 107, 100, 2_000_000, true, false, 100));
+        assert!(p.commit(
+            &[2; 32],
+            [0; 32],
+            Suite::Bn254,
+            107,
+            100,
+            2_000_000,
+            true,
+            false,
+            100
+        ));
         p.polled();
         let told = told.lock().unwrap();
         assert_eq!(told.len(), 1, "{told:?}");
@@ -2993,15 +3730,45 @@ pub(super) mod tests {
         p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
         p.scale(2.0);
         // 2,600 s as scaled, 1,300 s as benchmarked: just started.
-        p.commit(&[1; 32], [0; 32], 130, 100, 1_000_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [0; 32],
+            Suite::Bn254,
+            130,
+            100,
+            1_000_000,
+            true,
+            false,
+            100,
+        );
         p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
         // 7,800 s or 3,900 s, due by 5,400 s: late after it as scaled, at
         // 10,400 s, in time as benchmarked, at 5,200 s.
-        assert!(!p.commit(&[2; 32], [0; 32], 108, 100, 3_000_000, true, false, 100));
+        assert!(!p.commit(
+            &[2; 32],
+            [0; 32],
+            Suite::Bn254,
+            108,
+            100,
+            3_000_000,
+            true,
+            false,
+            100
+        ));
         // 2,600 s or 1,300 s, due by 6,000 s: in time as scaled, at 5,200 s
         // with the one before left out, late as benchmarked, at 6,500 s
         // after it.
-        assert!(p.commit(&[3; 32], [0; 32], 109, 100, 1_000_000, true, false, 100));
+        assert!(p.commit(
+            &[3; 32],
+            [0; 32],
+            Suite::Bn254,
+            109,
+            100,
+            1_000_000,
+            true,
+            false,
+            100
+        ));
         p.polled();
         let told = told.lock().unwrap();
         assert!(told.is_empty(), "{told:?}");
@@ -3039,7 +3806,7 @@ pub(super) mod tests {
         );
         p.0.state().readiness = Some(Readiness::NotReady("no GPU".into()));
         p.polled();
-        let e = p.admit(&[1; 32], &[0; 32], 1, 1, 110, 100, 100);
+        let e = p.admit(&[1; 32], &[0; 32], Suite::Bn254, 1, 1, 110, 100, 100);
         assert!(
             matches!(&e, Admission::Withhold(w) if w.contains("no GPU")),
             "{e:?}"
@@ -3056,7 +3823,17 @@ pub(super) mod tests {
             tail: 1.0,
         };
         let p = ready(dir.path(), speed);
-        p.commit(&[1; 32], [0; 32], 110, 100, 1, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [0; 32],
+            Suite::Bn254,
+            110,
+            100,
+            1,
+            true,
+            false,
+            100,
+        );
         p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
         for _ in 0..FORGET_POLLS {
             p.polled();
@@ -3147,7 +3924,12 @@ pub(super) mod tests {
         script: &str,
         chain: Option<Arc<HubChain>>,
     ) -> Prover {
-        let path = dir.join("prover.sh");
+        start_fake(dir, stand_in(dir, "prover.sh", script), None, chain)
+    }
+
+    /// A stand-in prover `name` in `dir`, of `script`'s: its path.
+    fn stand_in(dir: &Path, name: &str, script: &str) -> String {
+        let path = dir.join(name);
         // Written by another process: a fork by another test meanwhile
         // would keep this one's handle open for writing, and the script
         // not run ("Text file busy").
@@ -3161,9 +3943,19 @@ pub(super) mod tests {
         let body = format!("#!/bin/sh\nset -e\n{script}");
         std::io::Write::write_all(&mut writer.stdin.take().unwrap(), body.as_bytes()).unwrap();
         assert!(writer.wait().unwrap().success());
+        path.display().to_string()
+    }
+
+    fn start_fake(
+        dir: &Path,
+        command: String,
+        bls_command: Option<String>,
+        chain: Option<Arc<HubChain>>,
+    ) -> Prover {
         Prover::start_with(
             dir,
-            path.display().to_string(),
+            command,
+            bls_command,
             [7; 32],
             &[],
             600.0,
@@ -3254,11 +4046,31 @@ esac
             ("cuda", 1_000_000)
         );
         // Committed to, not frozen: not proved.
-        assert!(p.commit(&[1; 32], [7; 32], 110, 100, 1_000, false, false, 100));
+        assert!(p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            1_000,
+            false,
+            false,
+            100
+        ));
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(p.proof(&[1; 32], &[7; 32]).unwrap(), None);
         p.freeze(&[1; 32], b"input", None).unwrap();
-        p.commit(&[1; 32], [7; 32], 110, 100, 1_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            1_000,
+            true,
+            false,
+            100,
+        );
         until("proved", || p.dir(&[1; 32]).join("proof.json").exists());
         until("its seal", || {
             p.proof(&[1; 32], &[7; 32]).unwrap() == Some(vec![10, 11])
@@ -3321,13 +4133,33 @@ esac
         // 5,200 s as planned, due by 12,600 s.
         p.freeze(&[1; 32], b"input", None).unwrap();
         std::fs::write(first.join("hold"), b"").unwrap();
-        p.commit(&[1; 32], [7; 32], 120, 100, 4_000_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            120,
+            100,
+            4_000_000,
+            true,
+            false,
+            100,
+        );
         until("the first proving", || {
             proving() == [first.display().to_string()]
         });
         // 2,600 s, due by 4,800 s: in time only if made now.
         p.freeze(&[2; 32], b"input", None).unwrap();
-        p.commit(&[2; 32], [7; 32], 107, 100, 2_000_000, true, false, 100);
+        p.commit(
+            &[2; 32],
+            [7; 32],
+            Suite::Bn254,
+            107,
+            100,
+            2_000_000,
+            true,
+            false,
+            100,
+        );
         // Longer than the prover takes to look at what to stop.
         std::thread::sleep(Duration::from_millis(2_500));
         assert_eq!(proving(), [first.display().to_string()]);
@@ -3440,7 +4272,17 @@ esac
         assert!(chain.receipt_through(1).is_none());
         // a dispute whose input is frozen: it runs first
         p.freeze(&[1; 32], b"input", None).unwrap();
-        p.commit(&[1; 32], [7; 32], 110, 100, 1_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            1_000,
+            true,
+            false,
+            100,
+        );
         until("the dispute proved", || {
             p.dir(&[1; 32]).join("proof.json").exists()
         });
@@ -3476,7 +4318,17 @@ esac
         let calls = || std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default();
         until("the batch under way", || calls().contains("chain-prove"));
         p.freeze(&[1; 32], b"input", None).unwrap();
-        p.commit(&[1; 32], [7; 32], 110, 100, 1_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            1_000,
+            true,
+            false,
+            100,
+        );
         until("the dispute proved", || {
             p.dir(&[1; 32]).join("proof.json").exists()
         });
@@ -3583,7 +4435,17 @@ esac"#;
         });
         assert!(lockable(&p, Duration::from_secs(3)), "held after the batch");
         p.freeze(&[1; 32], b"input", None).unwrap();
-        p.commit(&[1; 32], [7; 32], 110, 100, 1_000_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            1_000_000,
+            true,
+            false,
+            100,
+        );
         until("the statement proven there", || {
             p.proof(&[1; 32], &[7; 32]).unwrap() == Some(vec![10, 11])
         });
@@ -3666,7 +4528,9 @@ esac"#;
         };
         let p = Prover::ready_at(dir.path(), speed);
         p.0.state().uninstalled = vec![[8; 32]];
-        let admit = |id: u8, program: [u8; 32]| p.admit(&[id; 32], &program, 1, 1_000, 900, 10, 0);
+        let admit = |id: u8, program: [u8; 32]| {
+            p.admit(&[id; 32], &program, Suite::Bn254, 1, 1_000, 900, 10, 0)
+        };
         let Admission::Withhold(why) = admit(1, [8; 32]) else {
             panic!("admitted")
         };
@@ -3691,7 +4555,9 @@ esac"#;
         };
         let p = Prover::ready_at(dir.path(), speed);
         p.0.state().installed = Some(installed(&probe));
-        let admit = |id: u8, program: [u8; 32]| p.admit(&[id; 32], &program, 1, 1_000, 900, 10, 0);
+        let admit = |id: u8, program: [u8; 32]| {
+            p.admit(&[id; 32], &program, Suite::Bn254, 1, 1_000, 900, 10, 0)
+        };
         let Admission::Withhold(why) = admit(1, [6; 32]) else {
             panic!("admitted")
         };
@@ -3721,7 +4587,7 @@ esac"#;
         p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
         assert!(told.lock().unwrap()[0].contains("responds to no contested claim"));
         p.polled();
-        let e = p.admit(&[1; 32], &[0; 32], 1, 1, 110, 100, 100);
+        let e = p.admit(&[1; 32], &[0; 32], Suite::Bn254, 1, 1, 110, 100, 100);
         assert!(
             matches!(&e, Admission::Withhold(w) if w.contains("memory")),
             "{e:?}"
@@ -3753,7 +4619,16 @@ esac"#;
         p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
         until("probed", || readiness(&p).is_some());
         p.polled();
-        let e = p.admit(&[1; 32], &[7; 32], 1, 1_000_000, 110, 100, 100);
+        let e = p.admit(
+            &[1; 32],
+            &[7; 32],
+            Suite::Bn254,
+            1,
+            1_000_000,
+            110,
+            100,
+            100,
+        );
         assert!(
             matches!(&e, Admission::Withhold(w) if w.contains("benchmarked")),
             "{e:?}"
@@ -3770,12 +4645,31 @@ esac"#;
         }));
         p.polled();
         assert_eq!(
-            p.admit(&[1; 32], &[7; 32], 1, 1_000_000, 110, 100, 100),
+            p.admit(
+                &[1; 32],
+                &[7; 32],
+                Suite::Bn254,
+                1,
+                1_000_000,
+                110,
+                100,
+                100
+            ),
             Admission::Admit
         );
         assert_eq!(p.wanted(), Want::default());
         p.freeze(&[1; 32], b"input", None).unwrap();
-        p.commit(&[1; 32], [7; 32], 110, 100, 1_000_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            1_000_000,
+            true,
+            false,
+            100,
+        );
         assert_eq!(
             p.wanted(),
             Want {
@@ -3843,7 +4737,17 @@ esac"#;
         p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
         until("probed", || readiness(&p).is_some());
         p.freeze(&[1; 32], b"input", None).unwrap();
-        p.commit(&[1; 32], [7; 32], 110, 100, 1_000_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            1_000_000,
+            true,
+            false,
+            100,
+        );
         let slot = p.renting(Instant::now());
         let machine = dir.path().join("machine");
         std::fs::create_dir_all(&machine).unwrap();
@@ -3908,21 +4812,71 @@ esac"#;
         p.rent_with(pool(600.0), Arc::new(|_| {})).unwrap();
         // Due in 6,600 s, from block 105 (3,000 s): a machine rented later
         // still makes it, so none yet.
-        p.commit(&[1; 32], [7; 32], 110, 105, 10_000_000, false, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            105,
+            10_000_000,
+            false,
+            false,
+            100,
+        );
         assert_eq!(p.wanted().rent, 0);
         // From now, but its input not frozen (waiting for the header
         // chain, or unprovable): it can't start, so none yet either.
-        p.commit(&[1; 32], [7; 32], 110, 100, 10_000_000, false, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            10_000_000,
+            false,
+            false,
+            100,
+        );
         assert_eq!(p.wanted().rent, 0);
         // It can start: rented now, as waiting saves nothing.
-        p.commit(&[1; 32], [7; 32], 110, 100, 10_000_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            10_000_000,
+            true,
+            false,
+            100,
+        );
         assert_eq!(p.wanted().rent, 1);
         // Machines up only after 3,000 s: a proof due in 4,200 s is late
         // by one rented anew, in time by one up in a minute.
         p.0.state().pool = Some(pool(3000.0));
-        assert!(!p.commit(&[2; 32], [7; 32], 106, 100, 10_000_000, false, false, 100));
+        assert!(!p.commit(
+            &[2; 32],
+            [7; 32],
+            Suite::Bn254,
+            106,
+            100,
+            10_000_000,
+            false,
+            false,
+            100
+        ));
         p.renting(Instant::now() + Duration::from_secs(60));
-        assert!(p.commit(&[2; 32], [7; 32], 106, 100, 10_000_000, false, false, 100));
+        assert!(p.commit(
+            &[2; 32],
+            [7; 32],
+            Suite::Bn254,
+            106,
+            100,
+            10_000_000,
+            false,
+            false,
+            100
+        ));
     }
 
     /// The hub responds to a claim on machines it rents only with time for
@@ -3955,8 +4909,18 @@ esac"#;
             why: String::new(),
         };
         p.rent_with(pool, Arc::new(|_| {})).unwrap();
-        let admit =
-            |id: u8, deadline| p.admit(&[id; 32], &[7; 32], 10, 10_000_000, deadline, 100, 100);
+        let admit = |id: u8, deadline| {
+            p.admit(
+                &[id; 32],
+                &[7; 32],
+                Suite::Bn254,
+                10,
+                10_000_000,
+                deadline,
+                100,
+                100,
+            )
+        };
         assert_eq!(admit(1, 104), Admission::Wait);
         assert_eq!(admit(2, 109), Admission::Wait);
         p.polled();
@@ -4003,11 +4967,30 @@ esac"#;
         // s left, then as failing, and 1,950 s again, 3,830 s in all.
         let slot = p.renting(Instant::now());
         p.0.state().machines.get_mut(&slot).unwrap().booting = None;
-        p.commit(&[1; 32], [7; 32], 130, 100, 10_000_000, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            130,
+            100,
+            10_000_000,
+            true,
+            false,
+            100,
+        );
         let since = Instant::now() - Duration::from_secs(1_000);
         p.0.state().running.insert([1; 32], (since, slot));
         let admit = |id: u8, stake, deadline| {
-            p.admit(&[id; 32], &[7; 32], stake, 10_000_000, deadline, 100, 100)
+            p.admit(
+                &[id; 32],
+                &[7; 32],
+                Suite::Bn254,
+                stake,
+                10_000_000,
+                deadline,
+                100,
+                100,
+            )
         };
         assert_eq!(admit(2, 10, 113), Admission::Wait);
         p.polled();
@@ -4095,8 +5078,28 @@ esac"#;
         assert_eq!(p.wanted().release, Some(slot));
         // Not while the plan needs it: two proofs of 1,170 s here (1,755
         // s on a machine) due in 1,800 s, one rented anew up too late.
-        p.commit(&[1; 32], [7; 32], 102, 100, 9_000_000, false, false, 100);
-        p.commit(&[2; 32], [7; 32], 102, 100, 9_000_000, false, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            102,
+            100,
+            9_000_000,
+            false,
+            false,
+            100,
+        );
+        p.commit(
+            &[2; 32],
+            [7; 32],
+            Suite::Bn254,
+            102,
+            100,
+            9_000_000,
+            false,
+            false,
+            100,
+        );
         assert_eq!(p.wanted().release, None);
     }
 
@@ -4123,9 +5126,569 @@ esac
             matches!(readiness(&p), Some(Readiness::Ready(_)))
         });
         p.freeze(&[1; 32], b"input", None).unwrap();
-        p.commit(&[1; 32], [7; 32], 110, 100, 1, true, false, 100);
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            1,
+            true,
+            false,
+            100,
+        );
         until("alerted", || !told.lock().unwrap().is_empty());
         assert!(told.lock().unwrap()[0].contains("the prover failed"));
         assert_eq!(p.proof(&[1; 32], &[7; 32]).unwrap(), None);
+    }
+
+    const BN254_SCRIPT: &str = r#"echo "$@" >> "$(dirname "$0")/calls"
+case "$1" in
+probe) echo '{"device":"cuda","programs":["0707070707070707070707070707070707070707070707070707070707070707","0909090909090909090909090909090909090909090909090909090909090909"],"problems":[]}' ;;
+bench) echo '{"device":"cuda","segment_cycles":1000000,"segment":1.0,"tail":60.0}' > "$2" ;;
+chain-prove) echo receipt > "$3/receipt" ;;
+hp-prove) echo "{\"image_id\":\"$4\",\"seal\":\"0a0b\"}" > "$3/proof.json" ;;
+esac
+"#;
+
+    const BLS_SCRIPT: &str = r#"echo "$@" >> "$(dirname "$0")/bls-calls"
+case "$1" in
+probe) echo '{"device":"cuda","suite":"bls12-381","programs":["0707070707070707070707070707070707070707070707070707070707070707","0909090909090909090909090909090909090909090909090909090909090909"],"problems":[]}' ;;
+bench) echo '{"device":"cuda","suite":"bls12-381","segment_cycles":1000000,"segment":5.0,"tail":60.0}' > "$2" ;;
+hp-prove) echo "{\"image_id\":\"$4\",\"seal\":\"0c0d\"}" > "$3/proof.json" ;;
+esac
+"#;
+
+    /// A prover of both curves' stand-ins, the second of `bls`'s script.
+    fn both(dir: &Path, bls: &str) -> Prover {
+        let first = stand_in(dir, "prover.sh", BN254_SCRIPT);
+        let second = stand_in(dir, "bls.sh", bls);
+        start_fake(dir, first, Some(second), None)
+    }
+
+    fn logged(dir: &Path, name: &str) -> Vec<String> {
+        let log = std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+        let here = format!("{}/", dir.display());
+        log.lines().map(|l| l.replace(&here, "")).collect()
+    }
+
+    /// Every file under `dir`, and its bytes.
+    fn files(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let mut all = std::collections::BTreeMap::new();
+        let mut dirs = vec![dir.to_owned()];
+        while let Some(next) = dirs.pop() {
+            for entry in std::fs::read_dir(next).unwrap() {
+                let path = entry.unwrap().path();
+                match path.is_dir() {
+                    true => dirs.push(path),
+                    false => {
+                        let name = path.strip_prefix(dir).unwrap().display().to_string();
+                        all.insert(name, std::fs::read(&path).unwrap());
+                    }
+                }
+            }
+        }
+        all
+    }
+
+    fn told(p: &Prover) -> Arc<Mutex<Vec<String>>> {
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = told.clone();
+        p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
+        told
+    }
+
+    fn bn254_ready(p: &Prover) -> bool {
+        matches!(readiness(p), Some(Readiness::Ready(_)))
+    }
+
+    fn second(p: &Prover) -> Status {
+        p.0.state().second.status.clone()
+    }
+
+    fn bls_ready(p: &Prover) -> bool {
+        matches!(second(p), Status::Ready(_))
+    }
+
+    fn start_proof(p: &Prover, id: [u8; 32], suite: Suite) {
+        p.freeze(&id, b"input", None).unwrap();
+        p.commit(&id, [7; 32], suite, 110, 100, 1_000, true, false, 100);
+    }
+
+    fn proved(p: &Prover, id: [u8; 32]) {
+        until("proved", || p.dir(&id).join("proof.json").exists());
+    }
+
+    fn speed(segment: f64) -> Speed {
+        Speed {
+            device: "cuda".into(),
+            segment_cycles: 1_000_000,
+            segment,
+            tail: 0.0,
+        }
+    }
+
+    /// Without a second command, what the hub runs, with which arguments,
+    /// and what it writes are as they were before there could be one; with
+    /// one, the first command's are still the same.
+    #[tokio::test]
+    async fn the_first_command_runs_and_writes_as_without_a_second() {
+        let base = licash_contract::opening::testing::base(&[3; 32]);
+        let reads = hex::encode(base.parts().recipe.program);
+        let program = hex::encode([7u8; 32]);
+        let (id, work) = (hex::encode([1u8; 32]), hex::encode([9u8; 32]));
+        for configured in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let chain = chained(dir.path(), None).await;
+            let first = stand_in(dir.path(), "prover.sh", BN254_SCRIPT);
+            let second = configured.then(|| stand_in(dir.path(), "bls.sh", BLS_SCRIPT));
+            let p = start_fake(dir.path(), first, second, Some(chain.clone()));
+            until("ready", || bn254_ready(&p));
+            if configured {
+                until("both ready", || bls_ready(&p));
+            }
+            p.reads(&base).await.unwrap();
+            chain.demand(8);
+            p.0.wake.notify_all();
+            until("the batch", || chain.receipt_through(8).is_some());
+            start_proof(&p, [1; 32], Suite::Bn254);
+            proved(&p, [1; 32]);
+            let calls = logged(dir.path(), "calls");
+            assert!(calls.iter().all(|l| !l.contains("--suite")), "{calls:?}");
+            assert_eq!(calls.len(), 5, "{calls:?}");
+            assert_eq!(calls[0], format!("probe {program}"));
+            assert_eq!(calls[1], format!("bench sp1-proofs/bench.json {program}"));
+            assert!(
+                calls[2].starts_with("hp-reads sp1-proofs/reads-")
+                    && calls[2].ends_with(&format!(".base {reads}")),
+                "{calls:?}"
+            );
+            assert!(
+                calls[3].starts_with("chain-prove header-chain/") && calls[3].ends_with(&work),
+                "{calls:?}"
+            );
+            assert_eq!(
+                calls[4],
+                format!("hp-prove sp1-proofs/{id}/input.bin sp1-proofs/{id} {program}")
+            );
+            let written: Vec<_> = files(&dir.path().join("sp1-proofs")).into_keys().collect();
+            let mut expected = vec![
+                format!("{id}/input.bin"),
+                format!("{id}/proof.json"),
+                format!("{id}/prover.log"),
+                "bench.json".into(),
+                "bench.log".into(),
+            ];
+            if configured {
+                expected.extend(["bench-bls12-381.json".into(), "bench-bls12-381.log".into()]);
+            }
+            expected.sort();
+            assert_eq!(written, expected);
+            assert_eq!(configured, dir.path().join("bls-calls").exists());
+        }
+    }
+
+    #[test]
+    fn each_curves_proofs_are_made_by_its_own_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = both(dir.path(), BLS_SCRIPT);
+        until("both ready", || bls_ready(&p));
+        let receipt = dir.path().join("receipt");
+        std::fs::write(&receipt, b"receipt").unwrap();
+        p.freeze(&[1; 32], b"input", Some(&receipt)).unwrap();
+        p.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bls12_381,
+            110,
+            100,
+            1_000,
+            true,
+            false,
+            100,
+        );
+        start_proof(&p, [2; 32], Suite::Bn254);
+        proved(&p, [1; 32]);
+        proved(&p, [2; 32]);
+        until("its seal", || {
+            p.proof(&[1; 32], &[7; 32]).unwrap() == Some(vec![12, 13])
+        });
+        let program = hex::encode([7u8; 32]);
+        let (bls, bn) = (hex::encode([1u8; 32]), hex::encode([2u8; 32]));
+        let proofs = |name: &str| -> Vec<String> {
+            let calls = logged(dir.path(), name);
+            calls.into_iter().filter(|l| l.starts_with("hp-")).collect()
+        };
+        assert_eq!(
+            proofs("bls-calls"),
+            [format!(
+                "hp-prove sp1-proofs/{bls}/input.bin sp1-proofs/{bls} {program} \
+                 --assume sp1-proofs/{bls}/chain.receipt --suite bls12-381"
+            )]
+        );
+        assert_eq!(
+            proofs("calls"),
+            [format!(
+                "hp-prove sp1-proofs/{bn}/input.bin sp1-proofs/{bn} {program}"
+            )]
+        );
+        let calls = logged(dir.path(), "bls-calls");
+        assert_eq!(calls[0], format!("probe {program} --suite bls12-381"));
+        assert_eq!(
+            calls[1],
+            format!("bench sp1-proofs/bench-bls12-381.json {program} --suite bls12-381")
+        );
+    }
+
+    /// However the second command fails, BLS12-381 is not ready for its
+    /// reason, told once, its claims withheld; BN254 proves.
+    #[test]
+    fn a_second_command_not_ready_leaves_bn254_as_it_is() {
+        let report = |suite: &str, programs: &str, problems: &str| {
+            format!(
+                r#"echo '{{"device":"cuda",{suite}"programs":[{programs}],"problems":[{problems}]}}'"#
+            )
+        };
+        let suite = r#""suite":"bls12-381","#;
+        let id = format!(r#""{}""#, hex::encode([7u8; 32]));
+        for (script, reason) in [
+            (None, "doesn't run"),
+            (Some("echo usage >&2; exit 2".into()), "usage"),
+            (Some(report("", &id, "")), "previous release"),
+            (
+                Some(report(suite, &id, r#""no public Groth16 setup""#)),
+                "no public Groth16 setup",
+            ),
+            (Some(report(suite, "", "")), "is not installed"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let first = stand_in(dir.path(), "prover.sh", BN254_SCRIPT);
+            let command = match &script {
+                Some(script) => stand_in(dir.path(), "bls.sh", script),
+                None => dir.path().join("absent").display().to_string(),
+            };
+            let p = start_fake(dir.path(), first, Some(command), None);
+            let told = told(&p);
+            until("not ready", || matches!(second(&p), Status::NotReady(_)));
+            start_proof(&p, [2; 32], Suite::Bn254);
+            proved(&p, [2; 32]);
+            assert!(bn254_ready(&p));
+            let claim = |id, suite| p.admit(&[id; 32], &[7; 32], suite, 1, 1_000, 110, 100, 100);
+            assert_eq!(claim(3, Suite::Bn254), Admission::Wait);
+            p.polled();
+            let Admission::Withhold(why) = claim(1, Suite::Bls12_381) else {
+                panic!("{reason}: not withheld")
+            };
+            assert!(why.contains("BLS12-381") && why.contains(reason), "{why}");
+            assert_eq!(claim(3, Suite::Bn254), Admission::Admit, "{reason}");
+            until("told", || !told.lock().unwrap().is_empty());
+            let told = told.lock().unwrap();
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(
+                told[0].contains("BN254 proving continues") && told[0].contains(reason),
+                "{told:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_second_command_a_bls12_381_claim_is_withheld_and_nothing_else_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = fake(dir.path(), BN254_SCRIPT);
+        let told = told(&p);
+        until("ready", || bn254_ready(&p));
+        let claim = p.admit(
+            &[1; 32],
+            &[7; 32],
+            Suite::Bls12_381,
+            1,
+            1_000,
+            110,
+            100,
+            100,
+        );
+        assert!(
+            matches!(&claim, Admission::Withhold(w)
+                if w.contains("BLS12-381") && w.contains("LICASH_HP_PROVER_BLS12_381")),
+            "{claim:?}"
+        );
+        assert!(told.lock().unwrap().is_empty());
+    }
+
+    /// A probe that does not answer holds no proof up: it is stopped for
+    /// one, and a claim waits until it is answered.
+    #[test]
+    fn a_second_probe_that_hangs_delays_no_proof() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = both(dir.path(), "sleep 60");
+        until("ready", || bn254_ready(&p));
+        start_proof(&p, [2; 32], Suite::Bn254);
+        proved(&p, [2; 32]);
+        assert_eq!(second(&p), Status::Unprobed);
+        let claim = p.admit(
+            &[1; 32],
+            &[7; 32],
+            Suite::Bls12_381,
+            1,
+            1_000,
+            110,
+            100,
+            100,
+        );
+        assert_eq!(claim, Admission::Wait);
+    }
+
+    #[test]
+    fn each_curves_kept_benchmark_is_used_for_itself_alone() {
+        let bn254 = r#"{"device":"cuda","segment_cycles":7,"segment":1.0,"tail":1.0}"#;
+        let bls =
+            r#"{"device":"cuda","suite":"bls12-381","segment_cycles":9,"segment":1.0,"tail":1.0}"#;
+        let elsewhere = bls.replace("cuda", "cpu");
+        for (kept, kept_bls, measured, measured_bls) in [
+            (Some(bn254), Some(bls), false, false),
+            (Some(bn254), None, false, true),
+            (None, Some(bls), true, false),
+            (Some(bn254), Some(bn254), false, true),
+            (Some(bn254), Some(elsewhere.as_str()), false, true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let proofs = dir.path().join("sp1-proofs");
+            std::fs::create_dir_all(&proofs).unwrap();
+            for (name, report) in [("bench.json", kept), ("bench-bls12-381.json", kept_bls)] {
+                if let Some(report) = report {
+                    std::fs::write(proofs.join(name), report).unwrap();
+                }
+            }
+            let p = both(dir.path(), BLS_SCRIPT);
+            until("both ready", || bls_ready(&p));
+            let benched = |name: &str| {
+                let calls = logged(dir.path(), name);
+                calls.iter().any(|l| l.starts_with("bench "))
+            };
+            assert_eq!(benched("calls"), measured, "{kept:?} {kept_bls:?}");
+            assert_eq!(benched("bls-calls"), measured_bls, "{kept:?} {kept_bls:?}");
+            let cycles = |status| match status {
+                Status::Ready(speed) => speed.segment_cycles,
+                _ => 0,
+            };
+            assert_eq!(cycles(second(&p)), if measured_bls { 1_000_000 } else { 9 });
+            let Some(Readiness::Ready(own)) = readiness(&p) else {
+                panic!("not ready")
+            };
+            assert_eq!(own.segment_cycles, if measured { 1_000_000 } else { 7 });
+        }
+    }
+
+    #[test]
+    fn the_second_benchmark_is_stopped_for_a_disputes_proof_and_run_again_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = BLS_SCRIPT.replace(
+            "bench) ",
+            r#"bench) [ -e "$(dirname "$0")/once" ] || { touch "$(dirname "$0")/once"; sleep 60; }
+    "#,
+        );
+        let p = both(dir.path(), &script);
+        until("benchmarking", || dir.path().join("once").exists());
+        start_proof(&p, [2; 32], Suite::Bn254);
+        proved(&p, [2; 32]);
+        until("benchmarked again", || bls_ready(&p));
+        let calls = logged(dir.path(), "bls-calls");
+        let benches: Vec<_> = calls.iter().filter(|l| l.starts_with("bench ")).collect();
+        assert_eq!(benches.len(), 2, "{calls:?}");
+        assert_eq!(benches[0], benches[1]);
+    }
+
+    /// From tip 100, a block every 600 s.
+    #[test]
+    fn each_job_is_planned_at_its_curves_speed_on_the_hubs_own_prover() {
+        let own = Lane {
+            bls12_381: Some(Speed {
+                segment: 2.0 / MARGIN,
+                ..lane(0.0, true).speed
+            }),
+            ..lane(0.0, true)
+        };
+        let bls = |w: Work| Work {
+            suite: Suite::Bls12_381,
+            ..w
+        };
+        // 2,000 cycles due by 3,000 s: in time on BN254, not on BLS12-381.
+        let bn254 = [([1; 32], work(104, 100, 2_000.0))];
+        assert!(plan(&bn254, std::slice::from_ref(&own), 100, 600.0)[&[1; 32]]);
+        let late = [([1; 32], bls(work(104, 100, 2_000.0)))];
+        assert!(!plan(&late, std::slice::from_ref(&own), 100, 600.0)[&[1; 32]]);
+        // 1,000 s of BN254 then 2,000 of BLS12-381, by 3,000 s and 3,600.
+        let mixed = [
+            ([1; 32], work(104, 100, 1_000.0)),
+            ([2; 32], bls(work(105, 100, 1_000.0))),
+        ];
+        let fits = plan(&mixed, std::slice::from_ref(&own), 100, 600.0);
+        assert!(fits[&[1; 32]] && fits[&[2; 32]]);
+        let span = makespan(
+            &[(Suite::Bn254, 1_000), (Suite::Bls12_381, 1_000)],
+            std::slice::from_ref(&own),
+        );
+        assert!((span - 3_000.0).abs() < 1e-6, "{span}");
+        // Never on a machine rented, however free.
+        let lanes = [lane(0.0, false), own];
+        assert_eq!(schedule(&mixed[1..], &lanes, 100, 600.0)[&[2; 32]], Some(1));
+        let span = makespan(&[(Suite::Bls12_381, 1_000)], &lanes);
+        assert!((span - 2_000.0).abs() < 1e-6, "{span}");
+        assert!(!plan(&mixed[1..], &lanes[..1], 100, 600.0)[&[2; 32]]);
+    }
+
+    /// 1 M cycles: 1,300 s on BN254, 3,900 on BLS12-381, with the margin.
+    #[test]
+    fn room_and_admission_take_each_curves_speed_scaled_alike() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = ready(dir.path(), speed(1_000.0));
+        {
+            let mut s = p.0.state();
+            s.second.status = Status::Ready(speed(3_000.0));
+            s.second.programs = vec![[0; 32]];
+        }
+        let bls = (Suite::Bls12_381, 2_000_000);
+        let bn254 = (Suite::Bn254, 2_000_000);
+        assert_eq!(p.room(bls, &[bn254], 11), Ok((10_400.0, 6_600.0)));
+        let claim =
+            |id: u8, suite| p.admit(&[id; 32], &[0; 32], suite, 1, 2_000_000, 110, 100, 100);
+        assert_eq!(claim(1, Suite::Bls12_381), Admission::Wait);
+        p.polled();
+        let late = claim(1, Suite::Bls12_381);
+        assert!(
+            matches!(&late, Admission::Withhold(w) if w.contains("about 130 min")),
+            "{late:?}"
+        );
+        p.scale(0.5);
+        assert_eq!(p.room(bls, &[bn254], 11), Ok((5_200.0, 6_600.0)));
+        assert_eq!(claim(1, Suite::Bls12_381), Admission::Admit);
+    }
+
+    #[test]
+    fn a_bls12_381_proof_is_never_a_machines_nor_a_reason_to_rent() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = ready(dir.path(), speed(1_000.0));
+        p.0.state().second.status = Status::Ready(speed(1_000.0));
+        let pool = Pool {
+            machines: 1,
+            lead: 600.0,
+            speed: Some(speed(100.0)),
+            why: String::new(),
+        };
+        p.rent_with(pool, Arc::new(|_| {})).unwrap();
+        let commit = |id: u8, suite, deadline, cycles| {
+            p.commit(
+                &[id; 32], [7; 32], suite, deadline, 100, cycles, true, false, 100,
+            )
+        };
+        // Late on the hub's own prover, and due: still no machine.
+        assert!(!commit(1, Suite::Bls12_381, 101, 10_000_000));
+        assert_eq!(p.wanted(), Want::default());
+        // A BN254 proof of 13,000 s here, in time, then a BLS12-381 one the
+        // hub's own prover makes late: a machine taking the first would save
+        // it, and none is rented for that.
+        commit(1, Suite::Bls12_381, 122, 1_000_000);
+        assert!(commit(2, Suite::Bn254, 121, 10_000_000));
+        assert_eq!(p.wanted().rent, 0);
+        // A machine is given the BN254 proof alone.
+        let slot = p.renting(Instant::now());
+        {
+            let s = p.0.state();
+            assert_eq!(p.0.next_for(&s, slot), Some(([2; 32], [7; 32])));
+        }
+        p.commit(
+            &[2; 32],
+            [7; 32],
+            Suite::Bn254,
+            121,
+            100,
+            1,
+            true,
+            true,
+            100,
+        );
+        let s = p.0.state();
+        assert_eq!(p.0.next_for(&s, slot), None);
+        assert_eq!(p.0.next(&s), Some(([1; 32], [7; 32])));
+    }
+
+    #[test]
+    fn bls12_381_not_ready_takes_no_room_from_bn254() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = ready(dir.path(), speed(1_000.0));
+        let bn254 = (Suite::Bn254, 2_000_000);
+        let bls = (Suite::Bls12_381, 2_000_000);
+        let alone = p.room(bn254, &[], 11);
+        assert_eq!(p.room(bn254, &[bls], 11), alone);
+        let e = p.room(bls, &[], 11).unwrap_err();
+        assert!(e.contains("BLS12-381"), "{e}");
+        p.commit(
+            &[1; 32],
+            [0; 32],
+            Suite::Bls12_381,
+            105,
+            100,
+            1_000_000,
+            true,
+            false,
+            100,
+        );
+        assert!(p.commit(
+            &[2; 32],
+            [0; 32],
+            Suite::Bn254,
+            110,
+            100,
+            4_000_000,
+            true,
+            false,
+            100
+        ));
+        let s = p.0.state();
+        let fits = plan(&s.committed(), &s.lanes(), s.tip, 600.0);
+        assert!(!fits[&[1; 32]] && fits[&[2; 32]]);
+        assert_eq!(p.0.next(&s), Some(([2; 32], [0; 32])));
+    }
+
+    /// Restarted without its second command: the proofs of BLS12-381
+    /// committed to are left as they are, each told of once, and BN254
+    /// proves.
+    #[test]
+    fn restarted_without_a_second_command_its_proofs_are_left_and_told_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let bls = [[1; 32], [2; 32]];
+        for id in &bls {
+            let work = dir.path().join("sp1-proofs").join(crate::hex_id(id));
+            std::fs::create_dir_all(&work).unwrap();
+            for name in ["input.bin", "chain.receipt", "prover.log"] {
+                std::fs::write(work.join(name), name).unwrap();
+            }
+        }
+        let p = fake(dir.path(), BN254_SCRIPT);
+        let told = told(&p);
+        until("ready", || bn254_ready(&p));
+        let before: Vec<_> = bls.iter().map(|id| files(&p.dir(id))).collect();
+        for _ in 0..3 {
+            for id in &bls {
+                assert!(p.commit(id, [7; 32], Suite::Bls12_381, 105, 100, 1, true, false, 100));
+            }
+            start_proof(&p, [3; 32], Suite::Bn254);
+            p.polled();
+        }
+        proved(&p, [3; 32]);
+        let after: Vec<_> = bls.iter().map(|id| files(&p.dir(id))).collect();
+        assert_eq!(after, before);
+        let calls = logged(dir.path(), "calls");
+        assert_eq!(calls.iter().filter(|l| l.starts_with("hp-")).count(), 1);
+        let told = told.lock().unwrap();
+        assert_eq!(told.len(), 2, "{told:?}");
+        for (id, message) in bls.iter().zip(told.iter()) {
+            assert!(
+                message.contains(&crate::hex_id(id))
+                    && message.contains("BLS12-381")
+                    && message.contains("LICASH_HP_PROVER_BLS12_381"),
+                "{message}"
+            );
+        }
     }
 }

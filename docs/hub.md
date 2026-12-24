@@ -987,7 +987,7 @@ over the assertion's txid, 96 bytes back) and leaves the assertion alone if
 they prove it with the chain's π1; if the hub shows none that do by halfway
 through her challenge window, she challenges as ever. On regtest the proof is the
 mock authority's; on signet the hub proves with `licash-sp1` (docs/sp1.md,
-`LICASH_HP_PROVER` names another), as described below. It sweeps its outputs of each payout to its
+`LICASH_HP_PROVER` names another; a contract on BLS12-381 is proven by a second command alone, which `LICASH_HP_PROVER_BLS12_381` names, such as `licash-sp1-bls12-381`: on the hub's own machine, one proof at a time with the others, and only while the first is ready too; unset, its claims get no response), as described below. It sweeps its outputs of each payout to its
 wallet, leaving any worth less than the fee its own input adds at the
 current rate (each spends with a one-time signature, a few hundred vB)
 until a lower rate (the equivocation sweep too), and gives up on those

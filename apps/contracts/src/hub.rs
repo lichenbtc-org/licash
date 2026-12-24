@@ -3201,7 +3201,7 @@ mod tests {
             tail: 0.0,
         };
         // Without a prover, room for any.
-        assert!(openings.room_for(&[0; 32], u64::MAX).is_ok());
+        assert!(openings.room_for(&[0; 32], Suite::Bn254, u64::MAX).is_ok());
         openings.prover = Some(prover::Prover::ready_at(dir.path(), speed));
         let commit = |n: u8| {
             let id = [n; 32];
@@ -3221,7 +3221,7 @@ mod tests {
                 .set_coins(&id, &[deposit(100 + u32::from(n))])
                 .unwrap();
         };
-        let room = |openings: &Openings| openings.room_for(&[0; 32], largest);
+        let room = |openings: &Openings| openings.room_for(&[0; 32], Suite::Bn254, largest);
         for n in 1..=3 {
             commit(n);
         }
@@ -3232,7 +3232,7 @@ mod tests {
         assert!(full.reason.contains("no room"), "{}", full.reason);
         // Not counted: an opening not funded, given up, ended, or the mock
         // authority's, nor the opening asking itself.
-        assert!(openings.room_for(&[4; 32], largest).is_ok());
+        assert!(openings.room_for(&[4; 32], Suite::Bn254, largest).is_ok());
         openings
             .store()
             .insert(&[5; 32], 0, false, false, &deposit(5), &[0; 32], funded())
