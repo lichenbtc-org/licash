@@ -13,11 +13,13 @@
 //!                                         a batch's compressed proof, kept as work-dir/receipt
 //!   licash-sp1 chain-verify <batch.bin> <receipt> [program]
 //!                                         that a receipt is the batch's, proving nothing
-//!   licash-sp1 probe [program]            what this machine proves with, as JSON; with a
+//!   licash-sp1 probe [program] [--suite <name>]
+//!                                         what this machine proves with, as JSON; with a
 //!                                         program, whether it proves the benchmark's input
 //!   licash-sp1 hp-reads <base.bin> [program]
 //!                                         whether a program reads a statement's input of a Base
-//!   licash-sp1 bench <out.json> [program] how fast it proves, as JSON
+//!   licash-sp1 bench <out.json> [program] [--suite <name>]
+//!                                         how fast it proves, as JSON
 //!   licash-sp1 setup-install <keys-dir> <setup-dir>
 //!                                         install a contract's own Groth16 keys as a setup
 //!   licash-sp1 setup-install <keys-dir> <setup-dir> <circuit-dir> --suite bls12-381
@@ -29,8 +31,11 @@
 //! `hp-prove` and `setup-test` take `--setup <setup-dir>`: proven under a
 //! contract's own Groth16 setup ([`setup`]), not SP1's public one.
 //!
-//! `setup-install`, `hp-prove` and `setup-test` take `--suite bn254` or
-//! `--suite bls12-381` ([`suite`]), BN254 without it, in either build.
+//! `setup-install`, `hp-prove`, `setup-test`, `probe` and `bench` take
+//! `--suite bn254` or `--suite bls12-381` ([`suite`]), BN254 without it, in
+//! either build. `probe` with it answers for that curve and names it in
+//! `suite`; `bench` proves under SP1's public setup, which BLS12-381 has
+//! none of yet.
 //!
 //! Each build proves on one curve and refuses the other by name: `licash-sp1`
 //! (the default), with SP1's release, on BN254; `licash-sp1-bls12-381`
@@ -110,10 +115,10 @@ pub fn main() -> Result<()> {
     let command = args.first().map(String::as_str);
     let proves = matches!(command, Some("hp-prove" | "setup-test"));
     ensure!(
-        named.is_none() || proves || command == Some("setup-install"),
-        "--suite is of setup-install, setup-test and hp-prove"
+        named.is_none() || proves || matches!(command, Some("setup-install" | "probe" | "bench")),
+        "--suite is of setup-install, setup-test, hp-prove, probe and bench"
     );
-    let suite = named.unwrap_or(Suite::Bn254);
+    let suite = named.unwrap_or_default();
     if let Some(dir) = &own {
         ensure!(proves, "--setup is of hp-prove and setup-test");
         setup::use_setup_for(suite, dir)?;
@@ -121,16 +126,19 @@ pub fn main() -> Result<()> {
     if proves {
         suite.check_prover(own.is_some())?;
     }
-    // `bench` proves under SP1's public key, which is BN254's.
+    // `bench` proves under SP1's public setup: that this build proves on the
+    // curve, then that SP1 has one on it.
     if command == Some("bench") {
-        Suite::Bn254.check_prover(false)?;
+        suite.check_prover(true)?;
+        suite.check_prover(false)?;
     }
     probe::use_share();
-    tokio::runtime::Runtime::new()?.block_on(run(args, suite))
+    tokio::runtime::Runtime::new()?.block_on(run(args, named))
 }
 
-async fn run(args: Vec<String>, suite: Suite) -> Result<()> {
+async fn run(args: Vec<String>, named: Option<Suite>) -> Result<()> {
     probe::with_parent();
+    let suite = named.unwrap_or_default();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         // The ids the programs kept in sp1/programs are named by.
@@ -166,7 +174,7 @@ async fn run(args: Vec<String>, suite: Suite) -> Result<()> {
             chain::verify(batch, receipt.as_ref(), program.first().copied()).await
         }
         ["bench", out, program @ ..] if program.len() <= 1 => {
-            bench::bench(out.as_ref(), program.first().copied()).await
+            bench::bench(out.as_ref(), program.first().copied(), named).await
         }
         ["hp-reads", base, program @ ..] if program.len() <= 1 => {
             reads::reads(base, program.first().copied()).await
@@ -189,11 +197,11 @@ async fn run(args: Vec<String>, suite: Suite) -> Result<()> {
             hp::prove_input(bench::input()?, work.as_ref(), program.first().copied(), &[]).await
         }
         ["probe", program @ ..] if program.len() <= 1 => {
-            let report = probe::probe(program.first().copied()).await;
+            let report = probe::probe(program.first().copied(), named).await;
             println!("{}", serde_json::to_string(&report)?);
             Ok(())
         }
-        _ => bail!("usage: licash-sp1 vkey <elf> | hp-exec <input.bin> [program] [--assume <proof>].. | hp-prove <input.bin> <work-dir> [program] [--assume <proof>].. | chain-exec <batch.bin> [program] [--assume <proof>] | chain-prove <batch.bin> <work-dir> [program] [--assume <proof>] | hp-reads <base.bin> [program] | probe [program] | bench <out.json> [program] | setup-install <keys-dir> <setup-dir> | setup-test <work-dir> [program] (hp-prove and setup-test: [--setup <setup-dir>]; setup-install, setup-test and hp-prove: [--suite bn254 | bls12-381])"),
+        _ => bail!("usage: licash-sp1 vkey <elf> | hp-exec <input.bin> [program] [--assume <proof>].. | hp-prove <input.bin> <work-dir> [program] [--assume <proof>].. | chain-exec <batch.bin> [program] [--assume <proof>] | chain-prove <batch.bin> <work-dir> [program] [--assume <proof>] | hp-reads <base.bin> [program] | probe [program] | bench <out.json> [program] | setup-install <keys-dir> <setup-dir> | setup-test <work-dir> [program] (hp-prove and setup-test: [--setup <setup-dir>]; setup-install, setup-test, hp-prove, probe and bench: [--suite bn254 | bls12-381])"),
     }
 }
 

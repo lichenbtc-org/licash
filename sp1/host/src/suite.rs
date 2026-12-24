@@ -8,8 +8,9 @@ use std::path::Path;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use ark_groth16::{prepare_verifying_key, Groth16};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Suite {
+    #[default]
     Bn254,
     Bls12381,
 }

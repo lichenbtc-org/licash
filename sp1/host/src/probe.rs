@@ -10,6 +10,8 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::suite::Suite;
+
 /// The memory a proof takes, with some room: 46 GB measured on the CPU
 /// with one worker of each kind ([`frugal`]), 30 to 44 GB on a GPU's host.
 pub const MIN_MEMORY: u64 = 48_000_000_000;
@@ -257,20 +259,28 @@ fn groth16_problem() -> Option<String> {
     }
 }
 
+/// What keeps this build from proving on `suite` under SP1's public setup.
+/// SP1 has published none on BLS12-381: when it does, its check goes here.
+fn curve_problems(suite: Suite) -> Vec<String> {
+    let why = |e: anyhow::Error| format!("{e:#}");
+    let build = suite.check_prover(true).err().map(why);
+    let setup = match suite {
+        Suite::Bn254 => groth16_problem(),
+        Suite::Bls12381 => suite.check_prover(false).err().map(why),
+    };
+    build.into_iter().chain(setup).collect()
+}
+
 /// The probe's report: `device` ("cuda" or "cpu"), `programs` (ids),
 /// `memory` (bytes, if known) and `problems`, what keeps it from proving:
 /// none when ready. With `program`, installed, a problem too if it doesn't
 /// prove the benchmark's input, made by this build's library, as the
 /// library does: built before a change of format, it would prove nothing of
-/// a contract opened under it.
-pub async fn probe(program: Option<&str>) -> Value {
+/// a contract opened under it. `problems` answers for the curve `named`,
+/// which the report then says in `suite`, else for BN254.
+pub async fn probe(program: Option<&str>, named: Option<Suite>) -> Value {
     let device = device();
-    let mut problems = Vec::new();
-    // The probe is BN254's: the public setup it looks for is.
-    if let Err(e) = crate::suite::Suite::Bn254.check_prover(false) {
-        problems.push(format!("{e:#}"));
-    }
-    problems.extend(groth16_problem());
+    let mut problems = curve_problems(named.unwrap_or_default());
     if device == Device::Cuda {
         if let Err(e) = check_gpu_server() {
             problems.push(format!("{e:#}"));
@@ -311,12 +321,16 @@ pub async fn probe(program: Option<&str>) -> Value {
             MIN_MEMORY / 1_000_000
         ));
     }
-    json!({
+    let mut report = json!({
         "device": device.name(),
         "programs": programs,
         "memory": memory,
         "problems": problems,
-    })
+    });
+    if let Some(suite) = named {
+        report["suite"] = suite.name().into();
+    }
+    report
 }
 
 #[cfg(test)]

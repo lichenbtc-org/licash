@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde_json::{json, Value};
+
 #[cfg(feature = "prove-bn254")]
 const HOST: &str = env!("CARGO_BIN_EXE_licash-sp1");
 #[cfg(feature = "prove-bls12-381")]
@@ -78,17 +80,19 @@ impl Machine {
         all
     }
 
-    /// Run the host, its paths relative to this machine: its error, if any.
-    fn run(&self, args: &[&str]) -> Result<(), String> {
+    /// Run the host, its paths relative to this machine: what it printed,
+    /// else its error.
+    fn run(&self, args: &[&str]) -> Result<String, String> {
         let out = Command::new(HOST)
             .current_dir(self.0.path())
             .env("LICASH_SP1_SHARE", self.at("share"))
             .env("SP1_GROTH16_CIRCUIT_PATH", self.at("public"))
+            .env("LICASH_SP1_DEVICE", "cpu")
             .args(args)
             .output()
             .unwrap();
         match out.status.success() {
-            true => Ok(()),
+            true => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
             false => Err(String::from_utf8_lossy(&out.stderr).into_owned()),
         }
     }
@@ -101,6 +105,18 @@ impl Machine {
         assert!(self.snapshot() == before, "{args:?} changed something");
     }
 
+    /// `probe`'s report, without what this machine's memory decides.
+    fn probe(&self, args: &[&str]) -> Value {
+        let printed = self.run(&[&["probe"], args].concat()).unwrap();
+        let mut report: Value = serde_json::from_str(&printed).unwrap();
+        *report.get_mut("memory").expect("memory") = Value::Null;
+        report["problems"].as_array_mut().unwrap().retain(|p| {
+            let p = p.as_str().unwrap();
+            !p.contains("of memory, short of") && !p.contains("of shared memory")
+        });
+        report
+    }
+
     fn installed(&self, setup: &str, file: &str) -> Vec<u8> {
         std::fs::read(self.at(&format!("{setup}/{VERSION}/{file}"))).unwrap()
     }
@@ -108,6 +124,21 @@ impl Machine {
 
 const NOT_BN254: &str = "not a bn254 Groth16 key";
 const NOT_BLS: &str = "not a bls12-381 Groth16 key";
+const NO_BN254_PROVER: &str = "this build does not prove on BN254: it proves with SP1's pull \
+    request (succinctlabs/sp1#3086), on BLS12-381 alone (licash-sp1 proves on BN254)";
+const NO_BLS_PROVER: &str = "this build does not prove on BLS12-381: it proves with SP1's \
+    release, on BN254 alone (licash-sp1-bls12-381 proves on BLS12-381)";
+const NO_BLS_SETUP: &str = "SP1 has no public Groth16 setup on BLS12-381 yet: name a \
+    contract's own with --setup";
+
+/// What keeps this build from proving on `suite` at all, if anything.
+fn build_problem(suite: &str) -> Option<&'static str> {
+    match (suite, cfg!(feature = "prove-bls12-381")) {
+        ("bn254", true) => Some(NO_BN254_PROVER),
+        ("bls12-381", false) => Some(NO_BLS_PROVER),
+        _ => None,
+    }
+}
 
 #[test]
 fn a_bn254_setup_installs_as_before_and_takes_no_other_curves_key() {
@@ -207,7 +238,6 @@ fn a_setup_is_proven_under_on_its_own_curve_alone() {
             "SP1 has no public Groth16 setup on BLS12-381",
         );
     }
-    m.refused(&["probe", "--suite", "bls12-381"], "--suite is of");
     m.refused(&["hp-exec", "in", "--suite", "bn254"], "--suite is of");
     m.refused(&["setup-test", "work", "--suite", "p256"], "no suite p256");
 }
@@ -238,5 +268,62 @@ fn a_setup_is_proven_under_on_its_own_curve_alone() {
     // A compressed proof has no curve: refused for the missing batch alone.
     m.refused(&["chain-prove", "in", "work"], "No such file or directory");
     m.refused(&test("bls"), NOT_BN254);
-    m.refused(&["probe", "--suite", "bls12-381"], "--suite is of");
+    m.refused(&["hp-exec", "in", "--suite", "bls12-381"], "--suite is of");
+}
+
+#[test]
+fn a_probe_without_a_suite_reports_as_before() {
+    let m = Machine::new();
+    let no_setup = format!(
+        "no Groth16 setup at {} (docs/sp1.md)",
+        m.at("public").join(VERSION).display()
+    );
+    let no_programs = format!("no programs in {}", m.at("share/programs").display());
+    let report = |found: &[&str]| {
+        let problems: Vec<&str> = build_problem("bn254")
+            .into_iter()
+            .chain(found.iter().copied())
+            .collect();
+        json!({ "device": "cpu", "memory": null, "programs": [], "problems": problems })
+    };
+    assert_eq!(m.probe(&[]), report(&[&no_setup, &no_programs]));
+    m.public();
+    assert_eq!(m.probe(&[]), report(&[&no_programs]));
+}
+
+#[test]
+fn a_probe_answers_for_the_curve_named() {
+    let m = Machine::new();
+    let no_programs = format!("no programs in {}", m.at("share/programs").display());
+    let problems: Vec<&str> = build_problem("bls12-381")
+        .into_iter()
+        .chain([NO_BLS_SETUP, no_programs.as_str()])
+        .collect();
+    let bls = json!({
+        "device": "cpu",
+        "memory": null,
+        "programs": [],
+        "problems": problems,
+        "suite": "bls12-381",
+    });
+    // SP1's public setup on BN254 changes BN254's answer alone.
+    for public in [false, true] {
+        if public {
+            m.public();
+        }
+        let mut bn254 = m.probe(&[]);
+        bn254["suite"] = "bn254".into();
+        assert_eq!(m.probe(&["--suite", "bn254"]), bn254);
+        assert_eq!(m.probe(&["--suite", "bls12-381"]), bls);
+    }
+}
+
+#[test]
+fn a_benchmark_on_bls12_381_is_refused_before_anything() {
+    let m = Machine::new();
+    let why = build_problem("bls12-381").unwrap_or(NO_BLS_SETUP);
+    m.refused(&["bench", "out.json", "--suite", "bls12-381"], why);
+    if let Some(why) = build_problem("bn254") {
+        m.refused(&["bench", "out.json", "--suite", "bn254"], why);
+    }
 }
