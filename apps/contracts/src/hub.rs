@@ -821,7 +821,11 @@ impl Openings {
     /// without releasing it if it pays less. One spend pays one setup, for
     /// one check (`setups::Setups::pay`): a spend that paid for another, or
     /// for a check that was had, is [`NotPaid::Used`]. A setup paid for
-    /// already is told so, nothing released. Its status after.
+    /// already is told so, nothing released: so is the second of two
+    /// spends posted at once for one setup, which waits for the first to
+    /// be recorded (`setups::Setups::pay_once`), on a thread of its own
+    /// that ends its payment whether or not its request does. Its status
+    /// after.
     pub async fn pay_setup(
         &self,
         digest: [u8; 32],
@@ -831,11 +835,10 @@ impl Openings {
         let fee = self.timing().own_setup_fee().ok_or_else(no_setups)?;
         let payer = self.setup_payer.get().cloned();
         let payer = payer.ok_or_else(|| Refused::unavailable("the hub takes no payment"))?;
-        if !setups.paid(&digest) {
-            let spend = tokio::task::spawn_blocking(move || payer(&release, fee));
-            let spend = spend.await.map_err(Refused::unavailable)??;
-            setups.pay(&digest, &spend)?;
-        }
+        let paying = setups.clone();
+        let paid =
+            tokio::task::spawn_blocking(move || paying.pay_once(&digest, || payer(&release, fee)));
+        paid.await.map_err(Refused::unavailable)??;
         Ok(setups.status(&digest))
     }
 
@@ -3430,6 +3433,64 @@ mod tests {
         assert_eq!(code, StatusCode::BAD_REQUEST, "{why}");
         assert!(why.contains("bytes of the"), "{why}");
         assert_eq!(upload(8).await.0, StatusCode::PAYMENT_REQUIRED);
+    }
+
+    /// Two spends posted at once for one setup not paid for: one is
+    /// released and pays for it, nothing of the other is, and both are told
+    /// the setup is paid for, as a spend posted for one paid for already is.
+    #[tokio::test]
+    async fn of_two_spends_at_once_for_one_setup_one_is_released() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Condvar;
+
+        let dir = tempfile::tempdir().unwrap();
+        let openings = test_openings(dir.path());
+        let limits = setups::Limits {
+            memory: 1 << 30,
+            time: Duration::from_secs(60),
+        };
+        let setups = setups::Setups::with(
+            dir.path(),
+            "false".into(),
+            "false".into(),
+            dir.path().into(),
+            limits,
+        )
+        .unwrap();
+        assert!(openings.setups.set(setups).is_ok());
+        {
+            let mut timing = openings.timing.write().unwrap();
+            *timing = timing.with_own_setup_fee(Some(40_000));
+        }
+        // A release waits for the other to be under way too, half a second
+        // at most: both are, unless one waits for the other's payment.
+        let released = Arc::new(AtomicU64::new(0));
+        let under_way = Arc::new((Mutex::new(0u32), Condvar::new()));
+        let releases = released.clone();
+        openings.pay_setups_with(Arc::new(move |release, _| {
+            let (entered, both) = &*under_way;
+            let mut entered = entered.lock().unwrap();
+            *entered += 1;
+            both.notify_all();
+            let wait = Duration::from_millis(500);
+            drop(both.wait_timeout_while(entered, wait, |n| *n < 2).unwrap());
+            releases.fetch_add(1, Ordering::SeqCst);
+            Ok([release.keyset.0[0]; 32])
+        }));
+        let spend = |n: u8| -> licash_api::Release {
+            let json = format!(r#"{{"keyset":"{n:02x}","signed":"00","witness":"00"}}"#);
+            serde_json::from_str(&json).unwrap()
+        };
+        let d = [7; 32];
+        let (first, second) = tokio::join!(
+            openings.pay_setup(d, spend(1)),
+            openings.pay_setup(d, spend(2))
+        );
+        assert_eq!(first.unwrap(), crate::setup::Status::Absent);
+        assert_eq!(second.unwrap(), crate::setup::Status::Absent);
+        assert_eq!(released.load(Ordering::SeqCst), 1, "spends released");
+        let recorded = std::fs::read_dir(dir.path().join("setups/payments")).unwrap();
+        assert_eq!(recorded.count(), 1, "spends recorded as its payment");
     }
 
     #[test]

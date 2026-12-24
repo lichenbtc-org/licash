@@ -129,6 +129,11 @@ pub(super) struct Setups {
     /// the setups pending and the room left as each other leaves them, and
     /// a spend pays one setup.
     admitting: Mutex<()>,
+    /// Held through a payment taken ([`Setups::pay_once`]): the look at
+    /// whether its setup is paid for, the release of its spend and its
+    /// recording, so that of two spends posted at once for one setup one
+    /// is released.
+    paying: Mutex<()>,
     /// The bytes free on the disk of a directory.
     pub(super) free: fn(&Path) -> std::io::Result<u64>,
 }
@@ -255,6 +260,7 @@ impl Setups {
             busy: Mutex::default(),
             wake: Condvar::new(),
             admitting: Mutex::default(),
+            paying: Mutex::default(),
             free: free_on,
         }))
     }
@@ -419,6 +425,25 @@ impl Setups {
     /// Whether setup `digest` is paid for, its check not had yet.
     pub fn paid(&self, digest: &[u8; 32]) -> bool {
         self.dir.join("paid").join(hex(digest)).exists()
+    }
+
+    /// Take a payment for setup `digest`, unless it is paid for: `release`
+    /// releases its spend (the money moves there) and answers its
+    /// proposal, recorded ([`Setups::pay`]) before another payment is
+    /// looked at. Of two spends posted at once for one setup the second
+    /// finds it paid for, and nothing of it is released. It waits for the
+    /// release: called off the threads that serve.
+    pub fn pay_once(
+        &self,
+        digest: &[u8; 32],
+        release: impl FnOnce() -> Result<[u8; 32], Refused>,
+    ) -> Result<(), NotPaid> {
+        let _paying = self.paying.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.paid(digest) {
+            let spend = release()?;
+            self.pay(digest, &spend)?;
+        }
+        Ok(())
     }
 
     /// Record that the spend `proposal` paid for setup `digest`, before
