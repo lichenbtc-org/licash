@@ -1973,6 +1973,144 @@ mod tests {
         assert!(matches!(s.status(&d).unwrap(), Status::Failed { .. }));
     }
 
+    /// A hub of the release before keeps its setups, in each state that
+    /// release left them in: what each is told to be and whether it is
+    /// paid for are the same, a round deletes and rewrites nothing, and a
+    /// transcript whole from before payments is checked as it was.
+    #[test]
+    fn a_hub_of_the_release_before_keeps_its_setups() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = setups(tmp.path(), &exits(tmp.path(), 2), "false");
+        let data = tmp.path().join("setups");
+        let made = |d: &[u8; 32], files: &[(&str, &[u8])]| {
+            std::fs::create_dir_all(s.dir_of(d)).unwrap();
+            for (name, held) in files {
+                std::fs::write(s.dir_of(d).join(name), held).unwrap();
+            }
+        };
+        // As `pay` wrote them, and as `used` left them.
+        let paid_for = |d: &[u8; 32], proposal: u8, used: bool| {
+            let of = match used {
+                true => format!("{} used", hex(d)),
+                false => hex(d),
+            };
+            std::fs::write(s.payment_of(&[proposal; 32]), of).unwrap();
+            if !used {
+                std::fs::write(marker(&s, d), hex(&[proposal; 32])).unwrap();
+            }
+        };
+        let cut = "its check was cut short twice";
+        let unverified = "its transcript does not verify (exit status: 3): ";
+        // Ready: paid for, and from before payments, its coin kept.
+        let (ready, ready_before) = ([0x10; 32], [0x11; 32]);
+        for d in [ready, ready_before] {
+            installed(&s, &d);
+            made(&d, &[("attempts", b"1"), ("verified", b""), ("ready", b"")]);
+        }
+        paid_for(&ready, 1, false);
+        made(&ready_before, &[("coin", b"txid:0")]);
+        std::fs::create_dir_all(data.join("coins")).unwrap();
+        std::fs::write(data.join("coins/txid:0"), hex(&ready_before)).unwrap();
+        // Its test proof to make, one failed.
+        let testing = [0x12; 32];
+        installed(&s, &testing);
+        made(
+            &testing,
+            &[("attempts", b"1"), ("verified", b""), ("tests", b"1")],
+        );
+        paid_for(&testing, 2, false);
+        // Checked, its keys to install.
+        let verifying = [0x13; 32];
+        whole(&s, &verifying);
+        std::fs::create_dir_all(s.dir_of(&verifying).join("keys")).unwrap();
+        made(&verifying, &[("attempts", b"1"), ("verified", b"")]);
+        paid_for(&verifying, 3, false);
+        // Uploads under way: paid for, and from before payments.
+        let (uploading, uploading_before) = ([0x14; 32], [0x15; 32]);
+        made(&uploading, &[(&Part::Phase1.file(), b"x")]);
+        paid_for(&uploading, 4, false);
+        made(
+            &uploading_before,
+            &[(&Part::Phase1.file(), b"x"), ("coin", b"txid:1")],
+        );
+        // Refused for the hub's part, its payment kept; refused of its
+        // transcript, its payment used up, and so again once the release
+        // before stopped as it used it up, the marker left.
+        let (hubs, hers, stopped) = ([0x16; 32], [0x17; 32], [0x18; 32]);
+        made(
+            &hubs,
+            &[
+                ("attempts", b"2"),
+                ("failed", cut.as_bytes()),
+                ("verify.log", b""),
+            ],
+        );
+        paid_for(&hubs, 6, false);
+        for (d, proposal) in [(hers, 7), (stopped, 8)] {
+            made(&d, &[("attempts", b"1"), ("failed", unverified.as_bytes())]);
+            paid_for(&d, proposal, true);
+        }
+        std::fs::write(marker(&s, &stopped), hex(&[8; 32])).unwrap();
+        // Paid for, its upload not begun, or dropped as idle.
+        let absent = [0x19; 32];
+        paid_for(&absent, 9, false);
+        let all = [
+            ready,
+            ready_before,
+            testing,
+            verifying,
+            uploading,
+            uploading_before,
+            hubs,
+            hers,
+            stopped,
+            absent,
+        ];
+        let told = || all.map(|d| s.status(&d).unwrap());
+        let paid = || all.map(|d| s.paid(&d).unwrap());
+        let expected = [
+            Status::Ready,
+            Status::Ready,
+            Status::Testing,
+            Status::Verifying,
+            Status::Uploading {
+                parts: vec![Part::Phase1],
+            },
+            Status::Unpaid,
+            Status::Failed { reason: cut.into() },
+            Status::Failed {
+                reason: unverified.into(),
+            },
+            Status::Failed {
+                reason: unverified.into(),
+            },
+            Status::Absent,
+        ];
+        // But for the marker over a spend used up, which counts no more.
+        let paid_as_before = [
+            true, false, true, true, true, false, true, false, false, true,
+        ];
+        let before = tree(&data);
+        assert_eq!(told(), expected);
+        assert_eq!(paid(), paid_as_before);
+        for _ in 0..3 {
+            s.round().unwrap();
+        }
+        assert_eq!(tree(&data), before);
+        assert_eq!(told(), expected);
+        assert_eq!(paid(), paid_as_before);
+        assert_eq!(s.to_test(), vec![testing]);
+        assert_eq!(s.pending().unwrap(), 3);
+        // A transcript whole from before payments: checked, not paid for.
+        let queued = [0x1a; 32];
+        whole(&s, &queued);
+        made(&queued, &[("coin", b"txid:2")]);
+        assert_eq!(s.status(&queued).unwrap(), Status::Queued);
+        s.round().unwrap();
+        assert_eq!(attempts(&s, &queued).as_deref(), Some("1"));
+        assert_eq!(s.status(&queued).unwrap(), Status::Queued);
+    }
+
     /// An upload begun before payments, with none paid for, is told to be
     /// paid for to go on; a setup whole is checked as it was.
     #[test]
