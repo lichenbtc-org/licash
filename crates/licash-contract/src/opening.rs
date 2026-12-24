@@ -2270,8 +2270,10 @@ mod tests {
     #[derive(Default)]
     struct Trace {
         messages: Vec<(Kind, Vec<u8>)>,
-        states: Vec<(Phase, Vec<u8>, Vec<u8>, Vec<u8>)>,
+        states: Vec<Stored>,
     }
+    /// At a phase: her snapshot, whole and compact, and the hub's.
+    type Stored = (Phase, Vec<u8>, Vec<u8>, Vec<u8>);
     thread_local!(static TRACE: std::cell::RefCell<Trace> = Default::default());
     /// A wallet's script (P2WSH), told apart by `n`.
     fn wallet_script(n: u8) -> ScriptBuf {
