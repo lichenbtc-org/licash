@@ -14,14 +14,14 @@
 //! then opens contracts under it, the fee more.
 
 use lichen_babe::sp1::Key;
+use lichen_babe::Suite;
 use serde::{Deserialize, Serialize};
 
 /// The key of a setup, of its `groth16_vk.bin`. Its files record no curve,
-/// and no contract is in hand where they are read: every setup is of the
-/// curve of the first graph Licash builds.
+/// and no contract is in hand where they are read: every setup there is is
+/// on BN254.
 pub fn key(vk: &[u8]) -> anyhow::Result<Key> {
-    let graph = licash::recovery::PI1_ALONE_FROM;
-    Key::from_verified_setup(licash_contract::suite(graph), vk)
+    Key::from_verified_setup(Suite::Bn254, vk)
 }
 
 /// GET: the [`Status`] of the setup `digest` (hex) at the hub.

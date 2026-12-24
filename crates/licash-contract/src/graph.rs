@@ -164,7 +164,7 @@ impl HubPub {
     /// graph of id `graph` verifies ([`licash::recovery::pi1_wots`]).
     pub fn check(&self, graph: u32) -> Result<()> {
         wots_of(&self.b_key, 4, "a key for b′")?;
-        let suite = crate::suite(graph);
+        let suite = crate::suite(graph)?;
         ensure!(
             self.adaptor.len() == suite.digits(),
             "an adaptor key set per digit of π1"
@@ -197,11 +197,17 @@ impl HubPub {
 pub fn kind(base: &Base, mock: bool, own: Option<&Arc<lichen_babe::sp1::Key>>) -> Result<Kind> {
     if mock {
         ensure!(own.is_none(), "a key of her own under mock trust");
-        return Ok(Kind::Mock(crate::suite(base.parts().graph.id)));
+        return Ok(Kind::Mock(crate::suite(base.parts().graph.id)?));
     }
     let r = &base.parts().recipe;
+    let suite = crate::suite(base.parts().graph.id)?;
     match own {
         None => {
+            ensure!(
+                suite == Suite::Bn254,
+                "SP1 has no public Groth16 setup on BLS12-381 yet: such a contract needs a key \
+                 of her own"
+            );
             ensure!(
                 r.setup == lichen_babe::sp1::setup_digest(),
                 "the contract's proofs verify under a Groth16 setup this build does not have"
@@ -209,6 +215,7 @@ pub fn kind(base: &Base, mock: bool, own: Option<&Arc<lichen_babe::sp1::Key>>) -
             Ok(Kind::Sp1(r.program))
         }
         Some(key) => {
+            ensure!(key.suite() == suite, "a key of her own on another curve");
             ensure!(
                 r.setup == key.digest(),
                 "the contract's proofs verify under another Groth16 setup than her key's"
@@ -810,7 +817,7 @@ impl HubProves {
     /// What `assert` put on chain.
     pub fn assertion(&self, assert: &Transaction) -> Result<Assertion> {
         let args = link_args(assert);
-        let suite = crate::suite(self.spec.terms.id);
+        let suite = crate::suite(self.spec.terms.id)?;
         let lamport = match &self.graph.tail.pi1 {
             Pi1::Lamport(key) => key,
             // Read as the script does, a digit re-encoded as itself.
@@ -906,6 +913,15 @@ fn bits_of(digits: &[u8]) -> Vec<bool> {
         .collect()
 }
 
+/// The bytes of π2, a compressed point of G2, and of π3, one of G1, on
+/// `suite`.
+pub fn pi23_bytes(suite: Suite) -> (usize, usize) {
+    match suite {
+        Suite::Bn254 => (64, 32),
+        Suite::Bls12_381 => (96, 48),
+    }
+}
+
 /// What `assert` put on chain: π1's digits (read under the hub's key for
 /// them) and their signature (`preimages` under a Lamport key, `wots` under
 /// a Winternitz one, as the script read it). π2 and π3 are not on chain: the
@@ -920,11 +936,12 @@ pub struct Assertion {
 }
 
 impl Assertion {
-    /// The whole proof, π1 the chain's and π2 and π3 `pair` (96 bytes, as
-    /// the hub hands them over), if they are points.
+    /// The whole proof, π1 the chain's and π2 and π3 `pair` (of
+    /// [`pi23_bytes`], as the hub hands them over), if they are points.
     pub fn proof_with(&self, pair: &[u8]) -> Option<Proof> {
-        (pair.len() == 96).then_some(())?;
-        let (pi2, pi3) = pair.split_at(64);
+        let (pi2, pi3) = pi23_bytes(self.suite);
+        (pair.len() == pi2 + pi3).then_some(())?;
+        let (pi2, pi3) = pair.split_at(pi2);
         lichen_babe::statement::proof_of(self.suite, &self.bits, pi2, pi3)
     }
     /// The proof the hub answers a challenge on: `own`, the one it made and

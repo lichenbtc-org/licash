@@ -681,7 +681,7 @@ fn to_import(data: &Path) -> Result<(Vec<[u8; 32]>, Vec<Decided>)> {
                 let proof = pins.evidence(&tag)?.filter(|p| !p.is_empty());
                 let decoded = match proof {
                     Some(p) => {
-                        let suite = licash_contract::suite(base()?.parts().graph.id);
+                        let suite = licash_contract::suite(base()?.parts().graph.id)?;
                         lichen_babe::statement::proof_from_bytes(suite, &p).map(|d| (d, p))
                     }
                     None => None,

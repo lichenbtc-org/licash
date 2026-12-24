@@ -372,7 +372,7 @@ impl Opening {
             return Ok(garbler.reveal(digits));
         }
         let (dealer, dealing) = deal(
-            crate::suite(self.base.parts().graph.id).digits(),
+            crate::suite(self.base.parts().graph.id)?.digits(),
             (n - m) as usize,
             &mut ChaCha20Rng::from_seed(keys.garbler.derive_bytes("dealing")),
         );
@@ -474,7 +474,7 @@ impl HubOpening {
             .iter()
             .position(|n| *n == i)
             .context("instance not kept")?;
-        let suite = crate::suite(self.base.parts().graph.id);
+        let suite = crate::suite(self.base.parts().graph.id)?;
         let Some(inst) = Instance::from_bytes(suite, bytes) else {
             return Ok(None);
         };

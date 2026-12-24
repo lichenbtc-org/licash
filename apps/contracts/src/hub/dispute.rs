@@ -712,7 +712,8 @@ impl Openings {
         .map_err(|_| Refused::bad("not signed with the contract's claim key"))?;
         let loaded = self.signed_opening(id).await?;
         let o = &loaded.1;
-        let suite = licash_contract::suite(o.base.parts().graph.id);
+        let suite =
+            licash_contract::suite(o.base.parts().graph.id).map_err(Refused::unavailable)?;
         let own = self.own_proof(id, suite).map_err(Refused::unavailable)?;
         let a = o.babe.assertion(&assertion).map_err(Refused::unavailable)?;
         let proof = a
@@ -1617,7 +1618,7 @@ impl Openings {
         {
             return Ok(Played::Idle);
         }
-        let suite = licash_contract::suite(o.base.parts().graph.id);
+        let suite = licash_contract::suite(o.base.parts().graph.id)?;
         let journal = graph::journal(&o.base);
         let kind = graph::kind(&o.base, o.mock, o.setup.as_ref())?;
         let proof = match pins.evidence(&tag)?.filter(|p| !p.is_empty()) {
@@ -2004,7 +2005,7 @@ impl Openings {
                 }
             }
         };
-        let suite = licash_contract::suite(o.base.parts().graph.id);
+        let suite = licash_contract::suite(o.base.parts().graph.id)?;
         let journal = graph::journal(&o.base);
         let kind = graph::kind(&o.base, o.mock, o.setup.as_ref())?;
         let proof = match prover {
@@ -2420,11 +2421,18 @@ impl Openings {
     }
 
     /// The proof the hub asserted in opening `id`'s dispute: the one
-    /// pinned before it signed. None before it asserts.
+    /// pinned before it signed. None before it asserts; one pinned that
+    /// does not decode on `suite` is an error.
     fn own_proof(&self, id: &[u8; 32], suite: Suite) -> Result<Option<Proof>> {
         let pins = Responses::open(&self.data)?;
         let pinned = pins.evidence(&tagged(id, b"assert"))?;
-        Ok(pinned.and_then(|p| lichen_babe::statement::proof_from_bytes(suite, &p)))
+        pinned
+            .filter(|p| !p.is_empty())
+            .map(|p| {
+                lichen_babe::statement::proof_from_bytes(suite, &p)
+                    .context("the pinned proof does not decode")
+            })
+            .transpose()
     }
 
     /// She challenged the assertion: answered with the first kept
@@ -2443,14 +2451,8 @@ impl Openings {
     ) -> Result<Played> {
         // The proof the hub asserted, pinned before it signed: the block
         // shows no π2 and π3.
-        let suite = licash_contract::suite(o.base.parts().graph.id);
-        let own = match self.own_proof(id, suite) {
-            Ok(own) => own,
-            Err(e) => {
-                tracing::error!(id = %crate::hex_id(id), "the assertion pinned: {e:#}");
-                None
-            }
-        };
+        let suite = licash_contract::suite(o.base.parts().graph.id)?;
+        let own = self.own_proof(id, suite)?;
         for &i in &o.kept {
             let bytes = match self.store().kept_instance(id, i) {
                 Ok(b) => b,

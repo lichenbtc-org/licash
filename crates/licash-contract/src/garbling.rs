@@ -47,7 +47,7 @@ impl std::error::Error for Mismatch {}
 /// key of her own, which only her machine has, is not one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Statement {
-    Mock,
+    Mock(Suite),
     Sp1([u8; 32]),
 }
 
@@ -69,7 +69,7 @@ impl GarbleSpec {
         journal: &[u8],
     ) -> Result<Self> {
         let statement = match kind {
-            Kind::Mock(Suite::Bn254) => Statement::Mock,
+            Kind::Mock(suite) => Statement::Mock(*suite),
             Kind::Sp1(program) => Statement::Sp1(*program),
             _ => bail!("only a statement under SP1's public setup is garbled apart"),
         };
@@ -112,7 +112,8 @@ impl GarbleSpec {
         out.extend_from_slice(&self.instances.to_le_bytes());
         out.extend_from_slice(&self.kept.to_le_bytes());
         match self.statement {
-            Statement::Mock => out.push(0),
+            Statement::Mock(Suite::Bn254) => out.push(0),
+            Statement::Mock(Suite::Bls12_381) => out.push(2),
             Statement::Sp1(program) => {
                 out.push(1);
                 out.extend_from_slice(&program);
@@ -136,8 +137,9 @@ impl GarbleSpec {
         let instances = u32::from_le_bytes(take(4)?.try_into()?);
         let kept = u32::from_le_bytes(take(4)?.try_into()?);
         let statement = match take(1)?[0] {
-            0 => Statement::Mock,
+            0 => Statement::Mock(Suite::Bn254),
             1 => Statement::Sp1(take(32)?.try_into()?),
+            2 => Statement::Mock(Suite::Bls12_381),
             other => bail!("a statement of kind {other}"),
         };
         let length = u32::from_le_bytes(take(4)?.try_into()?) as usize;
@@ -182,7 +184,7 @@ impl GarbleSpec {
 
     fn made(&self) -> Garbler {
         let kind = match self.statement {
-            Statement::Mock => Kind::Mock(Suite::Bn254),
+            Statement::Mock(suite) => Kind::Mock(suite),
             Statement::Sp1(program) => Kind::Sp1(program),
         };
         Garbler::new(

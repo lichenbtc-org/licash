@@ -441,7 +441,7 @@ pub fn openings(data: &Path) -> Result<Vec<Summary>> {
             abandoned: row.abandoned,
             created_at: row.created_at.max(0) as u64,
             updated_at: row.updated_at.max(0) as u64,
-            terms: [store::FORMAT, store::OWN_KEY]
+            terms: store::READ
                 .contains(&row.format)
                 .then(|| peek(&row.state))
                 .flatten(),
@@ -2124,7 +2124,7 @@ fn refuse_unreadable(store: &Store, data: &Path) -> Result<()> {
         return Ok(());
     };
     let ids: Vec<_> = unreadable.iter().map(|(id, _)| crate::hex_id(id)).collect();
-    let (by, run) = match *format > store::OWN_KEY {
+    let (by, run) = match *format > store::BLS12_381_OWN_KEY {
         true => ("a later release", "run that release"),
         false => (
             "an earlier release (up to 4, proven with RISC Zero)",

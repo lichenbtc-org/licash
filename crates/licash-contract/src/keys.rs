@@ -136,7 +136,7 @@ impl HubKeys {
     pub fn for_graph(secret: &[u8; 32], graph: u32) -> Self {
         let root = Seed::new(tagged_hash("licash/contract/hub", &[&[DERIVATION], secret]));
         let prover = root.child("prover");
-        let suite = crate::suite(graph);
+        let suite = crate::suite(graph).expect("keys of a graph whose curve its caller checked");
         let pi1 = match licash::recovery::pi1_wots(graph) {
             true => Pi1Key::Wots(WotsKey::new(suite, &prover.child("pi1-wots"))),
             false => Pi1Key::Lamport(LamportKey::new(&prover, suite.digits())),

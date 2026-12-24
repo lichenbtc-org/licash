@@ -70,8 +70,8 @@ impl Openings {
         if !matches!(envelope.kind, Kind::Open) {
             return Err(Refused::bad("an opening starts with an Open"));
         }
-        let open = wire::Open::decode(&envelope.body, licash_contract::suite(graph))
-            .map_err(Refused::bad)?;
+        let suite = licash_contract::suite(graph).map_err(Refused::bad)?;
+        let open = wire::Open::decode(&envelope.body, suite).map_err(Refused::bad)?;
         // Only the owner of the coin she deposits opens on it: anyone else
         // would bind the hub's deposit for her reserve, and a place among
         // the openings under way, to a coin not theirs. Her coin is checked

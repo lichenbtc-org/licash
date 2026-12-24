@@ -40,12 +40,20 @@ pub const VERSION: u16 = 3;
 /// version, and of no other graph: a build that reads 3 alone refuses it as
 /// another opening version.
 pub const VERSION_WOTS: u16 = 4;
+/// 6: as 4, of the graph on BLS12-381 ([`crate::BLS12_381_GRAPH`]), whose
+/// keys, dealing, instances and own key are of that curve's sizes. Of that
+/// graph's openings and no other's. 5 is no version.
+pub const VERSION_BLS12_381: u16 = 6;
 
 /// The version of the messages of an opening of graph `graph`.
 pub fn version_of(graph: u32) -> u16 {
-    match licash::recovery::pi1_wots(graph) {
-        true => VERSION_WOTS,
-        false => VERSION,
+    match (
+        graph == crate::BLS12_381_GRAPH,
+        licash::recovery::pi1_wots(graph),
+    ) {
+        (true, _) => VERSION_BLS12_381,
+        (false, true) => VERSION_WOTS,
+        (false, false) => VERSION,
     }
 }
 
@@ -82,7 +90,7 @@ impl Kind {
     }
 
     pub fn peek(bytes: &[u8]) -> Option<Self> {
-        let known = [VERSION, VERSION_WOTS].map(u16::to_be_bytes);
+        let known = [VERSION, VERSION_WOTS, VERSION_BLS12_381].map(u16::to_be_bytes);
         if bytes.len() < 7 || bytes[..4] != MAGIC || !known.iter().any(|v| bytes[4..6] == *v) {
             return None;
         }
@@ -120,8 +128,9 @@ impl Envelope {
         w.0
     }
 
-    /// The message of any version this build reads ([`VERSION`] or
-    /// [`VERSION_WOTS`]), as an opening of unknown graph sends it.
+    /// The message of any version this build reads ([`VERSION`],
+    /// [`VERSION_WOTS`] or [`VERSION_BLS12_381`]), as an opening of unknown
+    /// graph sends it.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         Self::read(bytes).map(|(_, envelope)| envelope)
     }
@@ -145,7 +154,7 @@ impl Envelope {
         ensure!(r.array::<4>()? == MAGIC, "not an opening message");
         let version = r.u16()?;
         ensure!(
-            version == VERSION || version == VERSION_WOTS,
+            [VERSION, VERSION_WOTS, VERSION_BLS12_381].contains(&version),
             "another opening version"
         );
         let kind = Kind::from_u8(r.u8()?).context("unknown message kind")?;
@@ -453,7 +462,7 @@ impl<'a> Reader<'a> {
     /// that graph asks.
     pub fn hub_pub(&mut self, graph: u32) -> Result<HubPub> {
         let b_key = self.wots()?;
-        let suite = crate::suite(graph);
+        let suite = crate::suite(graph)?;
         let pi1 = match licash::recovery::pi1_wots(graph) {
             true => HubPi1::Wots(self.wots()?),
             false => HubPi1::Lamport(LamportPub(self.digits(suite, 20, |r| r.array())?)),
@@ -580,13 +589,23 @@ pub struct Open {
     /// The Groth16 key of her own setup of SP1's circuit the contract's
     /// proofs verify under, whose digest Base binds ([`Recipe::setup`]):
     /// none for SP1's public one. Last on the wire, and only there (its
-    /// [`OWN_KEY_BYTES`]), so that an Open of SP1's key is as it was.
+    /// [`own_key_bytes`]), so that an Open of SP1's key is as it was.
     pub setup: Option<Arc<lichen_babe::sp1::Key>>,
 }
 
-/// The size of [`Open::setup`] on the wire: gnark's encoding of a key of
-/// SP1's circuit, which has no commitments.
+/// The size of [`Open::setup`] on the wire on BN254: gnark's encoding of a
+/// key of SP1's circuit, which has no commitments.
 pub const OWN_KEY_BYTES: usize = 492;
+/// The same on BLS12-381.
+pub const OWN_KEY_BYTES_BLS12_381: usize = 732;
+
+/// The size of [`Open::setup`] on the wire on `suite`.
+pub fn own_key_bytes(suite: Suite) -> usize {
+    match suite {
+        Suite::Bn254 => OWN_KEY_BYTES,
+        Suite::Bls12_381 => OWN_KEY_BYTES_BLS12_381,
+    }
+}
 
 /// The Hub's deposit that swaps her reserve for notes, as she names it: the
 /// script the default pays her reserve to, and the fee the Hub keeps of it
@@ -662,9 +681,8 @@ message!(
         // Her own key, or none: SP1's is named by its absence alone.
         let setup = match r.0.len() {
             0 => None,
-            OWN_KEY_BYTES => {
-                let key =
-                    lichen_babe::sp1::Key::from_verified_setup(suite, r.take(OWN_KEY_BYTES)?)?;
+            n if n == own_key_bytes(suite) => {
+                let key = lichen_babe::sp1::Key::from_verified_setup(suite, r.take(n)?)?;
                 ensure!(mock == 0, "a key of her own under mock trust");
                 ensure!(
                     key.digest() != lichen_babe::sp1::setup_digest(),
