@@ -601,18 +601,18 @@ Every route answers an error with its status and a plain-text reason as the body
 | `/v1/contracts/setups/{digest}/paid` | POST | A `Release` (JSON, `Content-Type: application/json`) of [05-payments.md](05-payments.md): the spend that pays for the setup. | The status. |
 | `/v1/contracts/setups/{digest}/{part}` | PUT | The part's bytes, with a `Content-Length` header. | The status. |
 
-`GET` checks, in order: the digest is 64 hexadecimal digits (400); the hub opens contracts under holders' setups (404). It then answers the status. It takes no signature: any party may ask the status of any digest.
+`GET` checks, in order: the digest is 64 hexadecimal digits (400); the hub opens contracts under holders' setups (404). It then answers the status, or 503 if it cannot read what it holds of the setup, or cannot read what it holds of its payment while the setup is `unpaid`, `absent`, `uploading` or `queued` by what else it holds, or holds its whole transcript on a payment used up (step 4 of `POST .../paid`): it does not answer `unpaid` or `queued` then. It takes no signature: any party may ask the status of any digest.
 
 `POST .../paid` checks, in order:
 
 1. The body is a JSON `Release` (a body that is not is answered 4xx by the HTTP layer).
 2. The digest is valid (400).
 3. The hub opens contracts under holders' setups (404), and takes payments (503, `the hub takes no payment`).
-4. If the setup is already paid for, the status is answered at once and nothing is released.
+4. If the setup is already paid for, the status is answered at once and nothing is released. The hub takes the payments of a setup one at a time, through step 8: of two spends posted together for one setup, the second finds it paid for. A spend released before it is posted, as the reference wallet's is, has paid its fee whichever is taken: the hub records one, and the other, which it took for nothing, pays for the setup if posted again once it is `unpaid`, unless it paid for another setup or service meanwhile. If the hub cannot read what it holds of the setup or of its payment, or holds the setup's whole transcript on a payment used up (it stopped before it recorded a refusal), it answers 503 and nothing is released.
 5. The release decodes under keysets the hub knows, as a spend (400).
 6. The spend's public fee exceeds the hub's spending fee for a spend with that many outputs ([04-hub-api.md](04-hub-api.md)) by at least `own_setup_fee` sat (402, `the spend pays the hub {beyond} beyond its fee, {asked} is asked`; 503 if the hub cannot compute its fee). A spend with a lock counts as paying nothing beyond. The hub makes no check of the spend's outputs or of any address: the payment is the public fee, which the hub keeps as income.
 7. The hub releases the spend ([05-payments.md](05-payments.md)): 400 if it refuses it, 409 if it was taken as payment for another service of the hub already (a backup's, [17-backups.md](17-backups.md)), with nothing released, 503 if it cannot serve now. A spend the hub released before is released again without effect, unless it paid for another service.
-8. The payment is recorded: 409 if this spend paid another setup (`a spend pays one`), or if it paid this setup's check and that check is had (`pay again`); the spend is already released then. These two refusals carry the header `Licash-Spend: used`, and no other answer of the route does. A record of the spend that the hub cannot read, or that is not as the hub writes one, is answered 503 without the header, and nothing is recorded. The record is written for the spend first and for the setup second, so that repeating the same release after a stop completes it.
+8. The payment is recorded: 409 if this spend paid another setup (`a spend pays one`), or if it paid this setup's check and that check is had (`pay again`); the spend is already released then. These two refusals carry the header `Licash-Spend: used`, and no other answer of the route does. A record of the spend that the hub cannot read, or that is not as the hub writes one, is answered 503 without the header, and nothing is recorded. The record is written for the spend first and for the setup second, so that repeating the same release after a stop completes it. The spend's record is the authority: the setup's counts only while the spend it names is recorded as paying for this setup, its check not had.
 
 The spend is a payment of the holder's notes with a public fee of the hub's spending fee plus `own_setup_fee`, and its release is what the hub takes. The reference wallet pays its notes to itself, and only when the status is `unpaid`.
 
@@ -625,7 +625,7 @@ The hub does not refuse a payment for a setup that is `failed` once its earlier 
 1. The digest is valid, then `part` is `phase1` or `phase2` (400 for either).
 2. The hub opens contracts under holders' setups (404).
 3. `Content-Length` is present and a size the part may have (400).
-4. The setup is paid for (402).
+4. The hub reads what it holds of the setup and of its payment (503), and the setup is paid for (402).
 5. The setup is `absent`, or `uploading` without this part (409 otherwise, naming the state). A hub that already has two setups uploading, queued or verifying answers 503 for a setup it holds nothing of. A hub with less free disk than the part's largest size plus 8 GiB, after the room promised to parts being uploaded, answers 503.
 6. No upload of this part of this setup is under way (409).
 7. The body is read and written to a file of its own. The part is kept, whole, only if exactly `Content-Length` bytes arrived: more is 400 (`an upload longer than it said`), fewer or a broken connection is 400, and nothing is kept in either case. A part has no resume: it is sent again from its first byte.
@@ -641,7 +641,7 @@ When both parts are held, the hub checks the setups it holds one at a time. The 
 3. The proving key is derived from the transcript and installed where the hub's prover reads it.
 4. A test statement is proven by the hub's own prover under the installed keys and the proof verifies under the verifying key of step 2.
 
-A transcript that verifies is an honest setup of the circuit whatever its holder knows of it, so the holder cannot make a setup under which the hub cannot prove. A check that does not finish (out of time, a crash) is tried again, at most twice in all, and a failed test proof at most three times in all, because the fault may be the hub's; a setup that is still unfinished then is `failed` and its payment is not used up (it stays recorded for the setup). A transcript that does not verify, or is of another key, fails at once, and the payment is used up. **Reference default:** the checking program of a transcript runs within 12 hours and 64 GB of memory.
+A transcript that verifies is an honest setup of the circuit whatever its holder knows of it, so the holder cannot make a setup under which the hub cannot prove. A check that does not finish (out of time, a crash) is tried again, at most twice in all, and a failed test proof at most three times in all, because the fault may be the hub's; a setup that is still unfinished then is `failed` and its payment is not used up (it stays recorded for the setup). A transcript that does not verify, or is of another key, fails at once, and the payment is used up: the use is recorded for the spend before the refusal is, and a hub that cannot record the use records no refusal. **Reference default:** the checking program of a transcript runs within 12 hours and 64 GB of memory.
 
 ### Quote and Open
 
