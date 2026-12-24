@@ -3949,6 +3949,8 @@ mod tests {
                         .err(),
                     Holder::reserve(&holder).map(drop).err(),
                     Holder::deadlines(&holder).map(drop).err(),
+                    Holder::graph_of(&holder).map(drop).err(),
+                    Holder::graph_of(&compact).map(drop).err(),
                     Hub::load(&hub, &mock).map(drop).err(),
                     Hub::peek(&hub).map(drop).err(),
                 ] {
@@ -3969,6 +3971,8 @@ mod tests {
                         .err(),
                     Holder::reserve(&holder).map(drop).err(),
                     Holder::deadlines(&holder).map(drop).err(),
+                    Holder::graph_of(&holder).map(drop).err(),
+                    Holder::graph_of(&compact).map(drop).err(),
                     Hub::load(&hub, &mock).map(drop).err(),
                     Hub::peek(&hub).map(drop).err(),
                 ] {
