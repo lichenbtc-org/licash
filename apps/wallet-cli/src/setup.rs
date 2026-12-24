@@ -11,7 +11,7 @@ use std::time::Duration;
 use anyhow::{bail, Context as _};
 use clap::Subcommand;
 use licash::Msat;
-use licash_contracts::setup::{Part, Status, SETUP, SETUP_PAID, SETUP_PART};
+use licash_contracts::setup::{Part, Status, SETUP, SETUP_PAID, SETUP_PART, SPEND, SPEND_USED};
 use licash_transport::Http;
 use licash_wallet::{State, Wallet};
 use lichen_babe::sp1::Key;
@@ -86,9 +86,9 @@ async fn status(hub: &str, digest: &[u8; 32], proxy: Option<&str>) -> anyhow::Re
 /// or a refusal's reason, is far shorter.
 const MAX_ANSWER: usize = 64 * 1024;
 
-/// The body of `answer` as text, refused past [`MAX_ANSWER`] bytes: at
-/// once if it says it is longer, else once as much arrived.
-async fn text(mut answer: reqwest::Response) -> anyhow::Result<String> {
+/// The body of `answer`, refused past [`MAX_ANSWER`] bytes: at once if it
+/// says it is longer, else once as much arrived.
+async fn bytes(mut answer: reqwest::Response) -> anyhow::Result<Vec<u8>> {
     let too_long = || anyhow::anyhow!("an answer of more than {MAX_ANSWER} bytes");
     if answer
         .content_length()
@@ -103,7 +103,12 @@ async fn text(mut answer: reqwest::Response) -> anyhow::Result<String> {
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(String::from_utf8_lossy(&body).into_owned())
+    Ok(body)
+}
+
+/// The body of `answer` as text, as [`bytes`] reads it.
+async fn text(answer: reqwest::Response) -> anyhow::Result<String> {
+    Ok(String::from_utf8_lossy(&bytes(answer).await?).into_owned())
 }
 
 /// The file at `path` as a body, read on a thread of its own.
@@ -132,30 +137,51 @@ fn body(path: &Path) -> anyhow::Result<reqwest::Body> {
     Ok(reqwest::Body::wrap_stream(stream))
 }
 
-/// The spend `release` posted to `hub` as the payment for setup `digest`:
-/// its status then, or why the hub refused it (a refusal is its answer, a
-/// failure to ask is an error).
+/// What was answered to a payment posted for a setup.
+#[derive(Debug, PartialEq, Eq)]
+enum Posted {
+    /// Taken: the setup's status then.
+    Taken(Status),
+    /// The hub says its spend buys no check of the setup, nor ever will
+    /// (409, its [`SPEND`] [`SPEND_USED`], its reason text as a hub's is),
+    /// and why.
+    Used(String),
+    /// Refused otherwise, and why: by the hub, or by whatever answers on
+    /// the way to it, which says nothing of the spend.
+    Refused(String),
+}
+
+/// The spend `release` posted to `hub` as the payment for setup `digest`,
+/// and what was answered, read whole (a refusal is an answer, a failure
+/// to ask or to read one is an error).
 async fn post(
     hub: &str,
     digest: &[u8; 32],
     release: &licash_api::Release,
     proxy: Option<&str>,
-) -> anyhow::Result<Result<Status, String>> {
+) -> anyhow::Result<Posted> {
     let answer = client(proxy, Duration::from_secs(90))?
         .post(url(hub, SETUP_PAID, digest, None))
         .json(release)
         .send()
         .await?;
     let code = answer.status();
-    let body = text(answer).await?;
-    match code.is_success() {
-        true => Ok(Ok(serde_json::from_str(&body)?)),
-        false => Ok(Err(format!("{code}: {body}"))),
-    }
+    let mut said = answer.headers().get_all(SPEND).iter();
+    let marked = code == reqwest::StatusCode::CONFLICT
+        && matches!((said.next(), said.next()), (Some(of_it), None) if of_it == SPEND_USED);
+    let body = bytes(answer).await?;
+    let used = marked && std::str::from_utf8(&body).is_ok();
+    let why = format!("{code}: {}", String::from_utf8_lossy(&body));
+    Ok(match (code.is_success(), used) {
+        (true, _) => Posted::Taken(serde_json::from_slice(&body)?),
+        (false, true) => Posted::Used(why),
+        (false, false) => Posted::Refused(why),
+    })
 }
 
 /// The payments tried for one setup: one more only if the hub gave the
-/// last up for its fee, or refused it when posted after a stop.
+/// last up for its fee, says that it is used up, or is another hub than
+/// the one it was made at.
 const ATTEMPTS: u8 = 2;
 
 /// The key a payment for setup `digest` is made under, `attempt` of them.
@@ -165,9 +191,13 @@ fn payment_key(digest: &[u8; 32], attempt: u8) -> [u8; 32] {
 
 /// Pay `hub` for the check of setup `digest`: its fee for it as the public
 /// fee of a spend of the wallet's notes there ([`Wallet::pay_hub`]), then
-/// the spend posted to it. A payment made and not posted before (a stop
-/// between) is finished and posted first, not paid again: the hub refuses
-/// it if it paid for another setup, or its check is had.
+/// the spend posted to it. A payment made there before (a stop before it
+/// was posted, or before its answer came) is finished and posted first,
+/// and another is paid only once the hub says that one is used up
+/// ([`Posted::Used`]: it paid for a check that was had, or for another
+/// setup). Refused otherwise, or not answered by the hub, it is kept to
+/// post again: no other is paid. One made at another hub is none of this
+/// one's, and is not posted to it.
 async fn pay(
     wallet: &Wallet<Http>,
     hub: &str,
@@ -179,11 +209,19 @@ async fn pay(
     let fee = (info.contracts.as_ref()).and_then(|c| c.range.own_setup_fee);
     let fee = fee.with_context(|| format!("{hub} opens no contract under a setup of hers"))?;
     let price = Msat::sats(fee);
+    // Whether the wallet made a payment at `hub`, by any URL it knows it
+    // at: asked once the payment is read, as those URLs are only added to.
+    let made_here = |sent: &licash_wallet::Sent| -> anyhow::Result<bool> {
+        let here = wallet.hub_urls(hub)?;
+        anyhow::ensure!(!here.is_empty(), "{hub} is no hub of this wallet");
+        Ok(here.contains(&sent.hub))
+    };
     for attempt in 0..ATTEMPTS {
         let key = payment_key(digest, attempt);
         let (id, before) = match wallet.sent_by_key(&key)? {
             Some(sent) => match sent.state {
                 State::Abandoned(_) => continue,
+                _ if !made_here(&sent)? => continue,
                 State::Done => (sent.id, true),
                 _ => (wallet.finish_send(&sent.id).await?.id, true),
             },
@@ -208,9 +246,16 @@ async fn pay(
         let release = wallet.payment_release(&id)?;
         let posted = post(hub, digest, &release, proxy).await;
         match posted.with_context(|| format!("payment {id} made, not posted: upload again"))? {
-            Ok(status) => return Ok(status),
-            Err(_) if before => continue,
-            Err(why) => bail!("{hub}: payment {id} refused ({why})"),
+            Posted::Taken(status) => return Ok(status),
+            Posted::Used(_) if before => continue,
+            Posted::Refused(why) if before => bail!(
+                "{hub}: payment {id}, made before, refused ({why}): no other is paid, as the \
+                 answer does not mark it used up ({SPEND}: {SPEND_USED}; a hub of an earlier \
+                 build marks none). Upload again once the hub takes it, or marks it"
+            ),
+            Posted::Used(why) | Posted::Refused(why) => {
+                bail!("{hub}: payment {id} refused ({why})")
+            }
         }
     }
     bail!("{hub}: no payment for the check was accepted")
@@ -307,15 +352,17 @@ mod tests {
 
     /// A hub answering every request with `head`, then, if `endless`,
     /// chunks without end.
-    async fn answering(head: &'static str, endless: bool) -> String {
+    async fn answering(head: impl Into<Vec<u8>>, endless: bool) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        let head: Vec<u8> = head.into();
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
+                let head = head.clone();
                 tokio::spawn(async move {
                     let _ = stream.read(&mut [0; 4096]).await;
-                    stream.write_all(head.as_bytes()).await?;
+                    stream.write_all(&head).await?;
                     let chunk = [b"4000\r\n".to_vec(), vec![b'1'; 0x4000], b"\r\n".to_vec()];
                     if endless {
                         loop {
@@ -351,5 +398,74 @@ mod tests {
         .await;
         let why = format!("{:#}", status(&endless, &[0; 32], None).await.unwrap_err());
         assert!(why.contains("more than 65536 bytes"), "{why}");
+    }
+
+    /// An answer of `status` to a request, each of `marks` a line of its
+    /// head, `body` its body.
+    fn answer(status: &str, marks: &[&str], body: &[u8]) -> Vec<u8> {
+        let marks: String = marks.iter().map(|mark| format!("{mark}\r\n")).collect();
+        let length = body.len();
+        let head = format!("HTTP/1.1 {status}\r\n{marks}Content-Length: {length}\r\n\r\n");
+        [head.as_bytes(), body].concat()
+    }
+
+    /// What a payment posted is read as, answered `head`.
+    async fn posted(head: impl Into<Vec<u8>>, endless: bool) -> anyhow::Result<Posted> {
+        let release = r#"{"keyset":"01","signed":"00","witness":"00"}"#;
+        let release: licash_api::Release = serde_json::from_str(release).unwrap();
+        let hub = answering(head, endless).await;
+        post(&hub, &[0; 32], &release, None).await
+    }
+
+    /// A payment is read as used up only of a 409 whose one `licash-spend`
+    /// is `used`: of no other status with it, no other value of it, no
+    /// conflict without it, none whose reason is no text, and no answer
+    /// cut short or without end.
+    #[tokio::test]
+    async fn a_payment_is_used_up_only_as_a_conflict_marked_so_says() {
+        const USED: &str = "Licash-Spend: used";
+        let read = posted(answer("409 Conflict", &[USED], b"had"), false).await;
+        assert_eq!(read.unwrap(), Posted::Used("409 Conflict: had".into()));
+        let refused: [(&str, &[&str]); 12] = [
+            ("409 Conflict", &[]),
+            ("409 Conflict", &[USED, USED]),
+            ("409 Conflict", &["Licash-Spend: used, used"]),
+            ("409 Conflict", &["Licash-Spend: Used"]),
+            ("409 Conflict", &["Licash-Spend: "]),
+            ("409 Conflict", &["Licash-Spent: used"]),
+            ("400 Bad Request", &[USED]),
+            ("402 Payment Required", &[USED]),
+            ("404 Not Found", &[USED]),
+            ("410 Gone", &[USED]),
+            ("502 Bad Gateway", &[USED]),
+            ("503 Service Unavailable", &[USED]),
+        ];
+        for (status, marks) in refused {
+            let read = posted(answer(status, marks, b"had"), false).await.unwrap();
+            assert_eq!(read, Posted::Refused(format!("{status}: had")), "{marks:?}");
+        }
+        // Marked, its reason not text: no hub's answer.
+        let read = posted(answer("409 Conflict", &[USED], b"h\xffd"), false).await;
+        let unread = Posted::Refused("409 Conflict: h\u{fffd}d".into());
+        assert_eq!(read.unwrap(), unread);
+        // Not read whole, or taken and no status: an error, nothing said.
+        let cut = "HTTP/1.1 409 Conflict\r\nLicash-Spend: used\r\nContent-Length: 9\r\n\r\nhad";
+        assert!(posted(cut, false).await.is_err());
+        let endless =
+            "HTTP/1.1 409 Conflict\r\nLicash-Spend: used\r\nTransfer-Encoding: chunked\r\n\r\n";
+        assert!(posted(endless, true).await.is_err());
+        for body in [
+            &b"had"[..],
+            br#"{"state":"paid"}"#,
+            b"{\"state\":\"absent\xff\"}",
+        ] {
+            assert!(posted(answer("200 OK", &[], body), false).await.is_err());
+        }
+        // Taken, whatever else the answer carries.
+        for marks in [&[][..], &[USED]] {
+            let taken = answer("200 OK", marks, br#"{"state":"absent"}"#);
+            let read = posted(taken, false).await.unwrap();
+            assert_eq!(read, Posted::Taken(Status::Absent));
+        }
     }
 }
