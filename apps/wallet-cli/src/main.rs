@@ -1677,7 +1677,8 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     chain,
                 },
         } => {
-            let setup = setup.as_deref().map(setup::key_of).transpose()?;
+            let bn254 = |dir| setup::key_of(dir, lichen_babe::Suite::Bn254);
+            let setup = setup.as_deref().map(bn254).transpose()?;
             let ask = contract::Asked {
                 blocks,
                 max_price,

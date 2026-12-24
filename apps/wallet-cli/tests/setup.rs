@@ -1,6 +1,6 @@
 //! `contract setup upload`'s payment for a check, against a hub behind a
 //! front that offers setups of her own and answers the payments posted as
-//! each test scripts it.
+//! each test scripts it, on BN254 and on BLS12-381.
 
 #[allow(dead_code)]
 mod support;
@@ -19,8 +19,10 @@ use axum::{
     response::{IntoResponse, Response},
     Router,
 };
+use futures_util::StreamExt as _;
 use licash::{address::Address, crypto::tagged_hash};
 use licash_api::{Contracts, SpendFee};
+use licash_contracts::setup::Part;
 use licash_wallet::{Msat, Sent, State, Wallet};
 use serde_json::Value;
 use support::{wallet, Server};
@@ -44,6 +46,36 @@ enum Answer {
 
 const READY: Answer = Answer::Say(200, &[], r#"{"state":"ready"}"#);
 const USED: Answer = Answer::Say(409, &["used"], "had");
+/// Paid for, and Phase 1 held: Phase 2, the smaller, is all there is to send.
+const PHASE2_TO_SEND: Answer = Answer::Say(200, &[], r#"{"state":"uploading","parts":["phase1"]}"#);
+
+/// A setup's curve, as the routes, the payment keys and the key file of it
+/// have it.
+#[derive(Clone, Copy)]
+struct Curve {
+    setups: &'static str,
+    tag: &'static str,
+    suite: lichen_babe::Suite,
+    vk: &'static [u8],
+}
+
+fn bn254() -> Curve {
+    Curve {
+        setups: "/v1/contracts/setups",
+        tag: "licash/setup/payment",
+        suite: lichen_babe::Suite::Bn254,
+        vk: &sp1_verifier::GROTH16_VK_BYTES,
+    }
+}
+
+const BLS12_381: Curve = Curve {
+    setups: "/v1/contracts/setups-bls12-381",
+    tag: "licash/setup/payment/bls12-381",
+    suite: lichen_babe::Suite::Bls12_381,
+    vk: include_bytes!(
+        "../../../crates/licash-contract/tests/data/sp1-bls12-381-dev/sp1_bls12_381_dev_groth16_vk.bin"
+    ),
+};
 
 impl IntoResponse for Answer {
     fn into_response(self) -> Response {
@@ -75,11 +107,16 @@ struct Script {
     posted: Vec<Vec<u8>>,
     /// Whether the next release asked of the hub is cut, the hub not asked.
     cut_release: bool,
+    /// Whether its info says it takes setups on BLS12-381.
+    bls12_381: bool,
+    /// The requests under `/v1/contracts/`, as `METHOD path`, and, before
+    /// each payment posted, none other of it.
+    asked: Vec<String>,
 }
 
 /// A hub as a wallet knows it: the service of a [`Server`], its info
 /// offering a check of a setup at [`PRICE`], with the setup of one digest
-/// unpaid and its payments answered as scripted.
+/// and curve unpaid, its payments answered as scripted and its parts taken.
 struct Front {
     url: String,
     script: Arc<Mutex<Script>>,
@@ -87,9 +124,13 @@ struct Front {
 
 impl Front {
     fn start(hub: &Server, digest: &[u8; 32]) -> Self {
+        Self::of(hub, bn254(), digest)
+    }
+
+    fn of(hub: &Server, curve: Curve, digest: &[u8; 32]) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let script = Arc::new(Mutex::new(Script::default()));
-        let status = format!("/v1/contracts/setups/{}", hex::encode(digest));
+        let status = format!("{}/{}", curve.setups, hex::encode(digest));
         let (real, scripted) = (hub.url(), script.clone());
         let (bound, addr) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -104,8 +145,19 @@ impl Front {
                     let (status, script) = (status.clone(), scripted.clone());
                     async move {
                         let path = request.uri().path().to_owned();
+                        if path.starts_with("/v1/contracts/") {
+                            let asked = format!("{} {path}", request.method());
+                            script.lock().unwrap().asked.push(asked);
+                        }
                         if path == status {
                             return r#"{"state":"unpaid"}"#.into_response();
+                        }
+                        if request.method() == Method::PUT && path.starts_with(&status) {
+                            let mut body = request.into_body().into_data_stream();
+                            while let Some(chunk) = body.next().await {
+                                chunk.unwrap();
+                            }
+                            return r#"{"state":"queued"}"#.into_response();
                         }
                         if path == format!("{status}/paid") && request.method() == Method::POST {
                             let body = to_bytes(request.into_body(), usize::MAX).await.unwrap();
@@ -119,9 +171,10 @@ impl Front {
                         }
                         let cut = path == licash_api::RELEASE
                             && std::mem::take(&mut script.lock().unwrap().cut_release);
+                        let bls12_381 = script.lock().unwrap().bls12_381;
                         match cut {
                             true => Answer::Cut.into_response(),
-                            false => relay(&client, &real, request).await,
+                            false => relay(&client, &real, request, bls12_381).await,
                         }
                     }
                 });
@@ -138,6 +191,15 @@ impl Front {
         self.script.lock().unwrap().answers = answers.iter().copied().collect();
     }
 
+    fn takes_bls12_381(&self) {
+        self.script.lock().unwrap().bls12_381 = true;
+    }
+
+    /// The requests under `/v1/contracts/` since last asked.
+    fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut self.script.lock().unwrap().asked)
+    }
+
     fn cut_release(&self) {
         self.script.lock().unwrap().cut_release = true;
     }
@@ -149,7 +211,12 @@ impl Front {
 }
 
 /// `request` asked of the hub at `real`, its info offering setups.
-async fn relay(client: &reqwest::Client, real: &str, request: Request) -> Response {
+async fn relay(
+    client: &reqwest::Client,
+    real: &str,
+    request: Request,
+    bls12_381: bool,
+) -> Response {
     let (parts, body) = request.into_parts();
     let path = parts.uri.path_and_query().unwrap().as_str();
     let mut asked = client.request(parts.method.clone(), format!("{real}{path}"));
@@ -163,7 +230,9 @@ async fn relay(client: &reqwest::Client, real: &str, request: Request) -> Respon
     let mut body = answer.bytes().await.unwrap().to_vec();
     if parts.uri.path() == "/v1/info" {
         let mut info: Value = serde_json::from_slice(&body).unwrap();
-        info["contracts"] = serde_json::to_value(offered()).unwrap();
+        let mut offered = offered();
+        offered.range.own_setup_bls12_381 = bls12_381;
+        info["contracts"] = serde_json::to_value(offered).unwrap();
         body = serde_json::to_vec(&info).unwrap();
     }
     let mut response = (code, body).into_response();
@@ -223,11 +292,19 @@ struct Payer {
     address: Address,
     setup: PathBuf,
     digest: [u8; 32],
+    /// The tag of its payments' keys.
+    tag: &'static str,
+    /// What `--suite` is given, if anything.
+    suite: Option<&'static str>,
     _dir: tempfile::TempDir,
 }
 
 impl Payer {
     fn new() -> Self {
+        Self::of(bn254(), None)
+    }
+
+    fn of(curve: Curve, suite: Option<&'static str>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("wallet.sqlite");
         let created: Value =
@@ -235,14 +312,15 @@ impl Payer {
         let address = hex::decode(created["address"].as_str().unwrap()).unwrap();
         let setup = dir.path().join("setup");
         std::fs::create_dir(&setup).unwrap();
-        let bytes: &[u8] = &sp1_verifier::GROTH16_VK_BYTES;
-        std::fs::write(setup.join("groth16_vk.bin"), bytes).unwrap();
-        let key = lichen_babe::sp1::Key::from_verified_setup(lichen_babe::Suite::Bn254, bytes).unwrap();
+        std::fs::write(setup.join("groth16_vk.bin"), curve.vk).unwrap();
+        let key = lichen_babe::sp1::Key::from_verified_setup(curve.suite, curve.vk).unwrap();
         Self {
             wallet: file,
             address: Address::from_bytes(&address).unwrap(),
             setup,
             digest: key.digest(),
+            tag: curve.tag,
+            suite,
             _dir: dir,
         }
     }
@@ -257,15 +335,25 @@ impl Payer {
     }
 
     fn upload(&self, front: &Front) -> Output {
+        self.command("upload", front, &[])
+    }
+
+    /// `contract setup <command>` of the setup at `front`, `more` first.
+    fn command(&self, command: &str, front: &Front, more: &[&str]) -> Output {
         let setup: &Path = &self.setup;
-        let args = [
-            "contract",
-            "setup",
-            "upload",
-            &front.url,
-            setup.to_str().unwrap(),
-        ];
+        let mut args = more.to_vec();
+        args.extend(["contract", "setup", command, &front.url]);
+        args.push(setup.to_str().unwrap());
+        if let Some(suite) = self.suite {
+            args.extend(["--suite", suite]);
+        }
         wallet(&self.wallet, &args, None)
+    }
+
+    /// A part's file of `length` bytes, holding nothing on disk.
+    fn part(&self, part: Part, length: u64) {
+        let file = std::fs::File::create(self.setup.join(part.file())).unwrap();
+        file.set_len(length).unwrap();
     }
 
     fn opened(&self) -> Wallet<licash_transport::Http> {
@@ -276,7 +364,7 @@ impl Payer {
     /// The payment under the key of `attempt`, if one was made.
     fn keyed(&self, attempt: u8) -> Option<Sent> {
         let parts: [&[u8]; 2] = [&self.digest, &[attempt]];
-        let key = tagged_hash("licash/setup/payment", &parts);
+        let key = tagged_hash(self.tag, &parts);
         self.opened().sent_by_key(&key).unwrap()
     }
 
@@ -520,4 +608,168 @@ fn a_setup_check_paid_to_a_hub_is_its_payment_at_another_url_of_it() {
         (paid[0].clone().map(|p| p.0), elsewhere)
     );
     assert_eq!(front.posted(), posted);
+}
+
+/// The least size of `part` on the curve `curve`.
+fn size(curve: Curve, part: Part) -> u64 {
+    *part.sizes(curve.suite).start()
+}
+
+/// What an upload from unpaid asks of a hub holding Phase 1 once paid, at
+/// the routes of `curve`.
+fn uploaded(curve: Curve, payer: &Payer) -> [String; 3] {
+    let setup = format!("{}/{}", curve.setups, hex::encode(payer.digest));
+    [
+        format!("GET {setup}"),
+        format!("POST {setup}/paid"),
+        format!("PUT {setup}/phase2"),
+    ]
+}
+
+/// A BN254 setup is paid for and uploaded alike without `--suite` and with
+/// `--suite bn254`: the routes, the payment's key and what is said are
+/// those of the release before the flag.
+#[test]
+fn a_bn254_setup_is_uploaded_alike_with_and_without_the_suite_flag() {
+    for suite in [None, Some("bn254")] {
+        let hub = Server::start(FEE);
+        let payer = Payer::of(bn254(), suite);
+        let front = Front::start(&hub, &payer.digest);
+        payer.fund(&hub, &front);
+        front.answer(&[PHASE2_TO_SEND]);
+        let phase2 = size(bn254(), Part::Phase2);
+        payer.part(Part::Phase2, phase2);
+
+        let output = payer.upload(&front);
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let digest = hex::encode(payer.digest);
+        assert_eq!(
+            ok(output),
+            format!("setup {digest}: queued for its check\n")
+        );
+        assert_eq!(
+            stderr,
+            format!(
+                "paying {} 40 sat for the check\nuploading phase2 ({phase2} bytes)\n",
+                front.url
+            )
+        );
+        assert_eq!(front.asked(), uploaded(bn254(), &payer));
+        assert!(matches!(payer.payments(), [Some(_), None]));
+
+        let said = ok(payer.command("status", &front, &[]));
+        let unpaid = "not paid for: `setup upload` pays the hub, then uploads it";
+        assert_eq!(said, format!("setup {digest}: {unpaid}\n"));
+        assert_eq!(front.asked(), uploaded(bn254(), &payer)[..1]);
+    }
+}
+
+/// A BLS12-381 setup is paid for and uploaded at that curve's routes, its
+/// payment under a key of its own, the holder told first that no contract
+/// opens under it: on stderr, `--json`'s answer as a BN254 setup's.
+#[test]
+fn a_bls12_381_setup_is_paid_for_and_uploaded_at_its_own_routes() {
+    let hub = Server::start(FEE);
+    let payer = Payer::of(BLS12_381, Some("bls12-381"));
+    let front = Front::of(&hub, BLS12_381, &payer.digest);
+    front.takes_bls12_381();
+    payer.fund(&hub, &front);
+    front.answer(&[PHASE2_TO_SEND]);
+    payer.part(Part::Phase2, size(BLS12_381, Part::Phase2));
+    let digest = hex::encode(payer.digest);
+    let notice = format!(
+        "{} opens no contract under a setup on BLS12-381 yet: the fee buys its check alone\n",
+        front.url
+    );
+
+    let said = ok(payer.command("status", &front, &[]));
+    let unpaid = "not paid for: `setup upload --suite bls12-381` pays the hub, then uploads it";
+    assert_eq!(said, format!("setup {digest}: {unpaid}\n"));
+    assert_eq!(front.asked(), uploaded(BLS12_381, &payer)[..1]);
+
+    let output = payer.command("upload", &front, &["--json"]);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let answer: Value = serde_json::from_str(&ok(output)).unwrap();
+    assert_eq!(
+        answer,
+        serde_json::json!({"setup": digest, "status": {"state": "queued"}})
+    );
+    assert_eq!(stderr, notice);
+    assert_eq!(front.asked(), uploaded(BLS12_381, &payer));
+    let paid = payer.payments();
+    assert!(matches!(paid, [Some(_), None]), "{paid:?}");
+    assert_eq!(front.posted(), [payer.release(&paid[0])]);
+}
+
+/// A hub whose info does not say it takes setups on BLS12-381 is refused,
+/// named, before anything of the setup is asked of it or paid.
+#[test]
+fn a_hub_that_does_not_say_it_takes_bls12_381_is_paid_nothing() {
+    let hub = Server::start(FEE);
+    let payer = Payer::of(BLS12_381, Some("bls12-381"));
+    let front = Front::of(&hub, BLS12_381, &payer.digest);
+    payer.fund(&hub, &front);
+
+    let says = format!("{} takes no setup on BLS12-381: nothing is paid", front.url);
+    failed(payer.upload(&front), &says);
+    assert!(front.asked().is_empty());
+    assert_eq!(payer.payments(), [None, None]);
+}
+
+/// On BLS12-381 too another payment is made only once the hub marks the
+/// earlier one used up, the notice said before it is paid and posted.
+#[test]
+fn a_bls12_381_setup_check_is_paid_again_only_once_marked_used_up() {
+    let hub = Server::start(FEE);
+    let payer = Payer::of(BLS12_381, Some("bls12-381"));
+    let front = Front::of(&hub, BLS12_381, &payer.digest);
+    front.takes_bls12_381();
+    payer.fund(&hub, &front);
+
+    front.answer(&[Answer::Say(503, &[], "down")]);
+    let stderr = failed(payer.upload(&front), "refused (503 ");
+    let at = |says: &str| {
+        stderr
+            .find(says)
+            .unwrap_or_else(|| panic!("{stderr:?} lacks {says:?}"))
+    };
+    assert!(at("opens no contract under a setup on BLS12-381") < at("paying "));
+    let first = payer.payments();
+    assert!(matches!(first, [Some(_), None]), "{first:?}");
+    let body = payer.release(&first[0]);
+    assert_eq!(front.posted(), std::slice::from_ref(&body));
+
+    front.answer(&[Answer::Say(409, &[], "pay again")]);
+    failed(payer.upload(&front), "no other is paid");
+    assert_eq!(payer.payments(), first);
+    assert_eq!(front.posted(), std::slice::from_ref(&body));
+
+    front.answer(&[USED, READY]);
+    ok(payer.upload(&front));
+    let both = payer.payments();
+    assert_eq!(both[0], first[0]);
+    assert!(both[1].is_some());
+    assert_eq!(front.posted(), [body, payer.release(&both[1])]);
+}
+
+/// A setup's files are read on the curve `--suite` names, BN254 without it:
+/// a directory of the other curve fails before the hub is asked anything.
+#[test]
+fn a_setup_of_the_other_curve_fails_before_anything_is_asked_or_paid() {
+    let hub = Server::start(FEE);
+    let cases = [
+        (bn254(), Some("bls12-381"), "no verifying key on BLS12-381"),
+        (BLS12_381, None, "groth16_vk.bin: "),
+    ];
+    for (curve, suite, says) in cases {
+        let payer = Payer::of(curve, suite);
+        let front = Front::of(&hub, curve, &payer.digest);
+        front.takes_bls12_381();
+        payer.fund(&hub, &front);
+        for command in ["upload", "status"] {
+            failed(payer.command(command, &front, &[]), says);
+        }
+        assert!(front.asked().is_empty());
+        assert_eq!(payer.payments(), [None, None]);
+    }
 }
