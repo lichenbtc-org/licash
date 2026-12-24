@@ -5,6 +5,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(feature = "prove-bn254")]
+const HOST: &str = env!("CARGO_BIN_EXE_licash-sp1");
+#[cfg(feature = "prove-bls12-381")]
+const HOST: &str = env!("CARGO_BIN_EXE_licash-sp1-bls12-381");
+
 const BLS_KEY: &[u8] = include_bytes!("../fixtures/sp1_bls12_381_dev_groth16_vk.bin");
 const VERSION: &str = "v6.1.0";
 
@@ -75,7 +80,7 @@ impl Machine {
 
     /// Run the host, its paths relative to this machine: its error, if any.
     fn run(&self, args: &[&str]) -> Result<(), String> {
-        let out = Command::new(env!("CARGO_BIN_EXE_licash-sp1"))
+        let out = Command::new(HOST)
             .current_dir(self.0.path())
             .env("LICASH_SP1_SHARE", self.at("share"))
             .env("SP1_GROTH16_CIRCUIT_PATH", self.at("public"))
@@ -164,15 +169,28 @@ fn a_bls12_381_setup_installs_from_the_circuit_named_and_takes_no_other_curves_k
     m.refused(&["setup-install", "keys", "own"], NOT_BN254);
 }
 
-#[test]
-fn a_setup_is_proven_under_on_its_own_curve_alone() {
+/// A setup of each curve, installed.
+fn installed() -> Machine {
     let m = Machine::new();
     m.write(&format!("bn/{VERSION}/.complete"), b"");
     m.write(&format!("bn/{VERSION}/groth16_vk.bin"), bn_key());
     m.write(&format!("bls/{VERSION}/.complete"), b"");
     m.write(&format!("bls/{VERSION}/groth16_vk.bin"), BLS_KEY);
-    let test = |setup| ["setup-test", "work", "no.elf", "--setup", setup];
-    let bls = |args: &[&'static str]| [args, &["--suite", "bls12-381"]].concat();
+    m
+}
+
+fn test(setup: &str) -> [&str; 5] {
+    ["setup-test", "work", "no.elf", "--setup", setup]
+}
+
+fn bls<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    [args, &["--suite", "bls12-381"]].concat()
+}
+
+#[cfg(feature = "prove-bn254")]
+#[test]
+fn a_setup_is_proven_under_on_its_own_curve_alone() {
+    let m = installed();
 
     m.refused(&test("bls"), NOT_BN254);
     m.refused(&test("bn"), "no program at");
@@ -192,4 +210,32 @@ fn a_setup_is_proven_under_on_its_own_curve_alone() {
     m.refused(&["probe", "--suite", "bls12-381"], "--suite is of");
     m.refused(&["hp-exec", "in", "--suite", "bn254"], "--suite is of");
     m.refused(&["setup-test", "work", "--suite", "p256"], "no suite p256");
+}
+
+/// Refused before SP1's prover is reached, and so before it could download
+/// SP1's public BN254 setup over a directory without `.complete`.
+#[cfg(feature = "prove-bls12-381")]
+#[test]
+fn a_setup_is_proven_under_on_its_own_curve_alone() {
+    let m = installed();
+    m.write(&format!("half/{VERSION}/groth16_vk.bin"), BLS_KEY);
+    // Accepted up to the program, which there is none of.
+    m.refused(&bls(&test("bls")), "no program at");
+    m.refused(&bls(&test("bn")), NOT_BLS);
+    m.refused(&bls(&test("half")), "no setup installed");
+    m.refused(&bls(&test("none")), "no setup installed");
+    for args in [&["setup-test", "work"][..], &["hp-prove", "in", "work"]] {
+        m.refused(&bls(args), "SP1 has no public Groth16 setup on BLS12-381");
+        m.refused(args, "does not prove on BN254");
+    }
+    for args in [
+        &test("bn")[..],
+        &["hp-prove", "in", "work", "--setup", "bn"],
+        &["chain-prove", "in", "work"],
+        &["bench", "out.json"],
+    ] {
+        m.refused(args, "does not prove on BN254");
+    }
+    m.refused(&test("bls"), NOT_BN254);
+    m.refused(&["probe", "--suite", "bls12-381"], "--suite is of");
 }

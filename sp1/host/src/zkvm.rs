@@ -251,6 +251,13 @@ pub async fn prove(
     stdin: SP1Stdin,
     groth16: bool,
 ) -> Result<SP1ProofWithPublicValues> {
+    #[cfg(feature = "prove-bls12-381")]
+    if groth16 {
+        Suite::PROVER.check_setup(
+            &crate::probe::groth16_dir(),
+            std::env::var("SP1_CIRCUIT_MODE").ok().as_deref(),
+        )?;
+    }
     let request = client.prove(pk, stdin).with_proof_nonce(NONCE);
     let proof = match groth16 {
         true => request.groth16().await,

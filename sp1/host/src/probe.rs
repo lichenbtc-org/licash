@@ -266,6 +266,10 @@ fn groth16_problem() -> Option<String> {
 pub async fn probe(program: Option<&str>) -> Value {
     let device = device();
     let mut problems = Vec::new();
+    // The probe is BN254's: the public setup it looks for is.
+    if let Err(e) = crate::suite::Suite::Bn254.check_prover(false) {
+        problems.push(format!("{e:#}"));
+    }
     problems.extend(groth16_problem());
     if device == Device::Cuda {
         if let Err(e) = check_gpu_server() {

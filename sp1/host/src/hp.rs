@@ -118,12 +118,15 @@ pub async fn prove_input(
     let out = work.join("proof.json");
     if out.exists() {
         // Kept from a run on this input and program, or none to take.
-        check_export(&id, &expected, &read(&out)?).with_context(|| {
-            format!(
-                "{}: remove the work directory to prove again",
-                out.display()
-            )
-        })?;
+        let kept = read(&out)?;
+        check_export(&id, &expected, &kept)
+            .and_then(|()| Suite::PROVER.check_kept(&kept))
+            .with_context(|| {
+                format!(
+                    "{}: remove the work directory to prove again",
+                    out.display()
+                )
+            })?;
         println!("hp: proven already: {}", out.display());
         return Ok(());
     }
@@ -135,7 +138,7 @@ pub async fn prove_input(
         "the proof's journal is not the library's"
     );
     let seal = zkvm::seal(
-        Suite::Bn254,
+        Suite::PROVER,
         &proof.bytes(),
         proof.public_values.as_slice(),
         &id,

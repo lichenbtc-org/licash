@@ -15,6 +15,13 @@ pub enum Suite {
 }
 
 impl Suite {
+    /// The curve this build proves Groth16 on.
+    pub const PROVER: Suite = if cfg!(feature = "prove-bls12-381") {
+        Suite::Bls12381
+    } else {
+        Suite::Bn254
+    };
+
     pub fn name(self) -> &'static str {
         match self {
             Suite::Bn254 => "bn254",
@@ -117,19 +124,53 @@ impl Suite {
         Ok(())
     }
 
-    /// That this build proves Groth16 on this curve, `own` saying whether
-    /// under a contract's own setup.
+    /// That this build proves on this curve, `own` saying whether under a
+    /// contract's own setup.
     pub fn check_prover(self, own: bool) -> Result<()> {
         match self {
-            Suite::Bn254 => Ok(()),
             Suite::Bls12381 if !own => bail!(
                 "SP1 has no public Groth16 setup on BLS12-381 yet: name a contract's own with --setup"
             ),
+            suite if suite == Self::PROVER => Ok(()),
             Suite::Bls12381 => bail!(
                 "this build does not prove on BLS12-381: it proves with SP1's release, on BN254 \
-                 alone, and SP1's prover on BLS12-381 (succinctlabs/sp1#3086) is not built in"
+                 alone (licash-sp1-bls12-381 proves on BLS12-381)"
+            ),
+            Suite::Bn254 => bail!(
+                "this build does not prove on BN254: it proves with SP1's pull request \
+                 (succinctlabs/sp1#3086), on BLS12-381 alone (licash-sp1 proves on BN254)"
             ),
         }
+    }
+
+    /// That `seal`, a kept export's, in hex, is a seal on this curve: the two
+    /// builds keep their exports alike, and one is never taken for the other's.
+    pub fn check_kept(self, export: &[u8]) -> Result<()> {
+        let export: serde_json::Value = serde_json::from_slice(export).context("the kept proof")?;
+        ensure!(
+            export["seal"].as_str().map(str::len) == Some(2 * self.seal_len()),
+            "the kept proof has no {} seal",
+            self.name()
+        );
+        Ok(())
+    }
+
+    /// Before SP1 is asked for a Groth16 proof with the setup at `dir`: that
+    /// the pull request's SDK reads it and nothing else. Without `.complete`
+    /// it downloads SP1's public setup, which is BN254's, over `dir`; in
+    /// development mode it reads another directory.
+    #[cfg(any(feature = "prove-bls12-381", test))]
+    pub fn check_setup(self, dir: &Path, mode: Option<&str>) -> Result<()> {
+        ensure!(
+            mode != Some("dev"),
+            "SP1_CIRCUIT_MODE=dev proves with development keys, not the setup named: unset it"
+        );
+        ensure!(
+            dir.join(".complete").is_file(),
+            "no setup installed at {} (setup-install)",
+            dir.display()
+        );
+        self.check_key_at(&dir.join("groth16_vk.bin"))
     }
 }
 
@@ -203,6 +244,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(feature = "prove-bn254")]
     #[test]
     fn this_build_proves_on_bn254_alone() {
         Suite::Bn254.check_prover(false).unwrap();
@@ -211,5 +253,52 @@ pub(crate) mod tests {
         assert!(e.to_string().contains("no public Groth16 setup"), "{e}");
         let e = Suite::Bls12381.check_prover(true).unwrap_err();
         assert!(e.to_string().contains("does not prove"), "{e}");
+    }
+
+    #[cfg(feature = "prove-bls12-381")]
+    #[test]
+    fn this_build_proves_on_bls12_381_under_a_setup_alone() {
+        Suite::Bls12381.check_prover(true).unwrap();
+        let e = Suite::Bls12381.check_prover(false).unwrap_err();
+        assert!(e.to_string().contains("no public Groth16 setup"), "{e}");
+        for own in [false, true] {
+            let e = Suite::Bn254.check_prover(own).unwrap_err();
+            assert!(e.to_string().contains("does not prove on BN254"), "{e}");
+        }
+    }
+
+    #[test]
+    fn sp1_is_asked_to_prove_only_with_a_complete_setup_of_the_curve() {
+        let dir = tempfile::tempdir().unwrap();
+        let check = |mode| {
+            Suite::Bls12381
+                .check_setup(dir.path(), mode)
+                .map_err(|e| format!("{e:#}"))
+        };
+        let keep = |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
+        keep("groth16_vk.bin", BLS_KEY);
+        assert!(check(None).unwrap_err().contains("no setup installed"));
+        keep(".complete", b"");
+        check(None).unwrap();
+        check(Some("release")).unwrap();
+        assert!(check(Some("dev")).unwrap_err().contains("SP1_CIRCUIT_MODE"));
+        keep("groth16_vk.bin", *sp1_verifier::GROTH16_VK_BYTES);
+        assert!(check(None)
+            .unwrap_err()
+            .contains("not a bls12-381 Groth16 key"));
+    }
+
+    #[test]
+    fn a_kept_export_is_of_its_curve_alone() {
+        let export = |len| serde_json::json!({ "seal": "00".repeat(len) }).to_string();
+        for suite in [Suite::Bn254, Suite::Bls12381] {
+            suite
+                .check_kept(export(suite.seal_len()).as_bytes())
+                .unwrap();
+        }
+        for (suite, other) in [(Suite::Bn254, 384), (Suite::Bls12381, 256)] {
+            assert!(suite.check_kept(export(other).as_bytes()).is_err());
+            assert!(suite.check_kept(b"{}").is_err());
+        }
     }
 }
