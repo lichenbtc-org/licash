@@ -966,13 +966,14 @@ impl Prover {
     /// The input of `id`'s proof, frozen as `input` unless it was before:
     /// its bytes. A statement that verifies a receipt of the chain program
     /// freezes it with `input`, before it: the proof is made of that receipt
-    /// alone, whatever the chain proves later.
+    /// alone, whatever the chain proves later. One frozen and unreadable is
+    /// an error: nothing is written over it.
     pub fn freeze(&self, id: &[u8; 32], input: &[u8], receipt: Option<&Path>) -> Result<Vec<u8>> {
-        let dir = self.dir(id);
-        let path = dir.join("input.bin");
-        if let Ok(frozen) = std::fs::read(&path) {
+        if let Some(frozen) = self.frozen(id)? {
             return Ok(frozen);
         }
+        let dir = self.dir(id);
+        let path = dir.join("input.bin");
         std::fs::create_dir_all(&dir)?;
         if let Some(receipt) = receipt {
             let part = dir.join("chain.part");
@@ -988,8 +989,13 @@ impl Prover {
     }
 
     /// The frozen input of `id`'s proof, if it is.
-    pub fn frozen(&self, id: &[u8; 32]) -> Option<Vec<u8>> {
-        std::fs::read(self.dir(id).join("input.bin")).ok()
+    pub fn frozen(&self, id: &[u8; 32]) -> Result<Option<Vec<u8>>> {
+        let path = self.dir(id).join("input.bin");
+        match std::fs::read(&path) {
+            Ok(frozen) => Ok(Some(frozen)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
+        }
     }
 
     /// The seal of `id`'s proof, once made: its `proof.json`, set aside
@@ -3073,10 +3079,39 @@ pub(super) mod tests {
                 tail: 1.0,
             },
         );
-        assert_eq!(p.frozen(&[1; 32]), None);
+        assert_eq!(p.frozen(&[1; 32]).unwrap(), None);
         assert_eq!(p.freeze(&[1; 32], b"first", None).unwrap(), b"first");
         assert_eq!(p.freeze(&[1; 32], b"later", None).unwrap(), b"first");
-        assert_eq!(p.frozen(&[1; 32]).as_deref(), Some(&b"first"[..]));
+        assert_eq!(p.frozen(&[1; 32]).unwrap().as_deref(), Some(&b"first"[..]));
+    }
+
+    /// A frozen input that can't be read (here a link to itself) is no
+    /// input unfrozen: an error, and left as it is.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_frozen_input_is_an_error_and_is_not_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = ready(
+            dir.path(),
+            Speed {
+                device: "cpu".into(),
+                segment_cycles: 1,
+                segment: 1.0,
+                tail: 1.0,
+            },
+        );
+        let work = p.dir(&[1; 32]);
+        std::fs::create_dir_all(&work).unwrap();
+        let input = work.join("input.bin");
+        std::os::unix::fs::symlink(&input, &input).unwrap();
+        let receipt = dir.path().join("receipt");
+        std::fs::write(&receipt, b"receipt").unwrap();
+        let read = p.frozen(&[1; 32]).unwrap_err();
+        assert!(format!("{read:#}").contains("input.bin"), "{read:#}");
+        assert!(p.freeze(&[1; 32], b"new", Some(&receipt)).is_err());
+        assert_eq!(std::fs::read_link(&input).unwrap(), input);
+        let left: Vec<_> = std::fs::read_dir(&work).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1, "{left:?}");
     }
 
     #[test]

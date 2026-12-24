@@ -1947,7 +1947,7 @@ impl Openings {
                 ));
             }
         };
-        let frozen = prover.and_then(|p| p.frozen(id));
+        let frozen = prover.map(|p| p.frozen(id)).transpose()?.flatten();
         let bytes = match frozen {
             Some(bytes) => bytes,
             None => {
