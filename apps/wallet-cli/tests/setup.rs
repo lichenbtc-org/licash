@@ -773,3 +773,51 @@ fn a_setup_of_the_other_curve_fails_before_anything_is_asked_or_paid() {
         assert_eq!(payer.payments(), [None, None]);
     }
 }
+
+/// A part of a size none on the curve asked for is, as of a transcript of
+/// the other curve, whose Phase 2 the hub's sizes would take, is refused,
+/// the file named, before anything is paid or sent.
+#[test]
+fn a_setup_part_of_the_other_curves_size_is_refused_before_anything_is_paid() {
+    let hub = Server::start(FEE);
+    let cases = [
+        (
+            bn254(),
+            None,
+            BLS12_381,
+            "BN254: the size of a Phase 1 on BLS12-381 (--suite bls12-381)",
+        ),
+        (
+            BLS12_381,
+            Some("bls12-381"),
+            bn254(),
+            "BLS12-381: the size of a Phase 1 on BN254 (--suite bn254)",
+        ),
+    ];
+    for (curve, suite, other, says) in cases {
+        let payer = Payer::of(curve, suite);
+        let front = Front::of(&hub, curve, &payer.digest);
+        front.takes_bls12_381();
+        payer.fund(&hub, &front);
+        let phase1 = size(other, Part::Phase1);
+        payer.part(Part::Phase1, phase1);
+        payer.part(Part::Phase2, size(curve, Part::Phase2));
+        let says = format!("phase1.bin: {phase1} bytes, no phase1 on {says}");
+        failed(payer.upload(&front), &says);
+        assert!(front.asked().is_empty());
+
+        payer.part(Part::Phase1, size(curve, Part::Phase1));
+        let short = size(curve, Part::Phase2) - 1;
+        payer.part(Part::Phase2, short);
+        failed(
+            payer.upload(&front),
+            &format!("phase2.bin: {short} bytes, no phase2 on "),
+        );
+        let asked = front.asked();
+        assert!(
+            matches!(&asked[..], [get] if get.starts_with("GET ")),
+            "{asked:?}"
+        );
+        assert_eq!(payer.payments(), [None, None]);
+    }
+}

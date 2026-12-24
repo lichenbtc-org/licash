@@ -82,6 +82,44 @@ pub fn key_of(dir: &Path, suite: Suite) -> anyhow::Result<Arc<Key>> {
     Ok(Arc::new(key))
 }
 
+/// Refused if `part`'s file in `dir` is of a size no such part on `suite`
+/// is: a hub's sizes of Phase 2 do not tell the curves apart, and a
+/// transcript it checks and refuses uses up its payment, where Phase 1's,
+/// exact, does. A file not there is left to its sending: the hub may hold
+/// it.
+fn check_size(dir: &Path, part: Part, suite: Suite) -> anyhow::Result<()> {
+    let path = dir.join(part.file());
+    let Ok(length) = std::fs::metadata(&path).map(|m| m.len()) else {
+        return Ok(());
+    };
+    if part.sizes(suite).contains(&length) {
+        return Ok(());
+    }
+    let (asked, other, named) = match suite {
+        Suite::Bn254 => ("BN254", Suite::Bls12_381, "BLS12-381 (--suite bls12-381)"),
+        Suite::Bls12_381 => ("BLS12-381", Suite::Bn254, "BN254 (--suite bn254)"),
+    };
+    let of_other = match Part::Phase1.sizes(other).contains(&length) {
+        true => format!(": the size of a Phase 1 on {named}"),
+        false => String::new(),
+    };
+    bail!(
+        "{}: {length} bytes, no {} on {asked}{of_other}: nothing is paid or sent",
+        path.display(),
+        part.name()
+    )
+}
+
+/// Whether a hub saying `status` of a setup holds its `part`, or takes it
+/// no more.
+fn held(status: &Status, part: Part) -> bool {
+    match status {
+        Status::Absent | Status::Unpaid => false,
+        Status::Uploading { parts } => parts.contains(&part),
+        _ => true,
+    }
+}
+
 fn url(hub: &str, route: &str, digest: &[u8; 32], part: Option<Part>) -> String {
     let mut path = route.replace("{digest}", &hex::encode(digest));
     if let Some(part) = part {
@@ -380,21 +418,22 @@ pub async fn run(
         }
         SetupCommand::Upload { hub, dir, suite } => {
             let suite = Suite::from(suite);
+            // Before the key is read: of a whole transcript of the other
+            // curve, this names the flag to give.
+            check_size(&dir, Part::Phase1, suite)?;
             let digest = key_of(&dir, suite)?.digest();
             if suite == Suite::Bls12_381 {
                 takes_bls12_381(wallet, &hub).await?;
             }
             let mut now = status(&hub, suite, &digest, proxy).await?;
+            if !held(&now, Part::Phase2) {
+                check_size(&dir, Part::Phase2, suite)?;
+            }
             if now == Status::Unpaid {
                 now = pay(wallet, &hub, suite, &digest, proxy, json).await?;
             }
             for part in Part::ALL {
-                let held = match &now {
-                    Status::Absent | Status::Unpaid => false,
-                    Status::Uploading { parts } => parts.contains(&part),
-                    _ => true,
-                };
-                if held {
+                if held(&now, part) {
                     continue;
                 }
                 let path = dir.join(part.file());
