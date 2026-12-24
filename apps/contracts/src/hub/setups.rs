@@ -20,6 +20,7 @@
 //!   and renamed once whole.
 //! - `attempts`: how many times its check started, written before it
 //!   starts: one cut short twice is refused, never started a third time.
+//!   Where it is there and is no count, none is started.
 //! - `keys/`: the keys `licash-setup verify` derived; `verified`, once its
 //!   verifying key is the setup's.
 //! - `sp1/`: the keys installed as SP1 proves with them (`licash-sp1
@@ -30,6 +31,13 @@
 //!   reason, if it is refused at any step, its transcript and keys deleted
 //!   then. Nothing is ever deleted of a setup that was ready: contracts may
 //!   be open under it.
+//!
+//! What is not there says so; what is there and is not read (its
+//! permissions, a directory in a file's place, a count that is none) says
+//! nothing. A setup of which that is so is not taken for an upload begun:
+//! nothing of it is dropped as idle, no check and no test proof of it
+//! starts, and its status, an upload and a payment are unavailable, until
+//! the operator mends it.
 //!
 //! An upload left idle is dropped whole, its directory with it; what was
 //! paid for stays, and it may be uploaded again. An operator who wants a
@@ -159,27 +167,29 @@ fn hex(digest: &[u8; 32]) -> String {
     ::hex::encode(digest)
 }
 
-/// Whether the upload at `dir` made no progress (a part written to)
-/// within [`IDLE`], or [`IDLE_EMPTY`] if it holds no part.
-fn idle(dir: &Path) -> bool {
+/// Whether the upload at `dir`, holding no part if `empty`, made no
+/// progress (a part written to) within [`IDLE`], or [`IDLE_EMPTY`]. An
+/// error if a time it was written at is there and is not read: it is not
+/// told idle then, nor is one of which nothing is there.
+fn idle(dir: &Path, empty: bool) -> std::io::Result<bool> {
     let mut files = vec![dir.to_owned()];
     for part in Part::ALL {
         files.push(dir.join(part.file()));
         files.push(dir.join(format!("{}.part", part.name())));
     }
-    let last = files
-        .iter()
-        .filter_map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok())
-        .max();
+    let mut last = None;
+    for file in files {
+        match std::fs::metadata(&file) {
+            Ok(written) => last = last.max(Some(written.modified()?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
     let Some(last) = last else {
-        return true;
+        return Ok(false);
     };
     let age = SystemTime::now().duration_since(last).unwrap_or_default();
-    age >= if held(dir).is_empty() {
-        IDLE_EMPTY
-    } else {
-        IDLE
-    }
+    Ok(age >= if empty { IDLE_EMPTY } else { IDLE })
 }
 
 /// Write `bytes` to `path` whole, or not at all.
@@ -223,6 +233,30 @@ fn read(path: &Path) -> std::io::Result<Option<String>> {
         Ok(held) => Ok(Some(held)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
+    }
+}
+
+/// Whether the marker at `path`, a file written once what it says is so
+/// (`verified`, `ready`, the keys installed), is there: an error if that
+/// is not told, or if no file is in its place.
+fn marked(path: &Path) -> std::io::Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(marker) if marker.is_file() => Ok(true),
+        Ok(_) => Err(std::io::Error::other("no file is in its place")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// The count the file at `path` keeps (`attempts`, `tests`): 0 if there
+/// is none, an error if it is there and is not read as one.
+fn counted(path: &Path) -> Result<u32> {
+    match read(path)? {
+        None => Ok(0),
+        Some(kept) => kept
+            .trim()
+            .parse()
+            .with_context(|| format!("{kept:?} is no count")),
     }
 }
 
@@ -328,7 +362,7 @@ impl Setups {
     /// How far setup `digest` got, as its holder is told: one not paid for
     /// and not whole is [`Status::Unpaid`], whatever it holds.
     pub fn status(&self, digest: &[u8; 32]) -> Result<Status, Refused> {
-        Ok(match self.state(digest) {
+        Ok(match self.known(digest)? {
             Status::Absent | Status::Uploading { .. } if !self.paid(digest)? => Status::Unpaid,
             state => state,
         })
@@ -343,34 +377,47 @@ impl Setups {
         }
     }
 
-    /// How far setup `digest` got, payment aside.
-    fn state(&self, digest: &[u8; 32]) -> Status {
+    /// How far setup `digest` got, payment aside, by what is there. A
+    /// file that is not there says so; one that is there and is not read,
+    /// or is not what the hub writes there, says nothing: an error, on
+    /// which nothing of the setup is started, deleted or taken.
+    fn state(&self, digest: &[u8; 32]) -> Result<Status> {
         let dir = self.dir_of(digest);
-        if !dir.exists() {
-            return Status::Absent;
+        match std::fs::metadata(&dir) {
+            Ok(held) if held.is_dir() => {}
+            Ok(_) => bail!("no directory is in its place"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Status::Absent),
+            Err(e) => return Err(e).context("its directory"),
         }
-        if let Ok(reason) = std::fs::read_to_string(dir.join("failed")) {
-            return Status::Failed { reason };
+        if let Some(reason) = read(&dir.join("failed")).context("its `failed`")? {
+            return Ok(Status::Failed { reason });
         }
-        if dir.join("ready").exists() {
-            return Status::Ready;
+        if marked(&dir.join("ready")).context("its `ready`")? {
+            return Ok(Status::Ready);
         }
-        if self
-            .installed(digest)
-            .join(CIRCUIT_VERSION)
-            .join(".complete")
-            .exists()
+        let installed = self.installed(digest).join(CIRCUIT_VERSION);
+        if marked(&installed.join(".complete")).context("its keys installed")? {
+            return Ok(Status::Testing);
+        }
+        if self.busy().verifying == Some(*digest)
+            || marked(&dir.join("verified")).context("its `verified`")?
         {
-            return Status::Testing;
+            return Ok(Status::Verifying);
         }
-        if self.busy().verifying == Some(*digest) || dir.join("verified").exists() {
-            return Status::Verifying;
-        }
-        let parts = held(&dir);
-        match parts.len() == Part::ALL.len() {
+        let parts = held(&dir).context("its transcript")?;
+        Ok(match parts.len() == Part::ALL.len() {
             true => Status::Queued,
             false => Status::Uploading { parts },
-        }
+        })
+    }
+
+    /// [`Setups::state`] for a request: unavailable, and logged, where it
+    /// is not read.
+    fn known(&self, digest: &[u8; 32]) -> Result<Status, Refused> {
+        self.state(digest).map_err(|e| {
+            tracing::error!(setup = %hex(digest), "how far it got is not read: {e:#}");
+            Refused::unavailable("the hub cannot read how far this setup got")
+        })
     }
 
     /// Refuse setup `digest` for `reason`, for good: its transcript and
@@ -381,8 +428,11 @@ impl Setups {
     /// under it. Whether its refusal is kept.
     fn fail(&self, digest: &[u8; 32], reason: &str, keep_installed: bool) -> bool {
         let dir = self.dir_of(digest);
-        if dir.join("ready").exists() {
-            tracing::error!(setup = %hex(digest), "a ready setup not refused: {reason}");
+        if !matches!(marked(&dir.join("ready")), Ok(false)) {
+            tracing::error!(
+                setup = %hex(digest),
+                "a setup ready, or not read to be otherwise, not refused: {reason}"
+            );
             return false;
         }
         tracing::warn!(setup = %hex(digest), "a holder's setup refused: {reason}");
@@ -419,7 +469,8 @@ impl Setups {
 
     /// Before a part of setup `digest` is read: refused unless it is to be
     /// uploaded, of a size it may be, and the setup is paid for (402: pay
-    /// it, [`Setups::pay`]); and unless the hub has room for it, beside
+    /// it, [`Setups::pay`]; unavailable where its state or its payment is
+    /// not read); and unless the hub has room for it, beside
     /// the room promised to the parts admitted before it and not kept yet.
     /// Its room is promised until the [`Promised`] is dropped: once it is
     /// kept or refused.
@@ -430,17 +481,19 @@ impl Setups {
         length: Option<u64>,
     ) -> Result<Promised<'_>, Refused> {
         Self::sized(part, length)?;
+        let _admitting = self
+            .admitting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // Unavailable, not unpaid, where how far it got is not read.
+        let state = self.known(digest)?;
         if !self.paid(digest)? {
             return Err(Refused {
                 status: axum::http::StatusCode::PAYMENT_REQUIRED,
                 reason: "this setup is not paid for: pay the hub first".into(),
             });
         }
-        let _admitting = self
-            .admitting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        match self.state(digest) {
+        match state {
             Status::Absent => {
                 if self.pending().map_err(Refused::unavailable)? >= MAX_PENDING {
                     return Err(Refused::unavailable(
@@ -516,20 +569,21 @@ impl Setups {
     /// proposal, recorded ([`Setups::pay`]) before another payment is
     /// looked at. Of two spends posted at once for one setup the second
     /// finds it paid for, and nothing of it is released; none is released
-    /// either for a setup whose payment is not read
-    /// ([`Setups::payment`]). It waits for the release: called off the
-    /// threads that serve.
+    /// either for a setup whose payment ([`Setups::payment`]) or state
+    /// ([`Setups::state`]) is not read. It waits for the release: called
+    /// off the threads that serve.
     pub fn pay_once(
         &self,
         digest: &[u8; 32],
         release: impl FnOnce() -> Result<[u8; 32], Refused>,
     ) -> Result<(), NotPaid> {
         let _paying = self.paying.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = self.known(digest)?;
         match self.payment(digest)? {
             Payment::Due(_) => return Ok(()),
             // Its operator's ([`Setups::verify`]): what another payment
             // would buy is not told.
-            Payment::Used if self.state(digest) == Status::Queued => {
+            Payment::Used if state == Status::Queued => {
                 let held = "the hub holds this setup's transcript on a payment used up, and \
                             takes no other for it until its operator has it taken again";
                 return Err(Refused::unavailable(held).into());
@@ -649,13 +703,16 @@ impl Setups {
             .sum()
     }
 
-    /// The setups taken and not checked yet.
+    /// The setups taken and not checked yet: one whose state is not read
+    /// too, which may hold a transcript.
     fn pending(&self) -> Result<usize> {
         let mut n = 0;
         for digest in self.all()? {
             match self.state(&digest) {
-                Status::Uploading { .. } | Status::Queued | Status::Verifying => n += 1,
-                _ => {}
+                Ok(Status::Uploading { .. } | Status::Queued | Status::Verifying) | Err(_) => {
+                    n += 1
+                }
+                Ok(_) => {}
             }
         }
         Ok(n)
@@ -767,11 +824,20 @@ impl Setups {
     }
 
     /// Check the setups whole, install those checked, and drop the
-    /// uploads left idle.
+    /// uploads left idle. Nothing of a setup whose state is not read
+    /// ([`Setups::state`]) is started or deleted: logged, at each round,
+    /// until the operator mends it.
     pub(super) fn round(&self) -> Result<()> {
         for digest in self.all()? {
             let dir = self.dir_of(&digest);
-            match self.state(&digest) {
+            let state = match self.state(&digest) {
+                Ok(state) => state,
+                Err(e) => {
+                    tracing::error!(setup = %hex(&digest), "how far it got is not read: {e:#}");
+                    continue;
+                }
+            };
+            match state {
                 Status::Queued => self.verify(&digest),
                 Status::Verifying if dir.join("verified").exists() => {
                     if let Err(e) = self.install(&digest) {
@@ -783,8 +849,25 @@ impl Setups {
                     for part in Part::ALL {
                         let _ = std::fs::remove_file(dir.join(part.file()));
                     }
+                    if let Err(e) = counted(&dir.join("tests")) {
+                        tracing::error!(
+                            setup = %hex(&digest),
+                            "its test proof is not made: its `tests`: {e:#}"
+                        );
+                    }
                 }
-                Status::Uploading { .. } if idle(&dir) => {
+                Status::Uploading { parts } => {
+                    match idle(&dir, parts.is_empty()) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(e) => {
+                            tracing::error!(
+                                setup = %hex(&digest),
+                                "whether its upload is idle is not read: {e:#}"
+                            );
+                            continue;
+                        }
+                    }
                     // No upload of it starts meanwhile.
                     let busy = self.busy();
                     if busy.uploading.iter().any(|(d, _)| *d == digest) {
@@ -835,10 +918,17 @@ impl Setups {
             Err(_) => return,
         };
         let dir = self.dir_of(digest);
-        let attempts: u32 = std::fs::read_to_string(dir.join("attempts"))
-            .ok()
-            .and_then(|a| a.trim().parse().ok())
-            .unwrap_or(0);
+        // It may have had its attempts, where they are not read.
+        let attempts = match counted(&dir.join("attempts")) {
+            Ok(attempts) => attempts,
+            Err(e) => {
+                tracing::error!(
+                    setup = %hex(digest),
+                    "its check is not started: its `attempts`: {e:#}"
+                );
+                return;
+            }
+        };
         if attempts >= ATTEMPTS {
             self.fail(digest, "its check was cut short twice", false);
             return;
@@ -950,11 +1040,13 @@ impl Setups {
     }
 
     /// The setups installed, not ready and not refused: for the prover to
-    /// test ([`super::prover`]).
+    /// test ([`super::prover`]). Not one whose state, or whose count of
+    /// test proofs, is not read: none is made of it until it is.
     pub fn to_test(&self) -> Vec<[u8; 32]> {
         let all = self.all().unwrap_or_default();
         all.into_iter()
-            .filter(|d| self.state(d) == Status::Testing)
+            .filter(|d| matches!(self.state(d), Ok(Status::Testing)))
+            .filter(|d| counted(&self.dir_of(d).join("tests")).is_ok())
             .collect()
     }
 
@@ -992,14 +1084,20 @@ impl Setups {
     }
 
     /// A test proof of setup `digest` failed: whether to try again (else
-    /// refused, after [`TESTS`]).
+    /// refused, after [`TESTS`]). Not where its count is not read, which
+    /// is left as it is: it may have had them ([`Setups::to_test`]).
     pub fn test_failed(&self, digest: &[u8; 32]) -> bool {
         let path = self.dir_of(digest).join("tests");
-        let tests: u32 = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|a| a.trim().parse().ok())
-            .unwrap_or(0)
-            + 1;
+        let tests = match counted(&path) {
+            Ok(tests) => tests.saturating_add(1),
+            Err(e) => {
+                tracing::error!(
+                    setup = %hex(digest),
+                    "its test proof failed, not counted: {e:#}"
+                );
+                return false;
+            }
+        };
         let _ = write_whole(&path, tests.to_string().as_bytes());
         if tests >= TESTS {
             self.fail(
@@ -1066,12 +1164,30 @@ impl Drop for Uploading<'_> {
     }
 }
 
-/// The parts of the transcript at `dir` held whole.
-fn held(dir: &Path) -> Vec<Part> {
-    Part::ALL
-        .into_iter()
-        .filter(|p| dir.join(p.file()).exists())
-        .collect()
+/// The parts of the transcript at `dir` held whole: an error if of one
+/// that is not told, or if one is there that its check could not read
+/// (no file is in its place, which is not opened to tell, or it does not
+/// open).
+fn held(dir: &Path) -> std::io::Result<Vec<Part>> {
+    let mut parts = Vec::new();
+    for part in Part::ALL {
+        let path = dir.join(part.file());
+        let file = match std::fs::metadata(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        if !file.is_file() {
+            return Err(std::io::Error::other(format!("{} is no file", part.file())));
+        }
+        match std::fs::File::open(&path) {
+            Ok(_) => parts.push(part),
+            // Dropped meanwhile.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(parts)
 }
 
 /// The key a check derived, at `keys`.
@@ -1458,7 +1574,7 @@ mod tests {
         std::fs::create_dir(&in_the_way).unwrap();
         s.round().unwrap();
         assert_eq!(s.status(&d).unwrap(), Status::Queued);
-        assert_eq!(held(&s.dir_of(&d)).len(), Part::ALL.len());
+        assert_eq!(held(&s.dir_of(&d)).unwrap().len(), Part::ALL.len());
         assert_eq!(std::fs::read_to_string(s.payment_of(&p)).unwrap(), hex(&d));
         assert!(s.paid(&d).unwrap());
         // Mended: checked again, refused, and its payment used up.
@@ -1493,7 +1609,7 @@ mod tests {
         }
         assert_eq!(attempts(&s, &d).as_deref(), Some("1"));
         assert_eq!(s.status(&d).unwrap(), Status::Queued);
-        assert_eq!(held(&s.dir_of(&d)).len(), Part::ALL.len());
+        assert_eq!(held(&s.dir_of(&d)).unwrap().len(), Part::ALL.len());
         let (other, released) = posted(&s, &d, 2);
         assert_eq!(refusal(other), UNAVAILABLE);
         assert!(!released);
@@ -1596,6 +1712,267 @@ mod tests {
         assert!(s.paid(&d).unwrap());
     }
 
+    /// `dir` and what it holds, each last written `by` ago.
+    fn aged(dir: &Path, by: Duration) {
+        let age = |path: &Path| {
+            let f = std::fs::File::open(path).unwrap();
+            f.set_modified(SystemTime::now() - by).unwrap();
+        };
+        if dir.is_dir() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                age(&entry.unwrap().path());
+            }
+        }
+        age(dir);
+    }
+
+    /// What is under `dir`, and what each file holds.
+    fn tree(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let mut found = vec![(dir.to_owned(), std::fs::read(dir).ok())];
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries {
+                found.extend(tree(&entry.unwrap().path()));
+            }
+        }
+        found.sort();
+        found
+    }
+
+    /// Give `path` the permissions `mode`. With none (0), whether that
+    /// keeps this process from reading it: it does not keep root.
+    fn locked(path: &Path, mode: u32) -> bool {
+        let mut perms = std::fs::metadata(path).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, mode);
+        std::fs::set_permissions(path, perms).unwrap();
+        mode != 0 || (std::fs::read(path).is_err() && std::fs::read_dir(path).is_err())
+    }
+
+    /// Setup `digest` installed, its test proof to make.
+    fn installed(s: &Setups, digest: &[u8; 32]) {
+        let keys = s.installed(digest).join(CIRCUIT_VERSION);
+        std::fs::create_dir_all(&keys).unwrap();
+        std::fs::write(keys.join(".complete"), b"").unwrap();
+    }
+
+    /// A setup whose state is there and is not read is not taken for an
+    /// upload begun: nothing of it is dropped as idle, no check of it
+    /// starts, and its status, an upload and a payment are answered
+    /// unavailable, no spend released. It holds its place meanwhile.
+    #[test]
+    fn a_setup_whose_state_is_not_read_waits_for_the_operator() {
+        let d = [7; 32];
+        let len = Some(*Part::Phase1.sizes().start());
+        // What is made of the setup's directory, and what of it (itself,
+        // if nothing is named) is then kept from being read, if anything.
+        type Made = fn(&Path);
+        let cases: [(&str, Made, Option<String>); 10] = [
+            (
+                "a refusal that is a directory",
+                |dir| std::fs::create_dir(dir.join("failed")).unwrap(),
+                None,
+            ),
+            (
+                "a refusal that is no text",
+                |dir| std::fs::write(dir.join("failed"), [0xff, 0xfe]).unwrap(),
+                None,
+            ),
+            (
+                "a refusal not to be read",
+                |dir| std::fs::write(dir.join("failed"), b"its check was cut short twice").unwrap(),
+                Some("failed".into()),
+            ),
+            (
+                "a transcript whole, a part of it not to be read",
+                |dir| {
+                    for part in Part::ALL {
+                        std::fs::write(dir.join(part.file()), b"x").unwrap();
+                    }
+                },
+                Some(Part::Phase1.file()),
+            ),
+            (
+                "a directory where it is marked checked",
+                |dir| std::fs::create_dir(dir.join("verified")).unwrap(),
+                None,
+            ),
+            (
+                "a directory where its keys are marked installed",
+                |dir| {
+                    let version = dir.join("sp1").join(CIRCUIT_VERSION);
+                    std::fs::create_dir_all(version.join(".complete")).unwrap();
+                },
+                None,
+            ),
+            (
+                "a directory where it is marked ready",
+                |dir| std::fs::create_dir(dir.join("ready")).unwrap(),
+                None,
+            ),
+            (
+                "a part that is a directory",
+                |dir| {
+                    std::fs::write(dir.join(Part::Phase2.file()), b"x").unwrap();
+                    std::fs::create_dir(dir.join(Part::Phase1.file())).unwrap();
+                },
+                None,
+            ),
+            (
+                "a ready setup not to be read",
+                |dir| std::fs::write(dir.join("ready"), b"").unwrap(),
+                Some(String::new()),
+            ),
+            (
+                "a file in its directory's place",
+                |dir| {
+                    std::fs::remove_dir_all(dir).unwrap();
+                    std::fs::write(dir, b"").unwrap();
+                },
+                None,
+            ),
+        ];
+        for (case, made, kept_from) in cases {
+            let tmp = tempfile::tempdir().unwrap();
+            let s = setups(tmp.path(), &exits(tmp.path(), 2), "false");
+            let dir = s.dir_of(&d);
+            std::fs::create_dir_all(dir.join("keys")).unwrap();
+            std::fs::write(dir.join("attempts"), b"2").unwrap();
+            made(&dir);
+            aged(&dir, 2 * IDLE);
+            let before = tree(&dir);
+            let kept_from = kept_from.map(|name| dir.join(name));
+            let lock = |mode: u32| match &kept_from {
+                Some(path) if path.exists() => locked(path, mode),
+                _ => true,
+            };
+            if !lock(0) {
+                lock(0o755);
+                continue;
+            }
+            for _ in 0..3 {
+                s.round().unwrap();
+            }
+            lock(0o755);
+            assert_eq!(tree(&dir), before, "{case}");
+            lock(0);
+            assert_eq!(refusal(s.status(&d)), UNAVAILABLE, "{case}");
+            assert_eq!(
+                refusal(s.admit(&d, Part::Phase1, len)),
+                UNAVAILABLE,
+                "{case}"
+            );
+            let (payment, released) = posted(&s, &d, 1);
+            assert_eq!(refusal(payment), UNAVAILABLE, "{case}");
+            assert!(!released, "{case}");
+            assert_eq!(s.pending().unwrap(), 1, "{case}");
+            assert!(s.to_test().is_empty(), "{case}");
+            assert!(s.ready(&d).is_none(), "{case}");
+            // Another setup is served as ever, in the place left.
+            assert_eq!(s.status(&[8; 32]).unwrap(), Status::Unpaid, "{case}");
+            paid_by(&s, &[8; 32], 2);
+            drop(s.admit(&[8; 32], Part::Phase1, len).unwrap());
+            lock(0o755);
+            assert_eq!(tree(&dir), before, "{case}");
+        }
+    }
+
+    /// What is no file in a part's place (a pipe, which is waited on by
+    /// whoever opens it) is not opened: its setup's state is not read, and
+    /// neither a request nor the round waits on it.
+    #[test]
+    fn a_pipe_in_a_parts_place_is_not_opened() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = setups(tmp.path(), &exits(tmp.path(), 2), "false");
+        let d = [7; 32];
+        std::fs::create_dir_all(s.dir_of(&d)).unwrap();
+        let pipe = s.dir_of(&d).join(Part::Phase1.file());
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.is_ok_and(|made| made.success()));
+        assert_eq!(refusal(s.status(&d)), UNAVAILABLE);
+        s.round().unwrap();
+        assert!(std::fs::symlink_metadata(&pipe).is_ok());
+        assert_eq!(s.pending().unwrap(), 1);
+    }
+
+    /// A check whose attempts are there and are not read as a count is
+    /// not started: it may have had them. Nothing of it is refused nor
+    /// deleted, and the count is left as it is.
+    #[test]
+    fn a_check_whose_attempts_are_not_read_is_not_started() {
+        let d = [7; 32];
+        // What `attempts` is, and whether it is then kept from being read.
+        type Made = fn(&Path);
+        let cases: [(&str, Made, bool); 5] = [
+            ("no number", |at| std::fs::write(at, b"two").unwrap(), false),
+            (
+                "a number and more",
+                |at| std::fs::write(at, b"2 of 2").unwrap(),
+                false,
+            ),
+            ("nothing", |at| std::fs::write(at, b"").unwrap(), false),
+            ("a directory", |at| std::fs::create_dir(at).unwrap(), false),
+            (
+                "not to be read",
+                |at| std::fs::write(at, b"1").unwrap(),
+                true,
+            ),
+        ];
+        for (case, made, kept_from) in cases {
+            let tmp = tempfile::tempdir().unwrap();
+            let s = setups(tmp.path(), &exits(tmp.path(), 2), "false");
+            whole(&s, &d);
+            let attempts = s.dir_of(&d).join("attempts");
+            made(&attempts);
+            let before = tree(&s.dir_of(&d));
+            if kept_from && !locked(&attempts, 0) {
+                continue;
+            }
+            for _ in 0..3 {
+                s.round().unwrap();
+            }
+            assert_eq!(s.status(&d).unwrap(), Status::Queued, "{case}");
+            if kept_from {
+                locked(&attempts, 0o644);
+            }
+            assert_eq!(tree(&s.dir_of(&d)), before, "{case}");
+        }
+    }
+
+    /// An upload is told idle by the times it was written at: where none
+    /// is read, it is not.
+    #[test]
+    fn an_upload_whose_times_are_not_read_is_not_told_idle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("file");
+        std::fs::write(&file, b"").unwrap();
+        // Under a file: nothing of it is read. And none there at all.
+        assert!(idle(&file.join("upload"), true).is_err());
+        assert!(!idle(&tmp.path().join("none"), true).unwrap());
+    }
+
+    /// A setup whose test proofs are there and are not read as a count is
+    /// not tested again: it may have had them. Nothing of it is refused,
+    /// and the count is left as it is.
+    #[test]
+    fn a_setup_whose_tests_are_not_counted_is_not_tested_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = setups(tmp.path(), "true", "true");
+        let d = [7; 32];
+        installed(&s, &d);
+        let tests = s.dir_of(&d).join("tests");
+        assert_eq!(s.to_test(), vec![d]);
+        std::fs::write(&tests, b"three").unwrap();
+        assert!(s.to_test().is_empty());
+        assert!(!s.test_failed(&d));
+        assert_eq!(std::fs::read(&tests).unwrap(), b"three");
+        assert_eq!(s.status(&d).unwrap(), Status::Testing);
+        // Mended: tested again, and refused once it had them all.
+        std::fs::write(&tests, (TESTS - 2).to_string()).unwrap();
+        assert_eq!(s.to_test(), vec![d]);
+        assert!(s.test_failed(&d));
+        assert!(!s.test_failed(&d));
+        assert!(matches!(s.status(&d).unwrap(), Status::Failed { .. }));
+    }
+
     /// An upload begun before payments, with none paid for, is told to be
     /// paid for to go on; a setup whole is checked as it was.
     #[test]
@@ -1693,7 +2070,7 @@ mod tests {
         }
         s.round().unwrap();
         assert!(matches!(s.status(&d).unwrap(), Status::Failed { .. }));
-        assert!(held(&dir).is_empty());
+        assert!(held(&dir).unwrap().is_empty());
         assert!(!dir.join("keys").exists() && !s.installed(&d).exists());
         assert!(dir.join("verify.log").exists());
     }
