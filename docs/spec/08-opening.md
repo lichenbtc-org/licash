@@ -587,6 +587,8 @@ On BLS12-381:
 | `phase1` | exactly 4,831,838,585 |
 | `phase2` | from 805,306,651 to 3,221,225,472 (3 GiB) |
 
+Phase 1's exact size differs between the curves, so a part of that name made for the other curve is refused; the ranges of `phase2` overlap, so its size does not tell the curves apart. A transcript that passes the sizes and is not of the curve of the route it was sent to is checked, refused and uses up its payment. A wallet SHOULD check both parts and the key against the curve named before it pays.
+
 ### Status
 
 The state of a setup at a hub is a JSON object with a `state` field, in lowercase:
