@@ -269,6 +269,22 @@ impl Holder {
         Ok(graph.reserve_alice)
     }
 
+    /// The graph of the contract stored in `bytes`, whole or compact, read
+    /// from its header and quote alone: what a caller's own rule on graphs
+    /// is applied to before loading it. A graph of another curve than the
+    /// snapshot's format is refused.
+    pub fn graph_of(bytes: &[u8]) -> Result<u32> {
+        let magic = match bytes.starts_with(&COMPACT) {
+            true => COMPACT,
+            false => MAGIC,
+        };
+        let (mut r, _, format) = read_as(magic, bytes, 0)?;
+        r.take(32)?;
+        let graph = r.quote()?.graph.id;
+        curve(format, graph)?;
+        Ok(graph)
+    }
+
     /// The deadlines of her contract, as the opening stored in `bytes` has
     /// them: the request height of her Open (the last block her request may
     /// be in, which `offer` puts in the graph over the quote's) and the

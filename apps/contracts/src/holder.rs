@@ -512,7 +512,10 @@ pub async fn resume<T: Transport, C: Chain>(
         let (state, _) = store.state(&id)?;
         let secrets = wallet.contract_secrets();
         let ctx = licash_contract::opening::Context { tip, trust };
-        let holder = match Holder::load(&state, &secrets.seed, &ctx) {
+        let holder = match Holder::graph_of(&state)
+            .and_then(|graph| on_a_trusted_curve(&contract.hub, graph, &trust))
+            .and_then(|()| Holder::load(&state, &secrets.seed, &ctx))
+        {
             Ok(holder) => holder,
             Err(e) => {
                 // One that cannot be read (opened under programs this build
@@ -2840,6 +2843,50 @@ mod tests {
             again.iter().find(|c| c.id == [3; 32]).unwrap().abandoned,
             None
         );
+    }
+
+    /// A contract on BLS12-381 is carried on under the mock alone: elsewhere
+    /// it is left as one that cannot be, given up only if she never signed
+    /// its F.
+    #[tokio::test]
+    async fn a_contract_on_bls12_381_is_resumed_under_the_mock_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet.sqlite");
+        let signet = ChainProfile::Core30Signet;
+        let wallet = Wallet::create(&path, &[7; 32], signet, Nowhere).unwrap();
+        let store = Store::open(&crate::testing::wallet_file(dir.path())).unwrap();
+        let seed = wallet.contract_secrets().seed;
+        let saved = crate::testing::build_for(licash_contract::BLS12_381_GRAPH, seed);
+        let new = |id: u8, vout: u32| New {
+            id: [id; 32],
+            hub: "http://hub.example",
+            mock: true,
+            deposit: OutPoint {
+                txid: Txid::from_byte_array([9; 32]),
+                vout,
+            },
+            value: 60_000,
+            price: 23_000,
+            cap: 4_096,
+            assert_height: 360,
+            close_height: 500,
+            since: 200,
+            state: &saved.holder,
+        };
+        store.insert(&new(61, 0)).unwrap();
+        store.insert(&new(62, 1)).unwrap();
+        let f = Some(Txid::from_byte_array([8; 32]));
+        store
+            .save(&[62; 32], Phase::Funded, f, &saved.holder)
+            .unwrap();
+
+        let contracts = resume(&wallet, &Tip, &path).await.unwrap();
+        let of = |id: u8| contracts.iter().find(|c| c.id == [id; 32]).unwrap();
+        let reason = of(61).abandoned.as_deref().unwrap();
+        assert!(reason.starts_with("cannot be carried on"), "{reason}");
+        assert!(reason.contains("BLS12-381"), "{reason}");
+        assert_eq!(of(62).abandoned, None);
+        assert_eq!(store.state(&[62; 32]).unwrap().0, saved.holder);
     }
 
     /// A chain made up to `tip`, of the fork `fork`, with `f` in the block

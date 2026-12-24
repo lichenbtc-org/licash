@@ -349,6 +349,8 @@ fn import_contract(
 ) -> Result<Import> {
     let body = Body::decode(&record.body).context("its body")?;
     let status = Status::decode(&record.status).context("its status")?;
+    let graph = Holder::graph_of(&body.compact).context("its snapshot")?;
+    super::on_a_trusted_curve(&body.hub, graph, &ctx.trust)?;
     let holder = Holder::load_compact(&body.compact, seed, ctx).context("its snapshot")?;
     let id = holder.id();
     ensure!(key_of(&id) == record.key, "its key is not its contract's");
@@ -689,6 +691,25 @@ mod tests {
         fn contract(&self, id: &[u8; 32]) -> Option<Contract> {
             self.store.list().unwrap().into_iter().find(|c| &c.id == id)
         }
+    }
+
+    #[test]
+    fn a_contract_on_bls12_381_is_imported_under_the_mock_alone() {
+        let graph = licash_contract::BLS12_381_GRAPH;
+        let saved = crate::testing::build_for(graph, crate::testing::opened().seed);
+        let (home, id) = Home::funded(&saved, 0);
+        let records = home.records();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet.sqlite");
+        let signet = ChainProfile::Core30Signet;
+        let elsewhere = Wallet::create(&path, &[7; 32], signet, Offline).unwrap();
+        let refused = import_records(&elsewhere, &records).unwrap();
+        assert!(
+            matches!(&refused[..], [Import::Refused { reason, .. }] if reason.contains("BLS12-381")),
+            "{refused:?}"
+        );
+        assert!(Store::open(&path).unwrap().list().unwrap().is_empty());
+        assert_eq!(Home::new(7).import(&records), [Import::Imported(id)]);
     }
 
     #[test]
