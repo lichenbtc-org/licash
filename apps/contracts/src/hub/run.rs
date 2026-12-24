@@ -85,10 +85,10 @@ impl Openings {
         }
         // Under her own setup, one the hub holds checked and ready, of
         // the very key she names: proven only under it.
-        let own = open.setup.as_ref().map(|key| key.digest());
-        if let (Some(key), Some(digest)) = (&open.setup, &own) {
+        let own = open.setup.as_ref().map(|key| (suite, key.digest()));
+        if let (Some(key), Some((_, digest))) = (&open.setup, &own) {
             self.terms_for(own)?;
-            if self.own_key(digest).as_ref() != Some(key.as_ref()) {
+            if self.own_key(suite, digest).as_ref() != Some(key.as_ref()) {
                 return Err(Refused::bad("her setup here is of another key"));
             }
         }
@@ -265,14 +265,14 @@ impl Openings {
     }
 
     /// Refused unless `quote` is the hub's: its terms surcharged at one of
-    /// `steps`, of a contract under her own setup `own` (its digest) if
-    /// named, checkpointed at a block of its best chain buried as a new
+    /// `steps`, of a contract under her own setup `own` (its curve and
+    /// digest) if named, checkpointed at a block of its best chain buried as a new
     /// quote's, at most [`MAX_AGE`] deeper, and kept as a lock checkpoint.
     async fn terms_of(
         &self,
         quote: &Quote,
         steps: std::ops::RangeInclusive<u32>,
-        own: Option<[u8; 32]>,
+        own: Option<super::setups::Id>,
         new: bool,
     ) -> Result<(), Refused> {
         let mut terms = self.terms_for(own)?;
@@ -894,6 +894,93 @@ mod tests {
             let refused = new.unwrap_err().reason;
             assert!(refused.contains("not the hub's quote"), "{refused}");
         }
+    }
+
+    /// A contract on BLS12-381 opens under mock proofs alone, a ready
+    /// setup of hers on that curve or not: her Open of it is refused and
+    /// nothing is stored.
+    #[tokio::test]
+    async fn an_open_under_a_ready_setup_on_bls12_381_is_refused() {
+        use licash_contract::wire;
+        const DEV_KEY: &[u8] = include_bytes!(
+            "../../../../crates/licash-contract/tests/data/sp1-bls12-381-dev/sp1_bls12_381_dev_groth16_vk.bin"
+        );
+        let suite = Suite::Bls12_381;
+        let key = lichen_babe::sp1::Key::from_verified_setup(suite, DEV_KEY).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut openings = crate::hub::tests::test_openings(dir.path());
+        let profile = licash::spend::ChainProfile::Core30Signet;
+        openings.source = a_node().await;
+        openings.trust = crate::trust(profile).unwrap();
+        let timing = terms::Timing::of(profile, terms::RANGE).unwrap();
+        *openings.timing.write().unwrap() = timing.with_own_setup_fee(Some(40_000));
+        let limits = super::super::setups::Limits {
+            memory: 1 << 30,
+            time: Duration::from_secs(60),
+        };
+        let none = || "false".to_owned();
+        let mut setups = super::super::setups::Setups::with(
+            dir.path(),
+            none(),
+            none(),
+            dir.path().into(),
+            limits,
+        )
+        .unwrap();
+        Arc::get_mut(&mut setups)
+            .unwrap()
+            .take_bls12_381(super::super::setups::Bls12381 {
+                verifier: none(),
+                installer: none(),
+                circuit: dir.path().into(),
+            })
+            .unwrap();
+        let installed = setups.installed(suite, &key.digest()).join("v6.1.0");
+        std::fs::create_dir_all(&installed).unwrap();
+        std::fs::write(installed.join("groth16_vk.bin"), DEV_KEY).unwrap();
+        std::fs::write(setups.dir_of(suite, &key.digest()).join("ready"), b"").unwrap();
+        assert!(setups.ready(suite, &key.digest()).is_some());
+        assert!(openings.setups.set(setups).is_ok());
+
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let owner = bitcoin::key::Keypair::from_seckey_slice(&secp, &[5; 32]).unwrap();
+        let deposit = crate::hub::tests::deposit(0);
+        let body = crate::hub::tests::opening_signed(&owner, Some(&owner), deposit);
+        let mut opening = crate::Opening::decode(&body).unwrap();
+        let graph = opening.quote.graph.id;
+        let envelope = Envelope::from_bytes_for(&opening.open, graph).unwrap();
+        let mut open = wire::Open::decode(&envelope.body, Suite::Bn254).unwrap();
+        open.setup = Some(Arc::new(key));
+        let checkpoint = openings.source.checkpoint(0).await.unwrap();
+        let own = openings.timing().own_setup().unwrap();
+        let range = own.range();
+        opening.quote = own.quote_for(
+            openings.keyset.clone(),
+            checkpoint,
+            range.min_cap,
+            range.min_blocks,
+            0,
+        );
+        opening.quote.graph.id = licash_contract::BLS12_381_GRAPH;
+        opening.open = Envelope {
+            body: open.encode(),
+            ..envelope
+        }
+        .to_bytes_for(licash_contract::BLS12_381_GRAPH);
+        let message = bitcoin::secp256k1::Message::from_digest(crate::Opening::digest(
+            &opening.quote,
+            &opening.open,
+        ));
+        opening.signature = *secp.sign_schnorr(&message, &owner).as_ref();
+        let openings = Arc::new(openings);
+        let refused = openings.open(&opening.encode()).await.unwrap_err();
+        assert!(
+            refused.reason.contains("not the hub's quote"),
+            "{}",
+            refused.reason
+        );
+        assert!(openings.store().row(&[9; 32]).unwrap().is_none());
+        assert!(openings.reserved().is_empty());
     }
 
     /// A new opening answered 202 and refused only later still gives up

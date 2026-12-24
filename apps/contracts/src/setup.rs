@@ -12,16 +12,19 @@
 //! proves a test statement under them and, once that verifies under her
 //! key, holds it ready: GET [`SETUP`] says how far it got ([`Status`]). She
 //! then opens contracts under it, the fee more.
+//!
+//! A hub may take setups on BLS12-381 too, at routes of their own
+//! ([`routes`]), made with `licash-setup-bls12-381`. A setup's curve is
+//! that of the route it is handed to and of the contract's graph: its
+//! files record none.
 
 use lichen_babe::sp1::Key;
 use lichen_babe::Suite;
 use serde::{Deserialize, Serialize};
 
-/// The key of a setup, of its `groth16_vk.bin`. Its files record no curve,
-/// and no contract is in hand where they are read: every setup there is is
-/// on BN254.
-pub fn key(vk: &[u8]) -> anyhow::Result<Key> {
-    Key::from_verified_setup(Suite::Bn254, vk)
+/// The key of a setup on `suite`, of its `groth16_vk.bin`.
+pub fn key(suite: Suite, vk: &[u8]) -> anyhow::Result<Key> {
+    Key::from_verified_setup(suite, vk)
 }
 
 /// GET: the [`Status`] of the setup `digest` (hex) at the hub.
@@ -45,19 +48,43 @@ pub const SPEND_USED: &str = "used";
 /// [`Status`]. Refused with 402 until then.
 pub const SETUP_PART: &str = "/v1/contracts/setups/{digest}/{part}";
 
+/// [`SETUP`], of a setup on BLS12-381.
+pub const SETUP_BLS12_381: &str = "/v1/contracts/setups-bls12-381/{digest}";
+/// [`SETUP_PAID`], of a setup on BLS12-381: the same fee.
+pub const SETUP_PAID_BLS12_381: &str = "/v1/contracts/setups-bls12-381/{digest}/paid";
+/// [`SETUP_PART`], of a setup on BLS12-381.
+pub const SETUP_PART_BLS12_381: &str = "/v1/contracts/setups-bls12-381/{digest}/{part}";
+
+/// The routes of the setups of one curve.
+pub struct Routes {
+    /// [`SETUP`] or [`SETUP_BLS12_381`].
+    pub status: &'static str,
+    /// [`SETUP_PAID`] or [`SETUP_PAID_BLS12_381`].
+    pub paid: &'static str,
+    /// [`SETUP_PART`] or [`SETUP_PART_BLS12_381`].
+    pub part: &'static str,
+}
+
+/// The routes of the setups on `suite`.
+pub const fn routes(suite: Suite) -> Routes {
+    match suite {
+        Suite::Bn254 => Routes {
+            status: SETUP,
+            paid: SETUP_PAID,
+            part: SETUP_PART,
+        },
+        Suite::Bls12_381 => Routes {
+            status: SETUP_BLS12_381,
+            paid: SETUP_PAID_BLS12_381,
+            part: SETUP_PART_BLS12_381,
+        },
+    }
+}
+
 /// The domain of SP1's wrap circuit (v6.1.0): 2^24.
 const DOMAIN: u64 = 1 << 24;
-/// A compressed BN254 point of G1, and of G2.
-const G1: u64 = 32;
-const G2: u64 = 64;
-/// A contribution's proof of knowledge, and a challenge as gnark writes it.
-const PROOF: u64 = G1 + G2;
+/// A challenge as gnark writes it.
 const CHALLENGE: u64 = 1 + 32;
-/// The most bytes of a Phase 2 transcript a hub keeps: its commitments to
-/// the circuit's private wires (32 bytes each) and its Z (2^24 - 1 points)
-/// are about 1 GB. `licash-setup verify` checks its exact size before it
-/// reads it.
-const PHASE2_MAX: u64 = 2 << 30;
 
 /// A part of a setup's transcript, as `licash-setup` writes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -87,23 +114,33 @@ impl Part {
         format!("{}.bin", self.name())
     }
 
-    /// The sizes in bytes a part may be, for SP1's circuit and one
-    /// contribution to each phase: Phase 1 exactly (`licash-setup`'s
-    /// `phase1Size`), Phase 2 at most `PHASE2_MAX`. A part of another is
-    /// refused before a byte of it is kept.
-    pub fn sizes(self) -> std::ops::RangeInclusive<u64> {
+    /// The sizes in bytes a part may be on `suite`, for SP1's circuit and
+    /// one contribution to each phase: Phase 1 exactly (`phase1Size` of
+    /// `licash-setup`, of `licash-setup-bls12-381`), Phase 2 at most 2 GiB
+    /// on BN254 and 3 GiB on BLS12-381 (its commitments to the circuit's
+    /// private wires and its 2^24 - 1 points of Z: the checker checks its
+    /// exact size before it reads it). A part of another is refused before
+    /// a byte of it is kept.
+    pub fn sizes(self, suite: Suite) -> std::ops::RangeInclusive<u64> {
         let n = DOMAIN;
+        // A compressed point of G1 and of G2, and the most of Phase 2.
+        let (g1, g2, most) = match suite {
+            Suite::Bn254 => (32, 64, 2 << 30),
+            Suite::Bls12_381 => (48, 96, 3 << 30),
+        };
+        // A contribution's proof of knowledge.
+        let proof = g1 + g2;
         match self {
             // its three proofs, n, [β]₂, [τⁱ]₁ (2n-2), [τⁱ]₂ (n-1),
             // [βτⁱ]₁ and [ατⁱ]₁ (n each), its challenge
             Part::Phase1 => {
                 let size =
-                    3 * PROOF + 8 + G2 + (2 * n - 2) * G1 + (n - 1) * G2 + 2 * n * G1 + CHALLENGE;
+                    3 * proof + 8 + g2 + (2 * n - 2) * g1 + (n - 1) * g2 + 2 * n * g1 + CHALLENGE;
                 size..=size
             }
             // no commitments, [δ]₁, then at least Z (n-1), [δ]₂, its
             // proof, its challenge
-            Part::Phase2 => (2 + G1 + 8 + (n - 1) * G1 + G2 + PROOF + CHALLENGE)..=PHASE2_MAX,
+            Part::Phase2 => (2 + g1 + 8 + (n - 1) * g1 + g2 + proof + CHALLENGE)..=most,
         }
     }
 }
@@ -138,11 +175,28 @@ mod tests {
     /// Phase 1 as the spike measured it (3,221,225,737 bytes).
     #[test]
     fn a_parts_size_is_that_of_sp1s_circuit() {
-        assert_eq!(Part::Phase1.sizes(), 3_221_225_737..=3_221_225_737);
-        assert!(Part::Phase2.sizes().contains(&(1 << 30)));
+        assert_eq!(
+            Part::Phase1.sizes(Suite::Bn254),
+            3_221_225_737..=3_221_225_737
+        );
+        assert!(Part::Phase2.sizes(Suite::Bn254).contains(&(1 << 30)));
         assert_eq!(Part::parse("phase2"), Some(Part::Phase2));
         assert_eq!(Part::parse("phase3"), None);
         assert_eq!(Part::Phase2.file(), "phase2.bin");
+    }
+
+    /// On BLS12-381 they are those of `phase1Size` and of `phase2Size`
+    /// (`sp1/setup-bls12-381`) with no wire committed to, gnark's points of
+    /// 48 and 96 bytes.
+    #[test]
+    fn a_parts_size_on_bls12_381_is_that_of_its_points() {
+        let n: u64 = 1 << 24;
+        let (g1, g2, proof, challenge) = (48, 96, 48 + 96, 1 + 32);
+        let phase1 = 3 * proof + 8 + g2 + (2 * n - 2) * g1 + (n - 1) * g2 + 2 * n * g1 + challenge;
+        assert_eq!(phase1, 4_831_838_585);
+        assert_eq!(Part::Phase1.sizes(Suite::Bls12_381), phase1..=phase1);
+        let least = 2 + g1 + 4 + 4 + (n - 1) * g1 + g2 + proof + challenge;
+        assert_eq!(Part::Phase2.sizes(Suite::Bls12_381), least..=3 << 30);
     }
 
     #[test]

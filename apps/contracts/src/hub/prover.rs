@@ -157,7 +157,7 @@ const PROBE_WITHIN: Duration = Duration::from_secs(5 * 60);
 
 use super::chain::HubChain;
 use super::remote::{self, Remote};
-use super::setups::Setups;
+use super::setups::{self, Setups};
 use super::Alert;
 
 /// The prover's speed, as benchmarked: the cycles a segment holds, the
@@ -227,6 +227,11 @@ struct Second {
     told: Option<String>,
     /// The contracts whose proof the operator was told cannot be made.
     unproven: HashSet<[u8; 32]>,
+    /// Whether its last probe answered for BLS12-381 with the program
+    /// installed, whatever its problems: it then tests holders' setups.
+    tests: bool,
+    /// What the operator was last told of the setups it is yet to test.
+    waiting: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1310,11 +1315,12 @@ impl Prover {
             );
         }
         if let Some(digest) = s.own.get(id) {
-            let ready = self.0.setups.get().and_then(|setups| setups.ready(digest));
+            let ready = (self.0.setups.get()).and_then(|setups| setups.ready(suite, digest));
             if ready.is_none() {
                 let digest = hex::encode(digest);
+                let kept = setups::dir_name(suite);
                 return Admission::Withhold(format!(
-                    "its holder's own setup, {digest}, is not ready here (setups/{digest})"
+                    "its holder's own setup, {digest}, is not ready here ({kept}/{digest})"
                 ));
             }
         }
@@ -2006,7 +2012,7 @@ impl Inner {
             }
             due(s.setup_retry)
         };
-        setup_due && (self.setups.get()).is_some_and(|setups| !setups.to_test().is_empty())
+        setup_due && self.next_test().is_some()
     }
 
     /// The second command's next step to being ready, if one is due and
@@ -2053,8 +2059,12 @@ impl Inner {
         probe.args(["probe", &program, "--suite", BLS12_381]);
         let started = Instant::now();
         let stop = || started.elapsed() >= PROBE_WITHIN || self.others_wait();
-        let out = output_unless(probe, &stop)
-            .with_context(|| format!("no prover: {command} doesn't run"))?;
+        let out = output_unless(probe, &stop);
+        // What it answers now replaces what it did, unless stopped.
+        if !matches!(out, Ok(None)) || started.elapsed() >= PROBE_WITHIN {
+            self.state().second.tests = false;
+        }
+        let out = out.with_context(|| format!("no prover: {command} doesn't run"))?;
         let Some(out) = out else {
             ensure!(
                 started.elapsed() < PROBE_WITHIN,
@@ -2074,6 +2084,7 @@ impl Inner {
             "{command} probe: its report does not say it answers for {BLS12_381}, as a \
              prover of a previous release's does not"
         );
+        self.state().second.tests = uninstalled(&probe, &[self.program]).is_empty();
         let problems = self.problems(&probe);
         ensure!(problems.is_empty(), "{}", problems.join("; "));
         self.state().second.programs = installed(&probe);
@@ -2585,31 +2596,72 @@ impl Inner {
         }
     }
 
+    /// The next holder's setup to test: one on BLS12-381 only while the
+    /// second command answers for it ([`Second::tests`]).
+    fn next_test(&self) -> Option<setups::Id> {
+        let tests = self.state().second.tests;
+        let mut to_test = self.setups.get()?.to_test().into_iter();
+        to_test.find(|(suite, _)| *suite == Suite::Bn254 || tests)
+    }
+
+    /// Tell the operator, once per change, why setups on BLS12-381 wait to
+    /// be tested: none of their attempts counted meanwhile.
+    fn tell_waiting(&self, setups: &Setups) {
+        let waiting = (setups.to_test().iter()).any(|(suite, _)| *suite == Suite::Bls12_381);
+        let message = {
+            let mut s = self.state();
+            let why = match &s.second.status {
+                Status::Unprobed => return,
+                Status::NotReady(why) => why.clone(),
+                _ => "its last probe did not answer for it".into(),
+            };
+            let message = (waiting && !s.second.tests).then(|| {
+                format!(
+                    "holders' setups on BLS12-381 wait to be tested, until the hub's prover \
+                     of BLS12-381 answers for it with the program installed: {why}"
+                )
+            });
+            if message == s.second.waiting {
+                return;
+            }
+            s.second.waiting.clone_from(&message);
+            message
+        };
+        if let Some(message) = message {
+            self.alert(&message);
+        }
+    }
+
     /// Test the next holder's setup installed and not tested, if the
     /// prover is free of disputes: the benchmark's statement proven under
-    /// its keys, stopped (to be tested again whole) the moment a dispute's
-    /// proof can run. Its proof decides it ([`Setups::tested`]).
+    /// its keys, by the prover of its curve, stopped (to be tested again
+    /// whole) the moment a dispute's proof can run. Its proof decides it
+    /// ([`Setups::tested`]).
     fn test_setup(&self) {
         let Some(setups) = self.setups.get() else {
             return;
         };
+        self.tell_waiting(setups);
         if self.state().setup_retry.is_some_and(|r| r > Instant::now()) {
             return;
         }
-        let Some(digest) = setups.to_test().into_iter().next() else {
+        let Some((suite, digest)) = self.next_test() else {
             return;
         };
-        let work = setups.dir_of(&digest).join("test");
+        let work = setups.dir_of(suite, &digest).join("test");
         let ran = (|| -> Result<bool> {
             std::fs::create_dir_all(&work)?;
             let _ = std::fs::remove_file(work.join("proof.json"));
-            let mut command = self.command();
+            let mut command = self.command_on(suite)?;
             command
                 .arg("setup-test")
                 .arg(&work)
                 .arg(hex::encode(self.program))
                 .arg("--setup")
-                .arg(setups.installed(&digest));
+                .arg(setups.installed(suite, &digest));
+            if suite == Suite::Bls12_381 {
+                command.args(["--suite", BLS12_381]);
+            }
             tracing::info!(setup = %hex::encode(digest), "testing a holder's setup");
             let dispute = || self.next(&self.state()).is_some();
             let ran = self.run_here(command, &work.join("prover.log"), &dispute)?;
@@ -2619,18 +2671,29 @@ impl Inner {
             Ok(ran)
         })();
         match ran {
-            Ok(true) => setups.tested(&digest, &self.program, &work.join("proof.json")),
+            Ok(true) => setups.tested(suite, &digest, &self.program, &work.join("proof.json")),
             Ok(false) => {}
             Err(e) => {
                 self.state().setup_retry = Some(Instant::now() + RETRY);
                 tracing::error!(
                     setup = %hex::encode(digest),
-                    "a test of a holder's setup failed (see setups/{}/test/prover.log): {e:#}",
+                    "a test of a holder's setup failed (see {}/{}/test/prover.log): {e:#}",
+                    setups::dir_name(suite),
                     hex::encode(digest)
                 );
-                setups.test_failed(&digest);
+                setups.test_failed(suite, &digest);
             }
         }
+    }
+
+    /// The command which proves on `suite` here.
+    fn command_on(&self, suite: Suite) -> Result<Command> {
+        Ok(match suite {
+            Suite::Bn254 => self.command(),
+            Suite::Bls12_381 => {
+                command_of((self.bls_command.as_deref()).context("no prover of BLS12-381")?)
+            }
+        })
     }
 
     /// Prove `id`'s frozen input with `program` on `slot`, on the curve
@@ -2652,12 +2715,7 @@ impl Inner {
         let chain = dir.join("chain.receipt");
         let ran = match exec {
             Exec::Local => (|| -> Result<bool> {
-                let mut command = match suite {
-                    Suite::Bn254 => self.command(),
-                    Suite::Bls12_381 => {
-                        command_of((self.bls_command.as_deref()).context("no prover of BLS12-381")?)
-                    }
-                };
+                let mut command = self.command_on(suite)?;
                 command
                     .arg("hp-prove")
                     .arg(dir.join("input.bin"))
@@ -2668,11 +2726,11 @@ impl Inner {
                 if let Some(digest) = own {
                     let setups = self.setups.get().context("no setups of holders kept")?;
                     ensure!(
-                        setups.ready(&digest).is_some(),
+                        setups.ready(suite, &digest).is_some(),
                         "its holder's setup, {}, is not ready",
                         hex::encode(digest)
                     );
-                    command.arg("--setup").arg(setups.installed(&digest));
+                    command.arg("--setup").arg(setups.installed(suite, &digest));
                 }
                 if chain.exists() {
                     command.arg("--assume").arg(&chain);
@@ -5690,5 +5748,193 @@ esac
                 "{message}"
             );
         }
+    }
+
+    /// SP1's BLS12-381 proof of licash's signet guest and its verifying
+    /// key, of a development setup: for tests only.
+    const DEV_KEY: &[u8] = include_bytes!(
+        "../../../../crates/licash-contract/tests/data/sp1-bls12-381-dev/sp1_bls12_381_dev_groth16_vk.bin"
+    );
+    const DEV_PROOF: &[u8] = include_bytes!(
+        "../../../../crates/licash-contract/tests/data/sp1-bls12-381-dev/sp1_bls12_381_dev_proof.bin"
+    );
+    const DEV_JOURNAL: &[u8] = include_bytes!(
+        "../../../../crates/licash-contract/tests/data/sp1-bls12-381-dev/sp1_bls12_381_dev_public_values.bin"
+    );
+    const DEV_PROGRAM: &str = "00f6c4be28cf82dc4d7ef7c9cd3005d331277046b4a693b142a05f633a5d0554";
+
+    fn hub_setups(dir: &Path, checker: String, installer: String) -> Arc<Setups> {
+        let limits = setups::Limits {
+            memory: 1 << 30,
+            time: Duration::from_secs(60),
+        };
+        let public = dir.join("public");
+        let circuit = dir.join("circuit");
+        for at in [&public, &circuit] {
+            std::fs::create_dir_all(at).unwrap();
+            std::fs::write(at.join("groth16_circuit.bin"), b"circuit").unwrap();
+        }
+        let none = || "false".to_owned();
+        let mut s = Setups::with(dir, none(), none(), public, limits).unwrap();
+        let held = Arc::get_mut(&mut s).unwrap();
+        held.free = |_| Ok(u64::MAX);
+        held.take_bls12_381(setups::Bls12381 {
+            verifier: checker,
+            installer,
+            circuit,
+        })
+        .unwrap();
+        s
+    }
+
+    /// A holder's setup on BLS12-381, paid and uploaded, is checked and
+    /// installed, waits while the second command does not answer, and is
+    /// tested by it once it does, whatever problems it reports: ready once
+    /// its proof verifies under her key.
+    #[test]
+    fn a_setup_on_bls12_381_is_tested_by_the_second_command_once_it_answers() {
+        use crate::setup::{Part, Status as Setup};
+        const BLS: Suite = Suite::Bls12_381;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let checker = stand_in(
+            dir,
+            "checker.sh",
+            r#"mkdir -p "$4" && cp "$(dirname "$0")/vk" "$4/groth16_vk.bin""#,
+        );
+        let installer = stand_in(
+            dir,
+            "installer.sh",
+            r#"mkdir -p "$3/v6.1.0"
+cp "$2/groth16_vk.bin" "$3/v6.1.0/" && : > "$3/v6.1.0/.complete""#,
+        );
+        std::fs::write(dir.join("vk"), DEV_KEY).unwrap();
+        let setups = hub_setups(dir, checker, installer);
+        let key = lichen_babe::sp1::Key::from_verified_setup(BLS, DEV_KEY).unwrap();
+        let digest = key.digest();
+        setups.pay(BLS, &digest, &[1; 32]).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for part in Part::ALL {
+            let length = Some(*part.sizes(BLS).start());
+            let _room = setups.admit(BLS, &digest, part, length).unwrap();
+            let body = axum::body::Body::from("x");
+            runtime
+                .block_on(setups.keep(BLS, digest, part, 1, body))
+                .unwrap();
+        }
+        setups.round().unwrap();
+        setups.round().unwrap();
+        assert_eq!(setups.status(BLS, &digest).unwrap(), Setup::Testing);
+
+        let program = lichen_babe::statement::image_id(DEV_PROGRAM);
+        let seal = lichen_babe::sp1::seal_under(DEV_PROOF, &key).unwrap();
+        let proof = serde_json::json!({
+            "image_id": hex::encode(program),
+            "seal": hex::encode(seal),
+            "journal": hex::encode(DEV_JOURNAL),
+        });
+        std::fs::write(dir.join("proof.json"), proof.to_string()).unwrap();
+        // The first command ready, without which the second is not asked.
+        let script = BN254_SCRIPT.replace(&hex::encode([7; 32]), DEV_PROGRAM);
+        let first = stand_in(dir, "prover.sh", &script);
+        let second = stand_in(
+            dir,
+            "bls.sh",
+            r#"echo "$@" >> "$(dirname "$0")/bls-calls"
+case "$1" in
+probe) cat "$(dirname "$0")/probe.json" ;;
+setup-test) cp "$(dirname "$0")/proof.json" "$2/proof.json" ;;
+esac
+"#,
+        );
+        let p = Prover::start_with(dir, first, Some(second), program, &[], 600.0, None);
+        let told = told(&p);
+        p.test_setups(setups.clone());
+        let waiting = || {
+            let told = told.lock().unwrap();
+            told.iter()
+                .filter(|m| m.contains("wait to be tested"))
+                .count()
+        };
+        // No probe answers.
+        until("told it waits", || {
+            p.0.wake.notify_all();
+            waiting() == 1
+        });
+        for _ in 0..5 {
+            p.0.wake.notify_all();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(waiting(), 1);
+        assert_eq!(setups.status(BLS, &digest).unwrap(), Setup::Testing);
+        let at = setups.dir_of(BLS, &digest);
+        assert!(!at.join("tests").exists() && !at.join("test").exists());
+        // It answers, with a problem: never ready, it tests the setup.
+        let report = serde_json::json!({
+            "device": "cuda",
+            "suite": "bls12-381",
+            "programs": [hex::encode(program)],
+            "problems": ["no public setup"],
+        });
+        std::fs::write(dir.join("probe.json"), report.to_string()).unwrap();
+        p.0.state().second.retry = Some(Instant::now());
+        until("ready", || {
+            p.0.wake.notify_all();
+            setups.status(BLS, &digest).unwrap() == Setup::Ready
+        });
+        assert!(!matches!(p.0.state().second.status, Status::Ready(_)));
+        assert_eq!(setups.ready(BLS, &digest).map(|k| k.digest()), Some(digest));
+        let kept = format!("setups-bls12-381/{}", hex::encode(digest));
+        let tested: Vec<_> = logged(dir, "bls-calls")
+            .into_iter()
+            .filter(|l| l.starts_with("setup-test"))
+            .collect();
+        assert_eq!(
+            tested,
+            [format!(
+                "setup-test {kept}/test {} --setup {kept}/sp1 --suite bls12-381",
+                hex::encode(program)
+            )]
+        );
+        assert!(!logged(dir, "calls")
+            .iter()
+            .any(|l| l.starts_with("setup-test")));
+    }
+
+    /// A setup on BN254 is tested by the first command, as before, while
+    /// BLS12-381 is taken too.
+    #[test]
+    fn a_setup_on_bn254_is_tested_by_the_first_command_as_before() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let setups = hub_setups(dir, "false".into(), "false".into());
+        let digest = [5; 32];
+        let installed = setups.installed(Suite::Bn254, &digest).join("v6.1.0");
+        std::fs::create_dir_all(&installed).unwrap();
+        std::fs::write(installed.join(".complete"), b"").unwrap();
+        let p = both(dir, BLS_SCRIPT);
+        p.test_setups(setups.clone());
+        until("tested", || {
+            p.0.wake.notify_all();
+            !setups.to_test().contains(&(Suite::Bn254, digest))
+        });
+        let kept = format!("setups/{}", hex::encode(digest));
+        let tested: Vec<_> = logged(dir, "calls")
+            .into_iter()
+            .filter(|l| l.starts_with("setup-test"))
+            .collect();
+        assert_eq!(
+            tested,
+            [format!(
+                "setup-test {kept}/test {} --setup {kept}/sp1",
+                hex::encode([7; 32])
+            )]
+        );
+        assert!(!logged(dir, "bls-calls")
+            .iter()
+            .any(|l| l.starts_with("setup-test")));
     }
 }
