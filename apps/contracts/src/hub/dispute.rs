@@ -1999,6 +1999,11 @@ impl Openings {
                     Err(_) => estimated_bytes_cycles(o, filed + pinned.len(), 0, release),
                 };
                 commit(release, cycles, false, false);
+                // Nothing is built or asked of the header chain for a proof
+                // that cannot be made now.
+                if suite == Suite::Bls12_381 && prover.is_some_and(|p| !p.proves_bls12_381()) {
+                    return Ok(Err(Played::Idle));
+                }
                 if tip < release {
                     return Ok(Err(Played::Idle));
                 }
@@ -5355,7 +5360,12 @@ mod tests {
                 tip: 0,
                 trust: licash_contract::opening::Trust::mock(),
             };
-            let hub = Hub::load(crate::hub::tests::funded(), &ctx).unwrap();
+            let opened = match graph == licash::recovery::PI1_ALONE_FROM {
+                true => crate::hub::tests::funded().to_vec(),
+                // Its terms are a later graph's than the first's.
+                false => crate::testing::opened_points().hub.clone(),
+            };
+            let hub = Hub::load(&opened, &ctx).unwrap();
             let mut o = hub.signed().unwrap();
             o.mock = false;
             let mut parts = o.base.parts().clone();
@@ -5397,6 +5407,15 @@ mod tests {
             openings
                 .prove(&Self::ID, o, r, tip + 1, (r, x_at), Self::C_AT, tip, hub)
                 .await
+        }
+
+        /// The step of a proof whose input is yet to be built, long after
+        /// its response: whether it went on to build it, which finds her
+        /// publication in no block and says so.
+        async fn builds(&self) -> bool {
+            let step = self.prove(Self::C_AT - 500, Self::C_AT).await.unwrap();
+            assert!(matches!(step, Err(Played::Idle)));
+            self.told().iter().any(|m| m.contains("is in no block"))
         }
 
         async fn idle(&self, tip: u32) {
@@ -5513,5 +5532,50 @@ mod tests {
         let told = c.told();
         assert!(told.last().unwrap().contains("rejected"), "{told:?}");
         assert_eq!(std::fs::read(work.join("input.kept")).unwrap(), b"input");
+    }
+
+    /// Only her publication found does its input go on to demand a batch of
+    /// the header chain: one not looked for is neither.
+    #[tokio::test]
+    async fn no_input_is_built_for_a_bls12_381_proof_no_prover_can_make() {
+        let graph = 26;
+        assert_eq!(licash_contract::suite(graph).unwrap(), Suite::Bls12_381);
+        for (second, why) in [
+            (None, Some("LICASH_HP_PROVER_BLS12_381")),
+            (Some("echo usage >&2; exit 2"), Some("usage")),
+            (Some("sleep 60"), None),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let prover = match second {
+                Some(script) => prover::tests::both(dir.path(), script),
+                None => held(dir.path()),
+            };
+            if why.is_some() && second.is_some() {
+                prover::tests::until("not ready", || prover::tests::bls_not_ready(&prover));
+            }
+            let c = Contested::new(dir.path(), prover, graph);
+            assert!(!c.builds().await, "{second:?}: {:?}", c.told());
+            assert!(!c.builds().await, "{second:?}: {:?}", c.told());
+            assert!(!c.job().1);
+            let own: Vec<_> = (c.told().into_iter())
+                .filter(|m| m.starts_with("contract "))
+                .filter(|m| m.contains("BLS12-381"))
+                .collect();
+            assert_eq!(own.len(), usize::from(why.is_some()), "{own:?}");
+            assert!(why.is_none_or(|why| own[0].contains(why)), "{own:?}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let prover = prover::tests::both(dir.path(), prover::tests::BLS_SCRIPT);
+        prover::tests::until("ready", || prover::tests::bls_ready(&prover));
+        let c = Contested::new(dir.path(), prover, graph);
+        assert!(c.builds().await, "{:?}", c.told());
+    }
+
+    #[tokio::test]
+    async fn a_bn254_input_is_built_without_a_prover_of_bls12_381() {
+        let dir = tempfile::tempdir().unwrap();
+        let graph = licash::recovery::PI1_ALONE_FROM;
+        let c = Contested::new(dir.path(), held(dir.path()), graph);
+        assert!(c.builds().await, "{:?}", c.told());
     }
 }

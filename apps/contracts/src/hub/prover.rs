@@ -1119,6 +1119,13 @@ impl Prover {
         }
     }
 
+    /// Whether its prover of BLS12-381 answered ready, benchmarked or yet
+    /// to be.
+    pub fn proves_bls12_381(&self) -> bool {
+        let status = &self.0.state().second.status;
+        matches!(status, Status::Ready(_) | Status::Unmeasured(_))
+    }
+
     /// The cycles `id`'s proof was last committed to with, if it is.
     pub fn cycles_of(&self, id: &[u8; 32]) -> Option<u64> {
         self.0.state().jobs.get(id).map(|job| job.cycles)
@@ -5223,7 +5230,7 @@ hp-prove) echo "{\"image_id\":\"$4\",\"seal\":\"0a0b\"}" > "$3/proof.json" ;;
 esac
 "#;
 
-    const BLS_SCRIPT: &str = r#"echo "$@" >> "$(dirname "$0")/bls-calls"
+    pub(in crate::hub) const BLS_SCRIPT: &str = r#"echo "$@" >> "$(dirname "$0")/bls-calls"
 case "$1" in
 probe) echo '{"device":"cuda","suite":"bls12-381","programs":["0707070707070707070707070707070707070707070707070707070707070707","0909090909090909090909090909090909090909090909090909090909090909"],"problems":[]}' ;;
 bench) echo '{"device":"cuda","suite":"bls12-381","segment_cycles":1000000,"segment":5.0,"tail":60.0}' > "$2" ;;
@@ -5232,7 +5239,7 @@ esac
 "#;
 
     /// A prover of both curves' stand-ins, the second of `bls`'s script.
-    fn both(dir: &Path, bls: &str) -> Prover {
+    pub(in crate::hub) fn both(dir: &Path, bls: &str) -> Prover {
         let first = stand_in(dir, "prover.sh", BN254_SCRIPT);
         let second = stand_in(dir, "bls.sh", bls);
         start_fake(dir, first, Some(second), None)
@@ -5286,7 +5293,11 @@ esac
         p.0.state().second.status.clone()
     }
 
-    fn bls_ready(p: &Prover) -> bool {
+    pub(in crate::hub) fn bls_not_ready(p: &Prover) -> bool {
+        matches!(second(p), Status::NotReady(_))
+    }
+
+    pub(in crate::hub) fn bls_ready(p: &Prover) -> bool {
         matches!(second(p), Status::Ready(_))
     }
 
