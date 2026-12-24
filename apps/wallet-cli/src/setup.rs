@@ -275,12 +275,11 @@ fn payment_key(suite: Suite, digest: &[u8; 32], attempt: u8) -> [u8; 32] {
     licash::crypto::tagged_hash(tag, &[digest, &[attempt]])
 }
 
-/// Refused unless `hub` says it takes setups on BLS12-381: asked before
-/// anything of one, as a hub that does not answers 404 at their routes.
-async fn takes_bls12_381(wallet: &Wallet<Http>, hub: &str) -> anyhow::Result<()> {
-    let info = wallet.hub_info(hub).await?;
+/// Refused unless `contracts`, as `hub` says it offers them, takes setups
+/// on BLS12-381.
+fn takes_bls12_381(hub: &str, contracts: Option<&licash_api::Contracts>) -> anyhow::Result<()> {
     anyhow::ensure!(
-        (info.contracts).is_some_and(|c| c.range.own_setup_bls12_381),
+        contracts.is_some_and(|c| c.range.own_setup_bls12_381),
         "{hub} takes no setup on BLS12-381: nothing is paid"
     );
     Ok(())
@@ -305,6 +304,11 @@ async fn pay(
     json: bool,
 ) -> anyhow::Result<Status> {
     let info = wallet.hub_info(hub).await?;
+    // Of the answer the fee is taken from: the hub may have stopped since
+    // it was last asked.
+    if suite == Suite::Bls12_381 {
+        takes_bls12_381(hub, info.contracts.as_ref())?;
+    }
     let fee = (info.contracts.as_ref()).and_then(|c| c.range.own_setup_fee);
     let fee = fee.with_context(|| format!("{hub} opens no contract under a setup of hers"))?;
     let price = Msat::sats(fee);
@@ -422,8 +426,10 @@ pub async fn run(
             // curve, this names the flag to give.
             check_size(&dir, Part::Phase1, suite)?;
             let digest = key_of(&dir, suite)?.digest();
+            // Before the status: a hub that takes none answers 404 there.
             if suite == Suite::Bls12_381 {
-                takes_bls12_381(wallet, &hub).await?;
+                let info = wallet.hub_info(&hub).await?;
+                takes_bls12_381(&hub, info.contracts.as_ref())?;
             }
             let mut now = status(&hub, suite, &digest, proxy).await?;
             if !held(&now, Part::Phase2) {

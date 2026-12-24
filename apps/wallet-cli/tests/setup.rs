@@ -109,6 +109,10 @@ struct Script {
     cut_release: bool,
     /// Whether its info says it takes setups on BLS12-381.
     bls12_381: bool,
+    /// Whether its next info is the last to say so.
+    once: bool,
+    /// Whether it answers 404 under `/v1/contracts/`.
+    gone: bool,
     /// The requests under `/v1/contracts/`, as `METHOD path`, and, before
     /// each payment posted, none other of it.
     asked: Vec<String>,
@@ -149,6 +153,9 @@ impl Front {
                             let asked = format!("{} {path}", request.method());
                             script.lock().unwrap().asked.push(asked);
                         }
+                        if path.starts_with("/v1/contracts/") && script.lock().unwrap().gone {
+                            return StatusCode::NOT_FOUND.into_response();
+                        }
                         if path == status {
                             return r#"{"state":"unpaid"}"#.into_response();
                         }
@@ -171,7 +178,14 @@ impl Front {
                         }
                         let cut = path == licash_api::RELEASE
                             && std::mem::take(&mut script.lock().unwrap().cut_release);
-                        let bls12_381 = script.lock().unwrap().bls12_381;
+                        let bls12_381 = {
+                            let mut script = script.lock().unwrap();
+                            let says = script.bls12_381;
+                            if path == "/v1/info" && std::mem::take(&mut script.once) {
+                                script.bls12_381 = false;
+                            }
+                            says
+                        };
                         match cut {
                             true => Answer::Cut.into_response(),
                             false => relay(&client, &real, request, bls12_381).await,
@@ -192,7 +206,19 @@ impl Front {
     }
 
     fn takes_bls12_381(&self) {
-        self.script.lock().unwrap().bls12_381 = true;
+        let mut script = self.script.lock().unwrap();
+        (script.bls12_381, script.once, script.gone) = (true, false, false);
+    }
+
+    /// Its next info says it takes setups on BLS12-381, those after not.
+    fn takes_bls12_381_once(&self) {
+        self.takes_bls12_381();
+        self.script.lock().unwrap().once = true;
+    }
+
+    fn takes_bls12_381_no_more(&self) {
+        let mut script = self.script.lock().unwrap();
+        (script.bls12_381, script.once, script.gone) = (false, false, true);
     }
 
     /// The requests under `/v1/contracts/` since last asked.
@@ -820,4 +846,69 @@ fn a_setup_part_of_the_other_curves_size_is_refused_before_anything_is_paid() {
         );
         assert_eq!(payer.payments(), [None, None]);
     }
+}
+
+/// The capability is of the answer the fee is taken from: a hub that says
+/// it takes setups on BLS12-381 when first asked, and not when asked its
+/// fee, is paid nothing.
+#[test]
+fn a_hub_that_stops_taking_bls12_381_before_its_fee_is_asked_is_paid_nothing() {
+    let hub = Server::start(FEE);
+    let payer = Payer::of(BLS12_381, Some("bls12-381"));
+    let front = Front::of(&hub, BLS12_381, &payer.digest);
+    payer.fund(&hub, &front);
+    front.takes_bls12_381_once();
+
+    let says = format!("{} takes no setup on BLS12-381: nothing is paid", front.url);
+    failed(payer.upload(&front), &says);
+    let asked = front.asked();
+    assert!(
+        matches!(&asked[..], [get] if get.starts_with("GET ")),
+        "{asked:?}"
+    );
+    assert!(front.posted().is_empty());
+    assert_eq!(payer.payments(), [None, None]);
+}
+
+/// A BLS12-381 payment made and not yet posted is neither finished nor
+/// posted while the hub takes that curve no more, and is the one posted
+/// once it takes it again.
+#[test]
+fn a_bls12_381_payment_waits_for_its_hub_to_take_the_curve_again() {
+    let hub = Server::start(FEE);
+    let payer = Payer::of(BLS12_381, Some("bls12-381"));
+    let front = Front::of(&hub, BLS12_381, &payer.digest);
+    front.takes_bls12_381();
+    payer.fund(&hub, &front);
+
+    front.cut_release();
+    let stopped = payer.upload(&front);
+    let stderr = String::from_utf8_lossy(&stopped.stderr);
+    assert_eq!(stopped.status.code(), Some(75), "{stderr}");
+    let under_way = payer.keyed(0).expect("a payment under way");
+    assert_eq!(under_way.state, State::Signed);
+    let kept = || {
+        let now = payer.keyed(0).expect("the payment kept");
+        assert_eq!((now.id, now.state), (under_way.id.clone(), State::Signed));
+        assert!(payer.keyed(1).is_none());
+    };
+
+    let says = format!("{} takes no setup on BLS12-381: nothing is paid", front.url);
+    front.takes_bls12_381_no_more();
+    failed(payer.upload(&front), &says);
+    kept();
+    front.takes_bls12_381_once();
+    failed(payer.upload(&front), &says);
+    kept();
+    assert!(front.posted().is_empty());
+
+    front.takes_bls12_381();
+    front.answer(&[READY]);
+    ok(payer.upload(&front));
+    let paid = payer.payments();
+    assert!(
+        matches!(&paid, [Some((id, _)), None] if *id == under_way.id),
+        "{paid:?}"
+    );
+    assert_eq!(front.posted(), [payer.release(&paid[0])]);
 }
