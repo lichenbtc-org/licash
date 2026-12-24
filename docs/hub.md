@@ -1078,7 +1078,7 @@ way back without witnesses.
 
 BLS12-381 contracts are experimental and not for production: SP1's Groth16 wrapper on BLS12-381 is an open pull request (succinctlabs/sp1#3086, pinned by commit in `sp1/host`), there is no public trusted setup for it yet, hubs accept graph 26 only with mock proofs, and the modified garbling has had no external audit. BN254 contracts are unchanged.
 
-No option makes a hub quote graph 26: its tests alone do, under the mock authority. Holders' own setups, their routes and their payment are BN254's alone, and the hub's image holds the BN254 prover alone. Sizes and what is left to do are in [sp1.md](sp1.md#bls12-381). Upgrading to a release that knows graph 26 changes nothing for a hub's contracts; going back over an active graph 26 opening is not supported ([releases.md](releases.md#contract-generations)).
+No option makes a hub quote graph 26: its tests alone do, under the mock authority. A hub may also be configured to take holders' own setups on BLS12-381 ([below](#her-own-setup-on-bls12-381)), under which no contract opens yet. The hub's image holds the BN254 prover and setup checker alone. Sizes and what is left to do are in [sp1.md](sp1.md#bls12-381). Upgrading to a release that knows graph 26 changes nothing for a hub's contracts; going back over an active graph 26 opening is not supported ([releases.md](releases.md#contract-generations)).
 
 #### Her own setup
 
@@ -1158,6 +1158,16 @@ that were whole, being checked, installed or ready are untouched, an upload
 still short of its parts is told `unpaid` and waits to be paid for (or is
 dropped as idle), and `setups/coins/` stays, unused, to be deleted at the
 operator's leisure.
+
+##### Her own setup on BLS12-381
+
+Off by default, experimental and not for production ([sp1.md](sp1.md#bls12-381)): the hub takes, checks and tests such a setup, but no contract opens under it (graph 26 is quoted under the mock authority alone, which takes no setup). A holder who pays for its check gets a verdict and nothing else, so turn it on only to try the path. It is on with `--contracts-own-setup-fee` and `LICASH_SETUP_BLS12_381`, which names `licash-setup-bls12-381`; the hub then also needs `LICASH_HP_PROVER_BLS12_381` and `LICASH_SETUP_BLS12_381_CIRCUIT`, a directory holding SP1's BLS12-381 wrap circuit (`groth16_circuit.bin`), and does not start without them, naming what is missing. The image holds none of the three. Unless the fee and `LICASH_SETUP_BLS12_381` are both set, the routes below answer 404 and nothing of BLS12-381 setups is read or written.
+
+Its routes are those of a BN254 setup under `/v1/contracts/setups-bls12-381/`, the fee and the payment the same, and the hub's info says `own_setup_bls12_381: true` in `contracts.range`. Its setups are kept in `setups-bls12-381/` of the data directory, laid out as `setups/` is (their `paid/` there too); the records of the spends that paid are those of `setups/payments/`, for both curves, one of BLS12-381 written `bls12-381:<digest>`, so a spend still pays one setup. Both curves share the two places of the setups pending, the disk's room (12 GiB kept spare for a BLS12-381 one) and the one check at a time, under the same `LICASH_SETUP_MEMORY_GB` and `LICASH_SETUP_HOURS`. Phase 1 is 4.84 GB and Phase 2 at most 3 GiB: a reverse proxy must let a body of 4.9 GB through. No full-size run has been made.
+
+Its test proof is made by the second prover, once that prover's `probe --suite bls12-381` answers with the program installed, whatever problems it reports (there is no public setup of this curve to benchmark under). Until then the setup stays `testing`, no attempt is counted, and the operator is told why. A test of either curve that fails puts off the next test of both for a while.
+
+Turning it off again, or running a release from before it, leaves `setups-bls12-381/` as it is. A release from before it answers a spend recorded `bls12-381:…` with 503 and logs it, taking it for no setup.
 
 
 A witness (`licash-witness`, a service of its own) keeps each one-time

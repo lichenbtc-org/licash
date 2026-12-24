@@ -542,7 +542,7 @@ A setup is the Groth16 proving key and verifying key of SP1's wrap circuit (the 
 
 ### How a setup is named
 
-A setup is named by its digest, 32 bytes: $`\mathrm{SHA256}(\mathit{vk} \mathbin{\Vert} \mathit{root})`$. The key is of the curve of the contract's graph, and MUST be refused for a graph of the other. The routes of this section take keys on BN254 alone: a setup's files record no curve, and the reference hub reads every one on BN254. The field sizes below are BN254's.
+A setup is named by its digest, 32 bytes: $`\mathrm{SHA256}(\mathit{vk} \mathbin{\Vert} \mathit{root})`$. The key is of the curve of the contract's graph, and MUST be refused for a graph of the other. A setup is its curve and its digest, and the curve is never read of its files, its length or its digest: it is that of the route it is handed to (BN254 at `/v1/contracts/setups/`, BLS12-381 at `/v1/contracts/setups-bls12-381/`) and of the contract's graph. A hub keeps the setups of the two curves apart. A hub that takes setups on BLS12-381 is one that opens contracts under holders' setups and says `own_setup_bls12_381` in `contracts.range`; the routes of BLS12-381 answer 404 on any other. No contract opens under a setup on BLS12-381 now: a graph on that curve is quoted under mock proofs alone. The field sizes below are BN254's.
 
 | Field | Size | Value |
 | --- | --- | --- |
@@ -580,6 +580,13 @@ A transcript has two parts, named `phase1` and `phase2`: the contribution to eac
 | `phase1` | exactly 3,221,225,737 |
 | `phase2` | from 536,871,115 to 2,147,483,648 (2 GiB) |
 
+On BLS12-381:
+
+| Part | Size in bytes |
+| --- | --- |
+| `phase1` | exactly 4,831,838,585 |
+| `phase2` | from 805,306,651 to 3,221,225,472 (3 GiB) |
+
 ### Status
 
 The state of a setup at a hub is a JSON object with a `state` field, in lowercase:
@@ -606,6 +613,8 @@ Every route answers an error with its status and a plain-text reason as the body
 | `/v1/contracts/setups/{digest}` | GET | none | The status. |
 | `/v1/contracts/setups/{digest}/paid` | POST | A `Release` (JSON, `Content-Type: application/json`) of [05-payments.md](05-payments.md): the spend that pays for the setup. | The status. |
 | `/v1/contracts/setups/{digest}/{part}` | PUT | The part's bytes, with a `Content-Length` header. | The status. |
+
+A setup on BLS12-381 has the same three routes under `/v1/contracts/setups-bls12-381/`, with the same bodies, answers, checks, `own_setup_fee` and limits, which the two curves share: the places of a route's requests and of the uploads, the setups pending and the one check at a time. Where a check below says that the hub opens contracts under holders' setups (404), on these routes it is that the hub takes setups on BLS12-381. A spend pays one setup of either curve: at step 8 a spend that paid for a setup of one curve has paid another setup for the other's routes, of the same digest too.
 
 `GET` checks, in order: the digest is 64 hexadecimal digits (400); the hub opens contracts under holders' setups (404). It then answers the status, or 503 if it cannot read what it holds of the setup, or cannot read what it holds of its payment while the setup is `unpaid`, `absent`, `uploading` or `queued` by what else it holds, or holds its whole transcript on a payment used up (step 4 of `POST .../paid`): it does not answer `unpaid` or `queued` then. It takes no signature: any party may ask the status of any digest.
 
@@ -651,7 +660,7 @@ A transcript that verifies is an honest setup of the circuit whatever its holder
 
 ### Quote and Open
 
-A holder asks the quote of [08-opening.md](08-opening.md) with the query parameter `setup`, the setup's digest in 64 hexadecimal digits. A hub answers 400 if the digest is not valid, if the hub opens none under holders' setups, or if it does not hold the setup `ready`. The reason is free text that names the setup's status (the reference prints its Rust debug form). The quote it answers is made under the hub's terms for such a contract: its `opening_fee_quote` is the hub's fee at its current step plus `own_setup_fee`, and `own_setup_fee` is not multiplied by the step.
+A holder asks the quote of [08-opening.md](08-opening.md) with the query parameter `setup`, the setup's digest in 64 hexadecimal digits. The setup asked for is that of the curve of the graph the hub quotes. A hub answers 400 if the digest is not valid, if the hub opens none under holders' setups, or if it does not hold the setup `ready`. The reason is free text that names the setup's status (the reference prints its Rust debug form). The quote it answers is made under the hub's terms for such a contract: its `opening_fee_quote` is the hub's fee at its current step plus `own_setup_fee`, and `own_setup_fee` is not multiplied by the step.
 
 The holder names the setup in her Open as its last field: her verifying key, 492 bytes, present only for a setup of her own (an Open of SP1's public setup ends before it). An Open is refused if the key is not well formed, if its digest is the digest of SP1's own key (`SP1's public key, named as her own`), or if the Open is for a contract under the mock authority. The hub's Base then carries $`\mathtt{Recipe.setup} = \mathrm{SHA256}(\mathit{vk} \mathbin{\Vert} \mathit{root})`$ of her key ([07-contract.md](07-contract.md)).
 

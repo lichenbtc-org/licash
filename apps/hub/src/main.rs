@@ -370,7 +370,8 @@ struct Chain {
     /// a check, a test proof). A holder pays SAT, a spend of notes to the
     /// hub, before uploading hers: one payment buys one check. Their
     /// setups are kept in `setups/` of the data directory, which a standby
-    /// is to have too. None unless set.
+    /// is to have too. None unless set. Setups on BLS12-381 are taken too
+    /// only where the environment configures them (docs/hub.md).
     #[arg(
         long = "contracts-own-setup-fee",
         value_name = "SAT",
