@@ -3,7 +3,8 @@
 //! proves a kept input in Groth16, as a contract's proof is, then
 //! compressed: the seconds a unit of [`UNIT`] cycles takes, and those of the wrap
 //! every proof ends with. About two minutes on a GPU, the better part of an
-//! hour on a CPU.
+//! hour on a CPU. On BLS12-381, under a stand-in setup
+//! ([`probe::bench_setup`]): the speed is the circuit's, whoever's the keys.
 
 use std::fs::read;
 use std::path::Path;
@@ -56,7 +57,7 @@ pub async fn bench(out: &Path, program: Option<&str>, named: Option<Suite>) -> R
     let compressed = t.elapsed().as_secs_f64();
     println!("bench: compressed, {compressed:.1} s");
     zkvm::seal(
-        Suite::Bn254,
+        Suite::PROVER,
         &proof.bytes(),
         proof.public_values.as_slice(),
         &zkvm::statement_id(pk.verifying_key()),

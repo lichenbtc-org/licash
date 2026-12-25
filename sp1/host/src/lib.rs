@@ -35,15 +35,17 @@
 //! `--suite bn254` or `--suite bls12-381` ([`suite`]), BN254 without it, in
 //! either build. `probe` with it answers for that curve and names it in
 //! `suite`; `bench` proves under SP1's public setup, which BLS12-381 has
-//! none of yet.
+//! none of yet. There, `LICASH_SP1_BLS12_381_BENCH_SETUP` names an installed
+//! setup that `probe` and `bench` alone take in its place
+//! ([`probe::bench_setup`]); it is ignored on BN254.
 //!
 //! Each build proves on one curve and refuses the other by name: `licash-sp1`
 //! (the default), with SP1's release, on BN254; `licash-sp1-bls12-381`
 //! (`--no-default-features --features prove-bls12-381`), with SP1's pull
-//! request succinctlabs/sp1#3086, on BLS12-381 under `--setup` alone, and
-//! no `bench`. Both check, seal and install on both. `chain-prove` and
-//! `chain-verify` are the same in both: a compressed proof has no curve, and
-//! either SDK takes the other's.
+//! request succinctlabs/sp1#3086, on BLS12-381 under `--setup` alone (and
+//! `bench` under the stand-in). Both check, seal and install on both.
+//! `chain-prove` and `chain-verify` are the same in both: a compressed proof
+//! has no curve, and either SDK takes the other's.
 //!
 //! A program is an ELF's path, or an id kept in the programs directory
 //! ([`probe::share`]) or the checkout's `sp1/programs`; by default the
@@ -127,10 +129,16 @@ pub fn main() -> Result<()> {
         suite.check_prover(own.is_some())?;
     }
     // `bench` proves under SP1's public setup: that this build proves on the
-    // curve, then that SP1 has one on it.
+    // curve, then that SP1 has one on it, or that a stand-in is named.
     if command == Some("bench") {
         suite.check_prover(true)?;
-        suite.check_prover(false)?;
+        match probe::bench_setup(suite) {
+            Some(dir) => {
+                probe::check_bench_setup(&dir)?;
+                setup::use_setup(&dir)?;
+            }
+            None => suite.check_prover(false)?,
+        }
     }
     probe::use_share();
     tokio::runtime::Runtime::new()?.block_on(run(args, named))

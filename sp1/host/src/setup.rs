@@ -26,7 +26,7 @@ const CIRCUIT: [&str; 2] = ["groth16_circuit.bin", "constraints.json"];
 
 /// The version directory of a setup at `dir`: as SP1 names it under
 /// `SP1_GROTH16_CIRCUIT_PATH`.
-fn version_dir(dir: &Path) -> PathBuf {
+pub fn version_dir(dir: &Path) -> PathBuf {
     dir.join(sp1_sdk::SP1_CIRCUIT_VERSION.trim())
 }
 

@@ -19,15 +19,22 @@ fn bn_key() -> &'static [u8] {
     *sp1_verifier::GROTH16_VK_BYTES
 }
 
-struct Machine(tempfile::TempDir);
+struct Machine {
+    dir: tempfile::TempDir,
+    /// What `LICASH_SP1_BLS12_381_BENCH_SETUP` names, if set.
+    stand_in: Option<&'static str>,
+}
 
 impl Machine {
     fn new() -> Self {
-        Self(tempfile::tempdir().unwrap())
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+            stand_in: None,
+        }
     }
 
     fn at(&self, path: &str) -> PathBuf {
-        self.0.path().join(path)
+        self.dir.path().join(path)
     }
 
     fn write(&self, path: &str, bytes: &[u8]) {
@@ -76,21 +83,25 @@ impl Machine {
             }
         }
         let mut all = BTreeMap::new();
-        walk(self.0.path(), &mut all);
+        walk(self.dir.path(), &mut all);
         all
     }
 
     /// Run the host, its paths relative to this machine: what it printed,
     /// else its error.
     fn run(&self, args: &[&str]) -> Result<String, String> {
-        let out = Command::new(HOST)
-            .current_dir(self.0.path())
+        let mut host = Command::new(HOST);
+        host.current_dir(self.dir.path())
             .env("LICASH_SP1_SHARE", self.at("share"))
             .env("SP1_GROTH16_CIRCUIT_PATH", self.at("public"))
             .env("LICASH_SP1_DEVICE", "cpu")
-            .args(args)
-            .output()
-            .unwrap();
+            .env_remove("SP1_CIRCUIT_MODE")
+            .env_remove("LICASH_SP1_BLS12_381_BENCH_SETUP")
+            .args(args);
+        if let Some(dir) = self.stand_in {
+            host.env("LICASH_SP1_BLS12_381_BENCH_SETUP", dir);
+        }
+        let out = host.output().unwrap();
         match out.status.success() {
             true => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
             false => Err(String::from_utf8_lossy(&out.stderr).into_owned()),
@@ -325,5 +336,87 @@ fn a_benchmark_on_bls12_381_is_refused_before_anything() {
     m.refused(&["bench", "out.json", "--suite", "bls12-381"], why);
     if let Some(why) = build_problem("bn254") {
         m.refused(&["bench", "out.json", "--suite", "bn254"], why);
+    }
+}
+
+#[cfg(feature = "prove-bls12-381")]
+#[test]
+fn a_benchmark_takes_a_sound_stand_in_setup_alone() {
+    let mut m = installed();
+    m.write(&format!("half/{VERSION}/groth16_vk.bin"), BLS_KEY);
+    let bench = bls(&["bench", "out.json", "no.elf"]);
+    for (stand_in, why) in [
+        ("none", "no setup installed"),
+        ("half", "no setup installed"),
+    ] {
+        m.stand_in = Some(stand_in);
+        m.refused(&bench, why);
+    }
+    m.stand_in = Some("bn");
+    m.refused(&bench, NOT_BLS);
+    m.stand_in = Some("");
+    m.refused(&bench, NO_BLS_SETUP);
+    // Accepted up to the program, which there is none of.
+    m.stand_in = Some("bls");
+    m.refused(&bench, "no program at");
+    m.refused(&["bench", "out.json", "no.elf"], "does not prove on BN254");
+}
+
+#[cfg(feature = "prove-bn254")]
+#[test]
+fn a_stand_in_setup_changes_nothing_on_a_bn254_build() {
+    let mut m = installed();
+    m.public();
+    let asked: [&[&str]; 3] = [&[], &["--suite", "bn254"], &["--suite", "bls12-381"]];
+    let before = asked.map(|args| m.probe(args));
+    for stand_in in ["none", "bls"] {
+        m.stand_in = Some(stand_in);
+        assert_eq!(asked.map(|args| m.probe(args)), before);
+        m.refused(&["bench", "out.json", "no.elf"], "no program at");
+        m.refused(&bls(&["bench", "out.json"]), NO_BLS_PROVER);
+    }
+}
+
+#[cfg(feature = "prove-bls12-381")]
+#[test]
+fn a_probe_answers_for_the_stand_in_setup_on_bls12_381_alone() {
+    let mut m = installed();
+    let no_programs = format!("no programs in {}", m.at("share/programs").display());
+    let bn254 = m.probe(&["--suite", "bn254"]);
+    let unnamed = m.probe(&[]);
+    let report = |dir: &str, found: &[&str]| {
+        let problems: Vec<&str> = found
+            .iter()
+            .copied()
+            .chain([no_programs.as_str()])
+            .collect();
+        json!({
+            "device": "cpu",
+            "memory": null,
+            "programs": [],
+            "problems": problems,
+            "suite": "bls12-381",
+            "bench_setup": dir,
+        })
+    };
+    let missing = format!("no setup installed at none/{VERSION} (setup-install)");
+    for (stand_in, found) in [("bls", &[][..]), ("none", &[missing.as_str()])] {
+        m.stand_in = Some(stand_in);
+        assert_eq!(m.probe(&["--suite", "bls12-381"]), report(stand_in, found));
+        assert_eq!(m.probe(&["--suite", "bn254"]), bn254);
+        assert_eq!(m.probe(&[]), unnamed);
+    }
+    m.stand_in = Some("bn");
+    let other = m.probe(&["--suite", "bls12-381"]);
+    let why = other["problems"][0].as_str().unwrap();
+    assert!(why.contains(NOT_BLS), "{why}");
+}
+
+#[test]
+fn a_stand_in_setup_is_never_a_contracts_to_prove_under() {
+    let mut m = installed();
+    m.stand_in = Some("bls");
+    for args in [&["setup-test", "work"][..], &["hp-prove", "in", "work"]] {
+        m.refused(&bls(args), NO_BLS_SETUP);
     }
 }

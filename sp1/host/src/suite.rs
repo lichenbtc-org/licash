@@ -160,7 +160,6 @@ impl Suite {
     /// the pull request's SDK reads it and nothing else. Without `.complete`
     /// it downloads SP1's public setup, which is BN254's, over `dir`; in
     /// development mode it reads another directory.
-    #[cfg(any(feature = "prove-bls12-381", test))]
     pub fn check_setup(self, dir: &Path, mode: Option<&str>) -> Result<()> {
         ensure!(
             mode != Some("dev"),

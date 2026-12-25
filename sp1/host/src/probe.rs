@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::setup;
 use crate::suite::Suite;
 
 /// The memory a proof takes, with some room: 46 GB measured on the CPU
@@ -310,14 +311,37 @@ fn groth16_problem() -> Option<String> {
     }
 }
 
-/// What keeps this build from proving on `suite` under SP1's public setup.
-/// SP1 has published none on BLS12-381: when it does, its check goes here.
-fn curve_problems(suite: Suite) -> Vec<String> {
+/// Names a setup, laid out as `setup-install` does, that `probe` and `bench`
+/// take on BLS12-381 in place of the public one SP1 has not published.
+const BENCH_SETUP: &str = "LICASH_SP1_BLS12_381_BENCH_SETUP";
+
+/// The stand-in setup [`BENCH_SETUP`] names, if `suite` is BLS12-381 and
+/// this build proves on it; unset or empty, none. Never taken by `hp-prove`
+/// or `setup-test`: a contract's proof is made under its own setup alone.
+pub fn bench_setup(suite: Suite) -> Option<PathBuf> {
+    if (suite, Suite::PROVER) != (Suite::Bls12381, Suite::Bls12381) {
+        return None;
+    }
+    let dir = std::env::var_os(BENCH_SETUP)?;
+    (!dir.is_empty()).then(|| dir.into())
+}
+
+/// That the stand-in setup at `dir` is one to prove under.
+pub fn check_bench_setup(dir: &Path) -> Result<()> {
+    let mode = std::env::var("SP1_CIRCUIT_MODE").ok();
+    Suite::Bls12381.check_setup(&setup::version_dir(dir), mode.as_deref())
+}
+
+/// What keeps this build from proving on `suite` under SP1's public setup,
+/// or `stand_in`'s in its place on BLS12-381, where SP1 has published none:
+/// when it does, its check goes here.
+fn curve_problems(suite: Suite, stand_in: Option<&Path>) -> Vec<String> {
     let why = |e: anyhow::Error| format!("{e:#}");
     let build = suite.check_prover(true).err().map(why);
-    let setup = match suite {
-        Suite::Bn254 => groth16_problem(),
-        Suite::Bls12381 => suite.check_prover(false).err().map(why),
+    let setup = match (suite, stand_in) {
+        (Suite::Bn254, _) => groth16_problem(),
+        (Suite::Bls12381, Some(dir)) => check_bench_setup(dir).err().map(why),
+        (Suite::Bls12381, None) => suite.check_prover(false).err().map(why),
     };
     build.into_iter().chain(setup).collect()
 }
@@ -328,10 +352,13 @@ fn curve_problems(suite: Suite) -> Vec<String> {
 /// prove the benchmark's input, made by this build's library, as the
 /// library does: built before a change of format, it would prove nothing of
 /// a contract opened under it. `problems` answers for the curve `named`,
-/// which the report then says in `suite`, else for BN254.
+/// which the report then says in `suite`, else for BN254. A stand-in setup
+/// answered for ([`bench_setup`]) is named in `bench_setup`.
 pub async fn probe(program: Option<&str>, named: Option<Suite>) -> Value {
     let device = device();
-    let mut problems = curve_problems(named.unwrap_or_default());
+    let suite = named.unwrap_or_default();
+    let stand_in = bench_setup(suite);
+    let mut problems = curve_problems(suite, stand_in.as_deref());
     if device == Device::Cuda {
         if let Err(e) = check_gpu_server() {
             problems.push(format!("{e:#}"));
@@ -381,6 +408,9 @@ pub async fn probe(program: Option<&str>, named: Option<Suite>) -> Value {
     if let Some(suite) = named {
         report["suite"] = suite.name().into();
     }
+    if let Some(dir) = stand_in {
+        report["bench_setup"] = dir.display().to_string().into();
+    }
     report
 }
 
@@ -397,6 +427,33 @@ mod tests {
         let unknown = "00".repeat(32);
         assert!(program(Some(&unknown)).is_err());
         assert!(is_id(&unknown) && !is_id("00") && !is_id(&"0g".repeat(32)));
+    }
+
+    #[test]
+    fn a_stand_in_setup_answers_for_the_public_one_bls12_381_lacks() {
+        use crate::suite::tests::BLS_KEY;
+
+        let dir = tempfile::tempdir().unwrap();
+        let build = usize::from(Suite::Bls12381.check_prover(true).is_err());
+        let found = |stand_in| curve_problems(Suite::Bls12381, stand_in).split_off(build);
+        let one = |stand_in, why: &str| {
+            let found = found(stand_in);
+            assert!(found.len() == 1 && found[0].contains(why), "{found:?}");
+        };
+        let at = setup::version_dir(dir.path());
+        std::fs::create_dir_all(&at).unwrap();
+        let keep = |name: &str, bytes: &[u8]| std::fs::write(at.join(name), bytes).unwrap();
+        one(None, "SP1 has no public Groth16 setup on BLS12-381");
+        keep("groth16_vk.bin", BLS_KEY);
+        one(Some(dir.path()), "no setup installed");
+        keep(".complete", b"");
+        assert_eq!(found(Some(dir.path())), Vec::<String>::new());
+        keep("groth16_vk.bin", *sp1_verifier::GROTH16_VK_BYTES);
+        one(Some(dir.path()), "not a bls12-381 Groth16 key");
+        assert_eq!(
+            curve_problems(Suite::Bn254, Some(dir.path())),
+            curve_problems(Suite::Bn254, None)
+        );
     }
 
     #[test]
