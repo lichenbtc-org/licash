@@ -25,7 +25,7 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 bip39 = "2.2"
 hex = "0.4"
 jiff = "1.1"
-lichen-babe = { git = "file:///tmp/opencode/lichen-org", rev = "eaaffc00bf6a3aa7b7538559e1c7dc28a27a7c6d" }
+lichen-babe = { git = "https://github.com/lichenbtc-org/lichen", rev = "baebfdf70f783e2768eb7bc4a11c3542c2921be0" }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "socks", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 qrcode = { version = "0.15", default-features = false }

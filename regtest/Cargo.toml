@@ -15,6 +15,8 @@ opt-level = 2
 debug = 1
 
 # licash-statement's lichen-payout, on the host, is lichen-contract's: the
-# same source at both revisions. The guests (sp1/) keep theirs.
+# same source at both revisions. The guests (sp1/) keep theirs. A patch
+# must name another source than the one it patches, which Cargo takes
+# www.github.com's spelling of the same repository for.
 [patch."https://github.com/lichenbtc-org/lichen"]
-lichen-payout = { git = "file:///tmp/opencode/lichen-org", rev = "eaaffc00bf6a3aa7b7538559e1c7dc28a27a7c6d" }
+lichen-payout = { git = "https://www.github.com/lichenbtc-org/lichen", rev = "baebfdf70f783e2768eb7bc4a11c3542c2921be0" }
