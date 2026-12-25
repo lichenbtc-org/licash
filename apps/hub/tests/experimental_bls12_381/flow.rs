@@ -17,7 +17,11 @@
 //!
 //! Blocks are mined only while the hub proves nothing: its windows are
 //! planned at 10 minutes a block, and a genuine proof takes as long on a
-//! chain that mines at once.
+//! chain that mines at once. So in genuine mode the hub plans its proofs at
+//! a tenth of its benchmark (`--contracts-proof-scale`, or
+//! `LICASH_TEST_PROOF_SCALE`): on a CPU, it would admit no contract else,
+//! the worst exit of one planned at hours, more than a window's 10 minutes
+//! a block, which its deadlines here, waiting for it, are not.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -69,6 +73,10 @@ const HUB_COMMANDS: [&str; 4] = [
 /// genuine mode, unless set, hers as the hub installs it, the one setup on
 /// the curve there is.
 const BENCH_SETUP: &str = "LICASH_SP1_BLS12_381_BENCH_SETUP";
+
+/// What the hub scales its proofs' estimates by in genuine mode, unless
+/// `LICASH_TEST_PROOF_SCALE` says, which sets it in either mode.
+const GENUINE_PROOF_SCALE: f64 = 0.1;
 
 /// The subcommands whose running is the hub proving.
 const PROVING: [&str; 3] = ["hp-prove", "chain-prove", "setup-test"];
@@ -234,6 +242,14 @@ async fn flow(
     )?;
     let rt = Regtest::start_standard()?;
     let hub = hub::start(&rt, data).await?;
+    let scale = match std::env::var("LICASH_TEST_PROOF_SCALE") {
+        Ok(by) => Some(by.parse().context("LICASH_TEST_PROOF_SCALE")?),
+        Err(_) => genuine.then_some(GENUINE_PROOF_SCALE),
+    };
+    if let Some(by) = scale {
+        hub.openings.scale_proofs(by)?;
+        results.record(json!({ "phase": "proof scale", "by": by }))?;
+    }
     let chain = Node(hub.source.clone());
     let mut flow = Flow {
         rt,
