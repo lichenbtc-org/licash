@@ -415,6 +415,35 @@ fn a_setup_check_is_paid_again_only_once_its_payment_is_marked_used_up_and_only_
     }
 }
 
+/// A second payment made already is posted though the first is refused
+/// without the mark: nothing new is paid, and it is not left unposted.
+#[test]
+fn a_setup_check_second_payment_made_before_is_posted_though_the_first_is_refused() {
+    let hub = Server::start(FEE);
+    let payer = Payer::new();
+    let front = Front::start(&hub, &payer.digest);
+    payer.fund(&hub, &front);
+
+    front.answer(&[Answer::Say(503, &[], "down")]);
+    failed(payer.upload(&front), "refused (503 ");
+    front.answer(&[USED]);
+    front.cut_release();
+    assert_eq!(payer.upload(&front).status.code(), Some(75));
+    let first = front.posted().pop().expect("the first posted");
+    let under_way = payer.keyed(1).expect("a second payment under way");
+    assert_eq!(under_way.state, State::Signed);
+
+    front.answer(&[Answer::Say(503, &[], "down"), READY]);
+    ok(payer.upload(&front));
+    let both = payer.payments();
+    assert!(
+        matches!(&both[1], Some((id, _)) if *id == under_way.id),
+        "{both:?}"
+    );
+    assert_eq!(payer.release(&both[0]), first);
+    assert_eq!(front.posted(), [first, payer.release(&both[1])]);
+}
+
 /// A payment taken by one hub is none of another's: the other is paid its
 /// own, under the next key, and never posted the first.
 #[test]

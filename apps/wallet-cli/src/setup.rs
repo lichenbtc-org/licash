@@ -196,8 +196,9 @@ fn payment_key(digest: &[u8; 32], attempt: u8) -> [u8; 32] {
 /// and another is paid only once the hub says that one is used up
 /// ([`Posted::Used`]: it paid for a check that was had, or for another
 /// setup). Refused otherwise, or not answered by the hub, it is kept to
-/// post again: no other is paid. One made at another hub is none of this
-/// one's, and is not posted to it.
+/// post again and no other is paid, though a second one made here before is
+/// posted all the same. One made at another hub is none of this one's, and
+/// is not posted to it.
 async fn pay(
     wallet: &Wallet<Http>,
     hub: &str,
@@ -216,6 +217,7 @@ async fn pay(
         anyhow::ensure!(!here.is_empty(), "{hub} is no hub of this wallet");
         Ok(here.contains(&sent.hub))
     };
+    let mut refused_unmarked = None;
     for attempt in 0..ATTEMPTS {
         let key = payment_key(digest, attempt);
         let (id, before) = match wallet.sent_by_key(&key)? {
@@ -225,6 +227,7 @@ async fn pay(
                 State::Done => (sent.id, true),
                 _ => (wallet.finish_send(&sent.id).await?.id, true),
             },
+            None if refused_unmarked.is_some() => break,
             None => {
                 if !json {
                     eprintln!("paying {hub} {} for the check", crate::say::sat(price));
@@ -248,17 +251,20 @@ async fn pay(
         match posted.with_context(|| format!("payment {id} made, not posted: upload again"))? {
             Posted::Taken(status) => return Ok(status),
             Posted::Used(_) if before => continue,
-            Posted::Refused(why) if before => bail!(
-                "{hub}: payment {id}, made before, refused ({why}): no other is paid, as the \
-                 answer does not mark it used up ({SPEND}: {SPEND_USED}; a hub of an earlier \
-                 build marks none). Upload again once the hub takes it, or marks it"
-            ),
+            Posted::Refused(why) if before => {
+                refused_unmarked = Some(anyhow::anyhow!(
+                    "{hub}: payment {id}, made before, refused ({why}): no other is paid, as the \
+                     answer does not mark it used up ({SPEND}: {SPEND_USED}; a hub of an earlier \
+                     build marks none). Upload again once the hub takes it, or marks it"
+                ));
+            }
             Posted::Used(why) | Posted::Refused(why) => {
                 bail!("{hub}: payment {id} refused ({why})")
             }
         }
     }
-    bail!("{hub}: no payment for the check was accepted")
+    Err(refused_unmarked
+        .unwrap_or_else(|| anyhow::anyhow!("{hub}: no payment for the check was accepted")))
 }
 
 fn said(status: &Status) -> String {
