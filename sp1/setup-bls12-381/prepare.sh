@@ -2,8 +2,8 @@
 # Lay out sp1/setup-bls12-381/gnark, which go.mod builds gnark from: the
 # gnark SP1's Groth16 FFI links for BLS12-381 (succinctlabs/sp1#3086 at
 # 3549a2730, at the version and hash of its go.sum), with gnark.patch applied
-# (Phase 1's update, and Phase 2's initialization: its Lagrange basis and
-# its sums per wire, in parallel, their output the same).
+# (Phase 1's read and update, and Phase 2's initialization: its Lagrange
+# basis and its sums per wire, in parallel, their output the same).
 set -euo pipefail
 cd "$(dirname "$0")"
 module=github.com/consensys/gnark@v0.16.5

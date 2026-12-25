@@ -68,6 +68,98 @@
  
  	if m == 1 {
  		return
+--- a/backend/groth16/bls12-381/mpcsetup/marshal.go
++++ b/backend/groth16/bls12-381/mpcsetup/marshal.go
+@@ -8,6 +8,7 @@
+ import (
+ 	"encoding/binary"
+ 	"io"
++	"sync"
+ 
+ 	curve "github.com/consensys/gnark-crypto/ecc/bls12-381"
+ 	"github.com/consensys/gnark-crypto/ecc/bls12-381/mpcsetup"
+@@ -188,6 +189,53 @@
+ 	return enc.BytesWritten(), nil
+ }
+ 
++// PointsPerChunk is how many points SrsCommons.ReadFrom reads at once, then
++// decodes on all cores (licash: a variable for its tests).
++var PointsPerChunk = 1 << 20
++
++// readPoints fills points from their compressed encodings, in parallel
++// (licash: gnark decodes them one at a time, on one core). Each is decoded
++// from its own size bytes by SetBytes, with the checks of gnark's decoder;
++// an uncompressed flag, on which that decoder would read on into the next
++// point, is refused. The error is that of the first point refused.
++func readPoints[T any, P interface {
++	*T
++	SetBytes([]byte) (int, error)
++}](reader io.Reader, points []T, size int) (n int64, err error) {
++	buf := make([]byte, min(len(points), PointsPerChunk)*size)
++	for len(points) > 0 {
++		chunk := points[:min(len(points), PointsPerChunk)]
++		b := buf[:len(chunk)*size]
++		read, err := io.ReadFull(reader, b)
++		n += int64(read)
++		if err != nil {
++			return n, err
++		}
++		var (
++			lock     sync.Mutex
++			first    = len(chunk)
++			firstErr error
++		)
++		utils.Parallelize(len(chunk), func(start, end int) {
++			for i := start; i < end; i++ {
++				if _, err := P(&chunk[i]).SetBytes(b[i*size : (i+1)*size]); err != nil {
++					lock.Lock()
++					defer lock.Unlock()
++					if i < first {
++						first, firstErr = i, err
++					}
++					return
++				}
++			}
++		})
++		if firstErr != nil {
++			return n, firstErr
++		}
++		points = points[len(chunk):]
++	}
++	return n, nil
++}
++
+ // ReadFrom implements io.ReaderFrom
+ func (c *SrsCommons) ReadFrom(reader io.Reader) (n int64, err error) {
+ 	var N uint64
+@@ -198,10 +246,23 @@
+ 
+ 	c.setContributionsZero(N)
+ 
+-	for _, v := range c.refsSlice()[1:] { // we've already decoded N
+-		if err = dec.Decode(v); err != nil {
+-			return dec.BytesRead(), err
++	n = dec.BytesRead()
++
++	// the points, in refsSlice's order
++	beta := make([]curve.G2Affine, 1)
++	for _, read := range []func() (int64, error){
++		func() (int64, error) { return readPoints(reader, beta, curve.SizeOfG2AffineCompressed) },
++		func() (int64, error) { return readPoints(reader, c.G1.Tau[1:], curve.SizeOfG1AffineCompressed) },
++		func() (int64, error) { return readPoints(reader, c.G2.Tau[1:], curve.SizeOfG2AffineCompressed) },
++		func() (int64, error) { return readPoints(reader, c.G1.BetaTau, curve.SizeOfG1AffineCompressed) },
++		func() (int64, error) { return readPoints(reader, c.G1.AlphaTau, curve.SizeOfG1AffineCompressed) },
++	} {
++		dn, err := read()
++		n += dn
++		if err != nil {
++			return n, err
+ 		}
+ 	}
+-	return dec.BytesRead(), nil
++	c.G2.Beta = beta[0]
++	return n, nil
+ }
 --- a/backend/groth16/bls12-381/mpcsetup/phase1.go
 +++ b/backend/groth16/bls12-381/mpcsetup/phase1.go
 @@ -16,6 +16,7 @@
