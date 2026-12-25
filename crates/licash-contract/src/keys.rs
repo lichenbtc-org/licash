@@ -224,6 +224,30 @@ mod tests {
         );
     }
 
+    /// The graph on BLS12-381 derives the hub's keys under the root of
+    /// every graph: the party and `b′` are graph 18's, the key for π1 and
+    /// the adaptor keys are of its curve's digits. Pinned, as a resumed
+    /// opening of it derives them again.
+    #[test]
+    fn the_graph_on_bls12_381_derives_its_keys_under_the_same_root() {
+        use licash::recovery::SLIM_FROM;
+        let slim = HubKeys::for_graph(&[4; 32], SLIM_FROM);
+        let bls = HubKeys::for_graph(&[4; 32], crate::BLS12_381_GRAPH);
+        assert!(matches!(bls.pi1, Pi1Key::Wots(_)));
+        assert_eq!(slim.party.public(), bls.party.public());
+        assert_eq!(slim.b.public(), bls.b.public());
+        assert_ne!(slim.public().pi1, bls.public().pi1);
+        assert_ne!(slim.adaptor.public(), bls.adaptor.public());
+        let mut w = Writer::default();
+        w.hub_pub(&bls.public());
+        assert_eq!(
+            hex(&w.0),
+            "b8e7f63f5a5ca5416f378e41bf0e56185a008b9893af117a94748d3f289a2d9d",
+            "derivation {DERIVATION} of graph {} changed",
+            crate::BLS12_381_GRAPH
+        );
+    }
+
     /// One opening's keys are no other's: the holder's under another id,
     /// the hub's under another secret.
     #[test]
