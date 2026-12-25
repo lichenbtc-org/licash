@@ -12,6 +12,20 @@
 //! derives them again (her instances too, from her garbler's seed), so the
 //! derivation is a stored format: a known-answer test pins it.
 //!
+//! Neither root takes the opening's curve: the opening requires instead
+//! that no root be of two openings, of one curve or of two. Her id is
+//! drawn fresh by [`Holder::start`](crate::opening::Holder::start) and the
+//! hub's secret by [`Hub::new`](crate::opening::Hub::new), each from the
+//! system's randomness, and each is stored with its quote, whose graph is
+//! of one curve ([`crate::suite`]): a snapshot of another curve than its
+//! format says, or a message of the other curve's version, is refused, so
+//! a resumed opening derives its keys on the curve it began on. A caller
+//! deriving keys itself owes the same: a curve in the root would guard
+//! only a root used twice, which on one curve already can compromise the
+//! one-time keys and her garbler's kept secrets. Of the keys made here,
+//! only the hub's for π1 and its adaptor keys take the curve, by its
+//! digits.
+//!
 //! No key here is any wallet root's: her claim key is the contract's own,
 //! so a claim names no note owner beyond the contract.
 
