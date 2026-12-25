@@ -1074,6 +1074,9 @@ pub async fn advance<T: Transport, C: Chain>(
 /// Whether the recovery of contract `id` is left to a process of the other
 /// mode ([`super::other_mode`]): the contract's, if so, said once.
 fn left_to(store: &Store, network: ChainProfile, id: &[u8; 32]) -> Result<Option<bool>> {
+    if network != ChainProfile::Core30DefaultRegtest {
+        return Ok(None);
+    }
     let Some(c) = store.list()?.into_iter().find(|c| &c.id == id) else {
         return Ok(None);
     };

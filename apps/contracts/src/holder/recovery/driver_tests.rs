@@ -391,6 +391,27 @@ async fn a_recovery_of_the_other_mode_is_left_with_its_reason_and_stops_no_other
     assert_eq!(row.stage, Stage::Claiming.as_str());
 }
 
+/// Off regtest there is no other mode, and no recovery's contract is looked
+/// up for one: a row of another contract the store cannot read stops none
+/// there, as before the experiment.
+#[test]
+fn off_regtest_no_recovery_is_looked_up_for_its_mode() {
+    let w = World::new();
+    let theirs = super::super::tests::keep_other_mode(&w.store, "http://hub.example");
+    rusqlite::Connection::open(w.dir.path().join("wallet.sqlite"))
+        .unwrap()
+        .execute("UPDATE contracts SET phase = 99 WHERE id = ?1", [theirs])
+        .unwrap();
+    assert!(w.store.list().is_err());
+    for profile in ChainProfile::ALL {
+        let left = left_to(&w.store, profile, &w.id);
+        match profile == ChainProfile::Core30DefaultRegtest {
+            true => assert!(left.is_err(), "{profile}"),
+            false => assert_eq!(left.unwrap(), None, "{profile}"),
+        }
+    }
+}
+
 async fn lifecycle(amount: u32, answer: bool, reorged: bool) {
     lifecycle_of(crate::testing::opened(), amount, answer, reorged).await
 }
