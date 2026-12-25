@@ -283,6 +283,17 @@ fn verify(circuit: &Path, setup: &Path, keys: &Path) -> Result<Result<(), String
     Ok(Ok(()))
 }
 
+/// The seconds a stand-in proof takes: none unless set, as the flow sets
+/// it, so that its pause of mining while the hub proves runs too.
+pub const PROVE_SECONDS: &str = "LICASH_TEST_STANDIN_PROVE_SECONDS";
+
+fn take_time() {
+    let seconds = std::env::var(PROVE_SECONDS)
+        .ok()
+        .and_then(|s| s.parse().ok());
+    std::thread::sleep(std::time::Duration::from_secs(seconds.unwrap_or(0)));
+}
+
 fn command(name: &str, args: Args) -> Result<ExitCode> {
     let positional: Vec<&str> = args.positional.iter().map(String::as_str).collect();
     let device = "cpu";
@@ -328,6 +339,7 @@ fn command(name: &str, args: Args) -> Result<ExitCode> {
             println!("hp: journal {}", hex::encode(journal(&hub_input(input)?)?));
         }
         ("hp-prove", [input, work, program]) => {
+            take_time();
             prove(&args, &hub_input(input)?, work.as_ref(), program)?;
         }
         ("setup-test", [work, program]) => {
@@ -335,8 +347,12 @@ fn command(name: &str, args: Args) -> Result<ExitCode> {
             prove(&args, &input, work.as_ref(), program)?;
         }
         ("chain-prove", [batch, work] | [batch, work, _]) => {
+            take_time();
             let receipt = receipt(batch, Some(&args.assume))?;
             fs::create_dir_all(work)?;
+            // Kept beside the work, which the hub removes: a real prover's
+            // input, to try it on.
+            fs::copy(batch, format!("{work}.batch.bin"))?;
             keep(&Path::new(work).join("receipt"), &receipt)?;
         }
         ("chain-verify", [batch, made] | [batch, made, _]) => {

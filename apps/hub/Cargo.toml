@@ -67,6 +67,8 @@ ark-serialize = "0.5"
 licash-chain = { path = "../../crates/licash-chain" }
 licash-hp = { path = "../../crates/licash-hp" }
 lichen-babe = { git = "file:///tmp/opencode/lichen-org", rev = "eaaffc00bf6a3aa7b7538559e1c7dc28a27a7c6d" }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [features]
 # Dispute, on test networks, the contracts' claims their holders ask
