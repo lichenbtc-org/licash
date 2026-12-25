@@ -1008,7 +1008,7 @@ mod tests {
         let instance = sending(25_024_328).unwrap();
         assert_eq!(instance, ANSWER_TIMEOUT + Duration::from_secs(763));
         // Of a contract on BLS12-381.
-        let instance = sending(65_644_360).unwrap();
+        let instance = sending(65_644_392).unwrap();
         assert_eq!(instance, ANSWER_TIMEOUT + Duration::from_secs(2_003));
         assert!(sending(LARGE_BODY + 1).unwrap() > ANSWER_TIMEOUT);
     }

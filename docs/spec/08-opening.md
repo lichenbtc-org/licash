@@ -398,7 +398,7 @@ Sent by the holder for each kept instance, at `POST /v1/contracts/openings/{id}/
 | `i` | 4 | `u32`, the kept instance number. |
 | `bytes` | 4 + n | `blob` of the instance (Lichen's `Instance::to_bytes`). |
 
-An instance's bytes are 25,024,328 on BN254 and 65,644,360 on BLS12-381 (measured under the mock authority).
+An instance's bytes are 25,024,328 on BN254 and 65,644,392 on BLS12-381 (measured under the mock authority).
 
 The hub checks the instance is one it kept, parses, and that its commitment equals Commit's `commitments[i]`: else 400. It stores the instance before it answers. Before it reads the body it refuses (404 unknown, 400 given up, or 400 if the phase is not "chosen" or "offered", 503 if too many uploads of the opening or of all openings are going). The answer is empty until the last piece (Opened and every instance) is in, then a frame of Offer. Instances may be sent in any order, three at a time, and again.
 

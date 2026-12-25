@@ -44,7 +44,7 @@ The construction below Licash's own transactions is specified by reference to [L
 
 | Revision | Crates it provides |
 | --- | --- |
-| `lichen` at `466eb1c817be3a9239e262f3eeee6ece91c25b45`, on the host | `lichen-contract` (`crates/contract`), `lichen-babe` (`crates/babe`), and `lichen-payout` (`crates/payout`, re-exported as `lichen_contract::payout`) |
+| `lichen` at `eaaffc00bf6a3aa7b7538559e1c7dc28a27a7c6d`, on the host | `lichen-contract` (`crates/contract`), `lichen-babe` (`crates/babe`), and `lichen-payout` (`crates/payout`, re-exported as `lichen_contract::payout`) |
 | `lichen` at `9689ec5bb10187a167119ce7f08bae1dad50e978`, in the SP1 guests | `lichen-payout`, the same source as on the host |
 | `lichen-btc` at `d7d2de04f7f8d51b44f61a68c7e1789f36502071` | `lichen-btc` (taproot trees, transactions, MuSig2, sighashes), `lichen-wots` (Winternitz one-time signatures with HASH160 chains) |
 

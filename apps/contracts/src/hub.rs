@@ -2248,9 +2248,9 @@ mod tests {
     fn an_instance_on_bls12_381_has_half_as_long_again_to_upload() {
         assert_eq!(instance_time(INSTANCE_TIME, Suite::Bn254), INSTANCE_TIME);
         let bls = instance_time(INSTANCE_TIME, Suite::Bls12_381);
-        // Past what its holder's transport allows 65,644,360 bytes, and
+        // Past what its holder's transport allows 65,644,392 bytes, and
         // short of when an opening is given up.
-        assert!(bls > Duration::from_secs(120 + 65_644_360 / (32 << 10)));
+        assert!(bls > Duration::from_secs(120 + 65_644_392 / (32 << 10)));
         assert!(bls < IDLE);
     }
 

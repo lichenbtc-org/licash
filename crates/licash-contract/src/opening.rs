@@ -3619,7 +3619,11 @@ mod tests {
                 .unwrap_err();
             assert!(err.to_string().contains("invalid instance"), "{err}");
             assert_eq!(adversarial.to_bytes(), before);
-            let counting = [[0; 24].as_slice(), &(1u64 << 50).to_le_bytes()].concat();
+            let salt = match suite {
+                Suite::Bn254 => 0,
+                Suite::Bls12_381 => 32,
+            };
+            let counting = [&vec![0; salt + 24][..], &(1u64 << 50).to_le_bytes()].concat();
             let err = adversarial
                 .step(
                     message(
