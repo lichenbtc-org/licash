@@ -230,6 +230,10 @@ pub struct Openings {
     /// What the operator is told of the hub's header chain, once there is a
     /// way to tell them, and again only when it changes.
     chain_told: Mutex<Option<String>>,
+    /// On regtest, the live contracts of the other mode it leaves, found at
+    /// startup ([`refuse_other_mode`]): told the operator once there is a
+    /// way to.
+    modes_told: Option<String>,
     /// The live contracts under a holder's own setup not ready here, found
     /// at startup ([`Openings::check_own_setups`]): told the operator once
     /// there is a way to.
@@ -507,6 +511,10 @@ impl Openings {
         }
         let store = Store::open(data)?;
         refuse_unreadable(&store, data)?;
+        let modes_told = refuse_other_mode(&store, data, profile, &trust)?;
+        if let Some(message) = &modes_told {
+            tracing::error!("{message}");
+        }
         // The chain program's headers are the hub's, kept from the first
         // contract's checkpoint.
         let mut chain_told = None;
@@ -547,6 +555,7 @@ impl Openings {
             }),
             chain,
             chain_told: Mutex::new(chain_told),
+            modes_told,
             setups_told: Mutex::default(),
             renting: std::sync::OnceLock::new(),
             rent_told: Mutex::default(),
@@ -1363,6 +1372,9 @@ impl Openings {
             .clone()
         {
             f(&message);
+        }
+        if let Some(message) = &self.modes_told {
+            f(message);
         }
         for message in self
             .setups_told
@@ -2207,6 +2219,52 @@ async fn sign_fold(
     Ok(bitcoin::consensus::serialize(&fold))
 }
 
+/// On regtest, refuse to run under `trust` on `data` while `store` holds
+/// live signed contracts of the other mode ([`crate::experiment_bls12_381`])
+/// and none of its own: the hub would play none, every claim of them paid
+/// all it asks. Holding both, as only an earlier build of the experiment
+/// could leave it, it plays its own: what to tell the operator of the
+/// others.
+fn refuse_other_mode(
+    store: &Store,
+    data: &Path,
+    profile: ChainProfile,
+    trust: &Trust,
+) -> Result<Option<String>> {
+    if profile != ChainProfile::Core30DefaultRegtest {
+        return Ok(None);
+    }
+    let (others, own): (Vec<_>, Vec<_>) =
+        (store.signed_modes()?.into_iter()).partition(|(_, mock)| *mock != trust.mock);
+    let Some((_, mock)) = others.first() else {
+        return Ok(None);
+    };
+    let ids: Vec<_> = others.iter().map(|(id, _)| crate::hex_id(id)).collect();
+    let (theirs, started) = match mock {
+        true => ("mock proofs", "without --contracts-experimental-bls12-381"),
+        false => (
+            "the experiment on BLS12-381",
+            "with --contracts-experimental-bls12-381",
+        ),
+    };
+    let what = format!(
+        "{} signed contracts live in {} are of {theirs} ({}), which this hub, started as it \
+         is, does not play",
+        ids.len(),
+        data.display(),
+        ids.join(", ")
+    );
+    ensure!(
+        !own.is_empty(),
+        "{what}: start it {started} until they end, or start this one from a new data \
+         directory, giving them up"
+    );
+    Ok(Some(format!(
+        "{what}, every claim of them paid all it asks: a hub started {started} on this data \
+         plays them"
+    )))
+}
+
 /// Refuse to run on `data` while `store` holds a live contract this build
 /// can't play, whose every claim would be paid all it asks: the operator
 /// runs the release that stored it until it ends, or gives it up by
@@ -2892,6 +2950,7 @@ mod tests {
             prover: None,
             chain: None,
             chain_told: Mutex::default(),
+            modes_told: None,
             setups_told: Mutex::default(),
             renting: std::sync::OnceLock::new(),
             rent_told: Mutex::default(),
@@ -3510,6 +3569,79 @@ mod tests {
         // Given up, it no longer holds the hub back (nor ended: the store).
         db.execute("UPDATE openings SET abandoned = 1", []).unwrap();
         assert!(refuse_unreadable(&store, &data).is_ok());
+    }
+
+    /// On regtest, a hub whose live signed contracts are all of the other
+    /// mode (mock ones in the experiment on BLS12-381, or the experiment's
+    /// out of it) does not start; holding some of its own too, it starts and
+    /// tells the operator of the others. Never elsewhere, nor for one never
+    /// signed or given up.
+    #[test]
+    fn a_hub_with_live_contracts_of_the_other_mode_alone_does_not_start_on_regtest() {
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        for experiment in [false, true] {
+            let trust = crate::trust_in(regtest, experiment).unwrap();
+            let theirs = !trust.mock;
+            let dir = tempfile::tempdir().unwrap();
+            let data = crate::testing::hub_data(dir.path());
+            let store = Store::open(&data).unwrap();
+            let signed = |id: u8, mock: bool| {
+                let id = [id; 32];
+                let deposit = deposit(u32::from(id[0]));
+                store
+                    .insert(&id, 0, mock, false, &deposit, &[0; 32], funded())
+                    .unwrap();
+                store.save(&id, 0, true, &[0; 32], funded()).unwrap();
+            };
+            store
+                .insert(&[1; 32], 0, theirs, false, &deposit(1), &[0; 32], funded())
+                .unwrap();
+            assert_eq!(
+                refuse_other_mode(&store, &data, regtest, &trust).unwrap(),
+                None
+            );
+            signed(2, theirs);
+            let why = refuse_other_mode(&store, &data, regtest, &trust)
+                .unwrap_err()
+                .to_string();
+            let named = |text: &str, id: u8| text.contains(&crate::hex_id(&[id; 32]));
+            assert!(named(&why, 2) && !named(&why, 1), "{why}");
+            let started = ["with", "without"][usize::from(experiment)];
+            assert!(
+                why.contains(&format!("start it {started} --contracts")),
+                "{why}"
+            );
+            for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
+                let there = crate::trust_in(profile, experiment).unwrap();
+                assert_eq!(
+                    refuse_other_mode(&store, &data, profile, &there).unwrap(),
+                    None
+                );
+            }
+
+            signed(3, trust.mock);
+            let told = refuse_other_mode(&store, &data, regtest, &trust)
+                .unwrap()
+                .unwrap();
+            assert!(named(&told, 2) && !named(&told, 3), "{told}");
+            let mut openings = test_openings(dir.path());
+            openings.modes_told = Some(told.clone());
+            let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+            let into = heard.clone();
+            openings.alert_with(Arc::new(move |m: &str| into.lock().unwrap().push(m.into())));
+            assert_eq!(*heard.lock().unwrap(), vec![told]);
+
+            let db = rusqlite::Connection::open(dir.path().join("hub.sqlite")).unwrap();
+            db.execute(
+                "UPDATE openings SET abandoned = 1 WHERE mock = ?1",
+                [theirs],
+            )
+            .unwrap();
+            assert_eq!(
+                refuse_other_mode(&store, &data, regtest, &trust).unwrap(),
+                None
+            );
+        }
     }
 
     #[test]

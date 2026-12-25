@@ -380,6 +380,18 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// [`Store::signed_ids`], each with whether it is of the mock
+    /// authority.
+    pub fn signed_modes(&self) -> Result<Vec<([u8; 32], bool)>> {
+        let mut stmt = self.0.prepare(
+            "SELECT id, mock FROM openings WHERE irrevocable = 1 AND abandoned = 0
+             AND format IN (?1, ?2, ?3, ?4)
+             AND id NOT IN (SELECT id FROM opening_ended) ORDER BY created_at, rowid",
+        )?;
+        let rows = stmt.query_map(READ, |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The states of the openings but `except` the hub committed to and
     /// may yet have to prove an exit of: funded or signed, of this format,
     /// not the mock authority's, not given up nor ended.
