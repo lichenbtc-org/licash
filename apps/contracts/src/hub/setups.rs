@@ -133,21 +133,60 @@ pub(super) struct Limits {
     pub time: Duration,
 }
 
+/// The GiB a check is bounded by, unless told, where the hub takes setups
+/// on BLS12-381 ([`Bls12381`]), and the least it is told there: at full
+/// size a check on BLS12-381 ran out of memory bounded by 64 and passed
+/// bounded by 96, at a peak of 67.2 GiB (docs/sp1.md).
+const MEMORY_GB_BLS12_381: u64 = 96;
+
 impl Limits {
     /// `LICASH_SETUP_MEMORY_GB` (64) and `LICASH_SETUP_HOURS` (12) unless
     /// told: a check of SP1's circuit took 67 min and 49 GB on 32 threads,
-    /// 92 min and 26 GB with Go held to 8 GB (docs/sp1.md).
-    fn from_env() -> Self {
-        let number = |name: &str, default: u64| {
-            std::env::var(name)
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(default)
+    /// 92 min and 26 GB with Go held to 8 GB (docs/sp1.md). A value that
+    /// is not a whole number is its default, warned of. Where the hub takes
+    /// setups on BLS12-381 too (`bls12_381`), one bound for both curves,
+    /// the memory is [`MEMORY_GB_BLS12_381`] unless told, and less, or a
+    /// value that is not a whole number, is refused: 96 is the least bound
+    /// a full-size check is known to pass within, nothing between it and 64
+    /// tried, and a check cut short twice refuses the setup. `var` reads a
+    /// variable of the environment, an empty one unset.
+    fn from_env(var: impl Fn(&str) -> Option<String>, bls12_381: bool) -> Result<Self> {
+        const GIB: u64 = 1 << 30;
+        const MEMORY: &str = "LICASH_SETUP_MEMORY_GB";
+        let var = |name: &str| var(name).filter(|v| !v.is_empty());
+        // What it says, and that as a whole number of `unit`s if it is one
+        // that fits.
+        let read = |name: &str, unit: u64| {
+            var(name).map(|said| {
+                let value = said.parse::<u64>().ok().and_then(|n| n.checked_mul(unit));
+                (said, value)
+            })
         };
-        Self {
-            memory: number("LICASH_SETUP_MEMORY_GB", 64) << 30,
-            time: Duration::from_secs(number("LICASH_SETUP_HOURS", 12) * 3600),
-        }
+        let or = |name: &str, unit: u64, default: u64| match read(name, unit) {
+            None => default * unit,
+            Some((_, Some(value))) => value,
+            Some((said, None)) => {
+                tracing::warn!("{name}={said:?} is not a whole number: {default} instead");
+                default * unit
+            }
+        };
+        let memory = match bls12_381 {
+            false => or(MEMORY, GIB, 64),
+            true => match read(MEMORY, GIB) {
+                None => MEMORY_GB_BLS12_381 * GIB,
+                Some((_, Some(memory))) if memory >= MEMORY_GB_BLS12_381 * GIB => memory,
+                Some((said, _)) => bail!(
+                    "{MEMORY}={said:?}: a hub that takes setups on BLS12-381 bounds their check \
+                     by {MEMORY_GB_BLS12_381} (GiB) or more, unset {MEMORY_GB_BLS12_381}: at full \
+                     size one ran out of memory bounded by 64 and passed bounded by 96, at a peak \
+                     of 67.2 GiB (docs/sp1.md, \"A setup of one's own on BLS12-381\")"
+                ),
+            },
+        };
+        Ok(Self {
+            memory,
+            time: Duration::from_secs(or("LICASH_SETUP_HOURS", 3600, 12)),
+        })
     }
 }
 
@@ -443,12 +482,16 @@ impl Setups {
             |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.into());
         let public = Path::new(&env("SP1_GROTH16_CIRCUIT_PATH", PUBLIC)).join(CIRCUIT_VERSION);
         let bls12_381 = Bls12381::from_env(|name| std::env::var(name).ok())?;
+        let limits = Limits::from_env(
+            |name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()),
+            bls12_381.is_some(),
+        )?;
         let mut setups = Self::with(
             data,
             env("LICASH_SETUP", "licash-setup"),
             env("LICASH_HP_PROVER", "licash-sp1"),
             public,
-            Limits::from_env(),
+            limits,
         )?;
         if let Some(bls12_381) = bls12_381 {
             Arc::get_mut(&mut setups)
@@ -1558,6 +1601,63 @@ mod tests {
         assert!(status.unwrap().unwrap().success());
         let expected = std::env::var("GOMEMLIMIT").unwrap_or_else(|_| "49152MiB".into());
         assert_eq!(std::fs::read_to_string(said).unwrap().trim(), expected);
+    }
+
+    /// A check's memory is 64 GiB unless told, a value not read 64 too;
+    /// where setups on BLS12-381 are taken, 96 unless told, and less, or a
+    /// value not read, refuses the start, naming why.
+    #[test]
+    fn a_check_on_bls12_381_is_bounded_by_96_gib_at_least() {
+        let limits = |memory: Option<&str>, bls12_381: bool| {
+            Limits::from_env(
+                |name| match name {
+                    "LICASH_SETUP_MEMORY_GB" => memory.map(String::from),
+                    _ => None,
+                },
+                bls12_381,
+            )
+        };
+        let gib = |memory, bls12_381| limits(memory, bls12_381).unwrap().memory >> 30;
+        let overflow = u64::MAX.to_string();
+        // The last but one as a value not of Unicode reads.
+        let not_read = [
+            "lots",
+            "96GiB",
+            "96.5",
+            "-96",
+            " 96",
+            "9\u{FFFD}6",
+            &overflow,
+        ];
+        for absent in [None, Some("")] {
+            assert_eq!(gib(absent, false), 64);
+            assert_eq!(gib(absent, true), 96);
+        }
+        for told in ["96", "97", "128", "1024"] {
+            assert_eq!(gib(Some(told), false), told.parse::<u64>().unwrap());
+            assert_eq!(gib(Some(told), true), told.parse::<u64>().unwrap());
+        }
+        for less in ["95", "64", "8", "0"] {
+            assert_eq!(gib(Some(less), false), less.parse::<u64>().unwrap());
+        }
+        for wrong in not_read {
+            assert_eq!(gib(Some(wrong), false), 64);
+        }
+        for refused in ["95", "64", "8", "0"].into_iter().chain(not_read) {
+            let why = format!("{:#}", limits(Some(refused), true).unwrap_err());
+            for said in [
+                format!("LICASH_SETUP_MEMORY_GB={refused:?}"),
+                "by 96 (GiB) or more".into(),
+                "67.2 GiB".into(),
+                "docs/sp1.md".into(),
+            ] {
+                assert!(why.contains(&said), "{why}");
+            }
+        }
+        for bls12_381 in [false, true] {
+            let time = limits(None, bls12_381).unwrap().time;
+            assert_eq!(time, Duration::from_secs(12 * 3600));
+        }
     }
 
     /// Setups of a disk without limit, whatever the host's: a test of
