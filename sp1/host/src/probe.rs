@@ -25,8 +25,49 @@ pub const FRUGAL_BELOW: u64 = 100_000_000_000;
 /// sha256 20ee4b96…1bdb): any other is refused. The SDK starts it from
 /// `$HOME/.sp1/bin`, and downloads another if it is missing or of another
 /// version, which a hub never lets it do.
+#[cfg(not(feature = "prove-bls12-381"))]
 pub const GPU_SERVER_SHA256: &str =
     "4043fe250c471515e144f4ae722b7ea3afd9bdc257609d3bcd9fea6247f74537";
+
+/// The sha256 of the GPU server this build takes.
+#[cfg(not(feature = "prove-bls12-381"))]
+const GPU_SERVER_PIN: Option<&str> = Some(GPU_SERVER_SHA256);
+
+/// The sha256 of the GPU server this build takes, given when it is built:
+/// SP1 has released none that proves on BLS12-381, and one built from its
+/// pull request's `sp1-gpu` reports the release's version, so only its hash
+/// tells it apart. Development only (docs/sp1.md).
+#[cfg(feature = "prove-bls12-381")]
+const GPU_SERVER_PIN: Option<&str> = option_env!("LICASH_SP1_BLS12_381_GPU_SERVER_SHA256");
+
+#[cfg(feature = "prove-bls12-381")]
+const _: () = assert!(
+    match GPU_SERVER_PIN {
+        Some(pin) => is_sha256(pin),
+        None => true,
+    },
+    "LICASH_SP1_BLS12_381_GPU_SERVER_SHA256 is not a sha256: 64 lowercase hex characters, as sha256sum prints it"
+);
+
+/// What a server of another hash is not.
+#[cfg(not(feature = "prove-bls12-381"))]
+const PINNED_SERVER: &str = "SP1 6.10.0's";
+#[cfg(feature = "prove-bls12-381")]
+const PINNED_SERVER: &str = "the one this build pins";
+
+/// Whether `s` is a sha256 in lowercase hex.
+#[cfg(any(feature = "prove-bls12-381", test))]
+const fn is_sha256(s: &str) -> bool {
+    let s = s.as_bytes();
+    let mut i = 0;
+    while i < s.len() {
+        if !matches!(s[i], b'0'..=b'9' | b'a'..=b'f') {
+            return false;
+        }
+        i += 1;
+    }
+    s.len() == 64
+}
 
 /// Where the installed programs and Groth16 setup are:
 /// `LICASH_SP1_SHARE`, else `../share/licash-sp1` beside this program.
@@ -179,13 +220,23 @@ pub fn gpu_server() -> PathBuf {
 
 /// That the GPU server is the pinned one.
 pub fn check_gpu_server() -> Result<()> {
-    let path = gpu_server();
-    let bytes = std::fs::read(&path)
+    check_server(&gpu_server(), GPU_SERVER_PIN)
+}
+
+/// That the file at `path` has the sha256 `pin`: with none, no server is
+/// taken, and none read.
+fn check_server(path: &Path, pin: Option<&str>) -> Result<()> {
+    let pin = pin.context(
+        "this build pins no GPU server for BLS12-381, as SP1 has released none: build the host \
+         with LICASH_SP1_BLS12_381_GPU_SERVER_SHA256 set to the sha256 of a server built from \
+         SP1's pull request (docs/sp1.md)",
+    )?;
+    let bytes = std::fs::read(path)
         .with_context(|| format!("no GPU server at {} (docs/sp1.md)", path.display()))?;
     let sum = hex::encode(Sha256::digest(&bytes));
     anyhow::ensure!(
-        sum == GPU_SERVER_SHA256,
-        "the GPU server at {} is not SP1 6.10.0's (sha256 {sum})",
+        sum == pin,
+        "the GPU server at {} is not {PINNED_SERVER} (sha256 {sum})",
         path.display()
     );
     Ok(())
@@ -346,6 +397,61 @@ mod tests {
         let unknown = "00".repeat(32);
         assert!(program(Some(&unknown)).is_err());
         assert!(is_id(&unknown) && !is_id("00") && !is_id(&"0g".repeat(32)));
+    }
+
+    #[test]
+    fn a_gpu_server_is_taken_by_its_pinned_hash_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sp1-gpu-server");
+        std::fs::write(&path, b"server").unwrap();
+        let pin = hex::encode(Sha256::digest(b"server"));
+        let refused =
+            |path: &Path, pin: Option<&str>| format!("{:#}", check_server(path, pin).unwrap_err());
+
+        check_server(&path, Some(&pin)).unwrap();
+        let other = hex::encode(Sha256::digest(b"another"));
+        let pinned = match Suite::PROVER {
+            Suite::Bn254 => "SP1 6.10.0's",
+            Suite::Bls12381 => "the one this build pins",
+        };
+        assert_eq!(
+            refused(&path, Some(&other)),
+            format!(
+                "the GPU server at {} is not {pinned} (sha256 {pin})",
+                path.display()
+            )
+        );
+        let missing = dir.path().join("none");
+        let why = refused(&missing, Some(&pin));
+        assert!(
+            why.starts_with(&format!(
+                "no GPU server at {} (docs/sp1.md): ",
+                missing.display()
+            )),
+            "{why}"
+        );
+        for path in [&path, &missing] {
+            let why = refused(path, None);
+            assert!(
+                why.starts_with("this build pins no GPU server for BLS12-381")
+                    && why.contains("LICASH_SP1_BLS12_381_GPU_SERVER_SHA256")
+                    && why.ends_with("(docs/sp1.md)"),
+                "{why}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pin_is_a_sha256_in_lowercase_hex() {
+        assert!(is_sha256(&"0af9".repeat(16)));
+        for bad in [
+            "0AF9".repeat(16),
+            "0g".repeat(32),
+            "0".repeat(63),
+            "0".repeat(65),
+        ] {
+            assert!(!is_sha256(&bad), "{bad}");
+        }
     }
 
     #[test]
