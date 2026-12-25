@@ -9,7 +9,7 @@ use licash::recovery::{
     SIGNED_INPUTS_FROM, SLIM_FROM, TX_LOCK_FROM,
 };
 use licash::spend::ChainProfile;
-use licash_contract::opening::{Bounds, Ceilings, Floors, Quote};
+use licash_contract::opening::{Bounds, Ceilings, Floors, Quote, Trust};
 
 /// The headers a contract's budget reaches past its close, beyond the blocks
 /// its collateral is locked for. Her request is spent by the hub's
@@ -306,7 +306,7 @@ pub struct Range {
 /// quote, and its bounds; the terms holders choose among.
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
-    profile: ChainProfile,
+    pub(super) profile: ChainProfile,
     /// Its windows, depths and reserve on that network.
     on: Network,
     /// The terms holders choose among.
@@ -847,8 +847,16 @@ impl Timing {
     /// reads it: [`Timing::with_before_slim`] is heeded under a mock program
     /// alone, where no fixture binds it, and ignored under a genuine one.
     pub(super) fn graph_id(&self) -> u32 {
-        match crate::trust(self.profile) {
-            Ok(t) if t.mock && self.bls12_381 => licash_contract::BLS12_381_GRAPH,
+        self.graph_id_under(crate::trust(self.profile))
+    }
+
+    /// [`Timing::graph_id`] under `trust`: in the experiment on BLS12-381
+    /// ([`crate::experiment_bls12_381`]), the graph on that curve.
+    fn graph_id_under(&self, trust: Result<Trust>) -> u32 {
+        match trust {
+            Ok(t) if crate::experimental(self.profile, &t) || t.mock && self.bls12_381 => {
+                licash_contract::BLS12_381_GRAPH
+            }
             Ok(t)
                 if t.point_locks
                     && t.tx_locks
@@ -1015,6 +1023,26 @@ mod tests {
             let timing = Timing::of(profile, RANGE).unwrap();
             let e = timing.with_bls12_381().unwrap_err();
             assert!(e.to_string().contains("mock program alone"), "{e}");
+        }
+    }
+
+    #[test]
+    fn the_experiment_quotes_the_bls12_381_graph_on_regtest_alone() {
+        for profile in ChainProfile::ALL {
+            let Ok(timing) = Timing::of(profile, RANGE) else {
+                continue;
+            };
+            let under = |experiment| timing.graph_id_under(crate::trust_in(profile, experiment));
+            let unchanged = match crate::trust(profile) {
+                Ok(_) => SIGNED_INPUTS_FROM,
+                Err(_) => PI1_ALONE_FROM,
+            };
+            let experiment = match profile {
+                ChainProfile::Core30DefaultRegtest => licash_contract::BLS12_381_GRAPH,
+                _ => unchanged,
+            };
+            assert_eq!(under(true), experiment, "{profile}");
+            assert_eq!(under(false), unchanged, "{profile}");
         }
     }
 

@@ -317,7 +317,7 @@ pub fn import_records<T: Transport>(
         let record = &records[i];
         let kept = match is_recovery(record) {
             true => import_recovery(&store, record),
-            false => import_contract(&store, record, &seed, &ctx),
+            false => import_contract(&store, record, &seed, wallet.network(), &ctx),
         };
         done[i] = Some(kept.unwrap_or_else(|e| Import::Refused {
             key: record.key,
@@ -345,12 +345,13 @@ fn import_contract(
     store: &Store,
     record: &ContractRecord,
     seed: &[u8; 32],
+    profile: licash::spend::ChainProfile,
     ctx: &Context,
 ) -> Result<Import> {
     let body = Body::decode(&record.body).context("its body")?;
     let status = Status::decode(&record.status).context("its status")?;
     let graph = Holder::graph_of(&body.compact).context("its snapshot")?;
-    super::on_a_trusted_curve(&body.hub, graph, &ctx.trust)?;
+    super::on_a_trusted_curve(&body.hub, graph, profile, &ctx.trust, false)?;
     let holder = Holder::load_compact(&body.compact, seed, ctx).context("its snapshot")?;
     let id = holder.id();
     ensure!(key_of(&id) == record.key, "its key is not its contract's");

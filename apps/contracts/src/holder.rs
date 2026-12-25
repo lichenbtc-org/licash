@@ -61,18 +61,34 @@ pub const AFTER_ASSERT: u32 = 140;
 const SPARE: u32 = 12;
 
 /// Refused unless a contract of graph `graph`, which `hub` quotes, opens
-/// under `trust`: none of a graph of no curve, and one on BLS12-381 under
-/// the mock's alone.
+/// on `profile` under `trust`: none of a graph of no curve, and one on
+/// BLS12-381 under the mock's or in the experiment
+/// ([`crate::experiment_bls12_381`]). The experiment opens no other graph,
+/// and none anew `without_setup` of her own.
 fn on_a_trusted_curve(
     hub: &str,
     graph: u32,
+    profile: licash::spend::ChainProfile,
     trust: &licash_contract::opening::Trust,
+    without_setup: bool,
 ) -> Result<()> {
     licash_contract::suite(graph).with_context(|| format!("{hub}'s quote"))?;
-    ensure!(
-        graph != licash_contract::BLS12_381_GRAPH || trust.mock,
-        "{hub} quotes a contract on BLS12-381, which opens under mock proofs alone"
-    );
+    let bls12_381 = graph == licash_contract::BLS12_381_GRAPH;
+    if crate::experimental(profile, trust) {
+        ensure!(
+            bls12_381,
+            "{hub} quotes a contract on BN254: the experiment on BLS12-381 is on, which opens and carries on those on BLS12-381 alone"
+        );
+        ensure!(
+            !without_setup,
+            "{hub} quotes a contract on BLS12-381, which the experiment opens under a setup of her own alone"
+        );
+    } else {
+        ensure!(
+            !bls12_381 || trust.mock,
+            "{hub} quotes a contract on BLS12-381, which opens under mock proofs alone"
+        );
+    }
     Ok(())
 }
 
@@ -357,7 +373,8 @@ async fn open_once<T: Transport, C: Chain>(
         licash::recovery::reserve_free(offer.quote.graph.id),
         "{hub} quotes a graph before the slim one, whose contracts return her reserve to a deposit no hub takes: no contract opens there"
     );
-    on_a_trusted_curve(&hub, offer.quote.graph.id, &trust)?;
+    let graph = offer.quote.graph.id;
+    on_a_trusted_curve(&hub, graph, wallet.network(), &trust, setup.is_none())?;
     // From the slim graph she has no reserve to afford one: her forced close
     // is paid from coins of her own, which it asks of her when she forces it.
     tracing::info!(
@@ -484,6 +501,14 @@ pub async fn resume<T: Transport, C: Chain>(
         if contract.over(tip) || contract.fate == Some(Fate::Dead) {
             continue;
         }
+        // On regtest, one of the other mode, mock or the experiment on
+        // BLS12-381 (`crate::experiment_bls12_381`), is left as it is for a
+        // process of its mode, neither carried on nor given up.
+        if wallet.network() == licash::spend::ChainProfile::Core30DefaultRegtest
+            && contract.mock != trust.mock
+        {
+            continue;
+        }
         // Live: carried on, F broadcast again and its fate found anew, only
         // once its block left the chain.
         if contract.fate == Some(Fate::Live) {
@@ -513,7 +538,9 @@ pub async fn resume<T: Transport, C: Chain>(
         let secrets = wallet.contract_secrets();
         let ctx = licash_contract::opening::Context { tip, trust };
         let holder = match Holder::graph_of(&state)
-            .and_then(|graph| on_a_trusted_curve(&contract.hub, graph, &trust))
+            .and_then(|graph| {
+                on_a_trusted_curve(&contract.hub, graph, wallet.network(), &trust, false)
+            })
             .and_then(|()| Holder::load(&state, &secrets.seed, &ctx))
         {
             Ok(holder) => holder,
@@ -1686,28 +1713,55 @@ mod tests {
     #[test]
     fn a_quote_of_a_graph_of_no_curve_is_refused() {
         use licash::spend::ChainProfile;
-        let mock = crate::trust(ChainProfile::Core30DefaultRegtest).unwrap();
-        let signet = crate::trust(ChainProfile::Core30Signet).unwrap();
-        for trust in [mock, signet] {
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let experiment = crate::trust_in(regtest, true).unwrap();
+        let signet = ChainProfile::Core30Signet;
+        for (profile, trust) in [
+            (regtest, crate::trust(regtest).unwrap()),
+            (regtest, experiment),
+            (signet, crate::trust(signet).unwrap()),
+        ] {
             for graph in [25, 27] {
-                let e = on_a_trusted_curve("hub", graph, &trust).unwrap_err();
+                let e = on_a_trusted_curve("hub", graph, profile, &trust, false).unwrap_err();
                 assert!(format!("{e:#}").contains("of a later release"), "{e:#}");
             }
         }
     }
 
     #[test]
-    fn a_holder_opens_on_bls12_381_under_mock_proofs_alone() {
+    fn a_holder_opens_on_bls12_381_under_mock_proofs_alone_but_for_the_experiment() {
         use licash::spend::ChainProfile;
         let graph = licash_contract::BLS12_381_GRAPH;
-        let mock = crate::trust(ChainProfile::Core30DefaultRegtest).unwrap();
-        assert!(on_a_trusted_curve("hub", graph, &mock).is_ok());
-        for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
-            let genuine = crate::trust(profile).unwrap();
-            let e = on_a_trusted_curve("hub", graph, &genuine).unwrap_err();
-            assert!(e.to_string().contains("mock proofs alone"), "{e}");
-            let before = licash::recovery::SIGNED_INPUTS_FROM;
-            assert!(on_a_trusted_curve("hub", before, &genuine).is_ok());
+        let before = licash::recovery::SIGNED_INPUTS_FROM;
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let mock = crate::trust(regtest).unwrap();
+        for without_setup in [false, true] {
+            assert!(on_a_trusted_curve("hub", graph, regtest, &mock, without_setup).is_ok());
+            assert!(on_a_trusted_curve("hub", before, regtest, &mock, without_setup).is_ok());
+        }
+        for profile in ChainProfile::ALL {
+            if profile == regtest {
+                continue;
+            }
+            let Ok(genuine) = crate::trust_in(profile, true) else {
+                continue;
+            };
+            for without_setup in [false, true] {
+                let e = on_a_trusted_curve("hub", graph, profile, &genuine, without_setup);
+                let e = e.unwrap_err();
+                assert!(e.to_string().contains("mock proofs alone"), "{e}");
+                let old = on_a_trusted_curve("hub", before, profile, &genuine, without_setup);
+                assert!(old.is_ok(), "{profile}");
+            }
+        }
+        let experiment = crate::trust_in(regtest, true).unwrap();
+        assert!(on_a_trusted_curve("hub", graph, regtest, &experiment, false).is_ok());
+        let e = on_a_trusted_curve("hub", graph, regtest, &experiment, true).unwrap_err();
+        assert!(e.to_string().contains("a setup of her own alone"), "{e}");
+        for without_setup in [false, true] {
+            let e = on_a_trusted_curve("hub", before, regtest, &experiment, without_setup);
+            let e = e.unwrap_err();
+            assert!(e.to_string().contains("experiment on BLS12-381"), "{e}");
         }
     }
 
@@ -2846,6 +2900,47 @@ mod tests {
         assert_eq!(
             again.iter().find(|c| c.id == [3; 32]).unwrap().abandoned,
             None
+        );
+    }
+
+    /// On regtest, an opening of the experiment on BLS12-381, under genuine
+    /// trust, is left as it is by a wallet without it, neither carried on nor
+    /// given up: its instances are kept for a process in the experiment. The
+    /// other way round is the same test, which would turn the experiment on
+    /// for every test of this binary.
+    #[tokio::test]
+    async fn an_opening_of_the_other_mode_on_regtest_is_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let path = dir.path().join("wallet.sqlite");
+        let wallet = Wallet::create(&path, &[7; 32], regtest, Nowhere).unwrap();
+        let store = Store::open(&crate::testing::wallet_file(dir.path())).unwrap();
+        store
+            .insert(&New {
+                id: [71; 32],
+                hub: "http://hub.example",
+                mock: false,
+                deposit: OutPoint {
+                    txid: Txid::from_byte_array([9; 32]),
+                    vout: 0,
+                },
+                value: 60_000,
+                price: 23_000,
+                cap: 4_096,
+                assert_height: 360,
+                close_height: 500,
+                since: 200,
+                state: b"not a state of this mode",
+            })
+            .unwrap();
+
+        let contracts = resume(&wallet, &Tip, &path).await.unwrap();
+        let kept = contracts.iter().find(|c| c.id == [71; 32]).unwrap();
+        assert_eq!(kept.abandoned, None);
+        assert!(!unreadable().contains(&[71; 32]));
+        assert_eq!(
+            store.state(&[71; 32]).unwrap().0,
+            b"not a state of this mode"
         );
     }
 

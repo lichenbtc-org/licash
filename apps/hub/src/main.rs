@@ -379,6 +379,16 @@ struct Chain {
         requires = "contracts"
     )]
     contracts_own_setup_fee: Option<u64>,
+    /// Experimental, on regtest only, refused elsewhere: quote contracts on
+    /// BLS12-381 under the genuine programs, in place of the mock ones, and
+    /// open them under their holders' own setups. Each holder needs the
+    /// same option. Not for production (docs/hub.md, "Her own setup on
+    /// BLS12-381").
+    #[arg(long = "contracts-experimental-bls12-381",
+          env = "LICASH_HUB_CONTRACTS_EXPERIMENTAL_BLS12_381",
+          requires = "contracts",
+          value_parser = clap::builder::BoolishValueParser::new())]
+    contracts_experimental_bls12_381: bool,
     /// The most contracts live at once, signed and not ended or under
     /// way: as many as the hub proves the exits of, all at once, within
     /// an assertion window, twice over. Past half of them its fee doubles
@@ -1268,6 +1278,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             let witnessing = chain.witnesses.clone();
             let opening_fee = chain.contracts_fee;
             let own_setup_fee = chain.contracts_own_setup_fee;
+            let experimental_bls12_381 = chain.contracts_experimental_bls12_381;
             let wallet = match (&chain.contracts_wallet, &chain.url) {
                 (Some(url), _) => Some(url.parse::<Source>().context("--contracts-wallet")?),
                 (None, Some(url)) if contracting && url.starts_with("esplora+") => anyhow::bail!(
@@ -1357,6 +1368,16 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                     let keyset = hub.issuing();
                     let wallet = wallet.unwrap_or_else(|| source.clone());
                     let witnesses = witnessing.witnesses(&keys)?;
+                    if experimental_bls12_381 {
+                        let profile = runtime
+                            .block_on(source.profile())
+                            .context("the chain's network")?;
+                        licash_contracts::experiment_bls12_381(profile)
+                            .context("--contracts-experimental-bls12-381")?;
+                        tracing::warn!(
+                            "experimental: contracts on BLS12-381 under the genuine programs, on regtest, not for production"
+                        );
+                    }
                     let opening = Openings::with_wallet(
                         &cli.data,
                         source.clone(),

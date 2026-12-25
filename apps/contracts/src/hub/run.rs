@@ -64,7 +64,8 @@ impl Openings {
     /// recent block of its chain, of a deposit confirmed as she says.
     ///
     /// One naming a setup of hers on BLS12-381 is refused here, new or sent
-    /// again, whatever the hub's trust quotes: the gate to lift once
+    /// again, whatever the hub's trust quotes, but in the experiment on
+    /// regtest ([`crate::experiment_bls12_381`]): the gate to lift once
     /// contracts open on that curve (docs/sp1.md, "From experimental to
     /// usable").
     pub async fn open(self: &Arc<Self>, body: &[u8]) -> Result<Answer, Refused> {
@@ -91,7 +92,9 @@ impl Openings {
         // Under her own setup, one the hub holds checked and ready, of
         // the very key she names: proven only under it.
         let own = open.setup.as_ref().map(|key| (suite, key.digest()));
-        if matches!(own, Some((Suite::Bls12_381, _))) {
+        if matches!(own, Some((Suite::Bls12_381, _)))
+            && !crate::experimental(self.timing().profile, &self.trust)
+        {
             return Err(Refused::bad(
                 "no contract opens under a setup on BLS12-381 yet",
             ));
@@ -909,7 +912,9 @@ mod tests {
     /// No contract opens under a setup on BLS12-381 yet, a ready one of
     /// hers or not: her Open naming it is refused for that, new or sent
     /// again, under the mock program, which quotes the graph, and under a
-    /// genuine one. Nothing is stored or changed.
+    /// genuine one. Nothing is stored or changed. In the experiment on
+    /// regtest, past that refusal: her quote, its fee a sat off, is then
+    /// refused as not the hub's.
     #[tokio::test]
     async fn an_open_under_a_ready_setup_on_bls12_381_is_refused() {
         use licash::spend::ChainProfile;
@@ -921,14 +926,22 @@ mod tests {
         let graph = licash_contract::BLS12_381_GRAPH;
         let key = lichen_babe::sp1::Key::from_verified_setup(suite, DEV_KEY).unwrap();
         let state = crate::testing::build_for(graph, [7; 32]).hub;
-        for profile in [
-            ChainProfile::Core30DefaultRegtest,
-            ChainProfile::Core30Signet,
+        let gated = "no contract opens under a setup on BLS12-381 yet";
+        for (profile, experiment, reason) in [
+            (ChainProfile::Core30DefaultRegtest, false, gated),
+            (ChainProfile::Core30Signet, false, gated),
+            (ChainProfile::Core30Signet, true, gated),
+            (ChainProfile::Mutinynet, true, gated),
+            (
+                ChainProfile::Core30DefaultRegtest,
+                true,
+                "not the hub's quote: ask again",
+            ),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let mut openings = crate::hub::tests::test_openings(dir.path());
             openings.source = a_node().await;
-            openings.trust = crate::trust(profile).unwrap();
+            openings.trust = crate::trust_in(profile, experiment).unwrap();
             let timing = terms::Timing::of(profile, terms::RANGE).unwrap();
             *openings.timing.write().unwrap() = timing.with_own_setup_fee(Some(40_000));
             if openings.trust.mock {
@@ -982,6 +995,7 @@ mod tests {
                 0,
             );
             opening.quote.graph.id = graph;
+            opening.quote.fees.opening_fee_quote += u64::from(experiment);
             opening.open = Envelope {
                 body: open.encode(),
                 ..envelope
@@ -995,11 +1009,10 @@ mod tests {
             let openings = Arc::new(openings);
             let refused = || async {
                 let refused = openings.open(&opening.encode()).await.unwrap_err();
-                assert_eq!(
-                    refused.reason,
-                    "no contract opens under a setup on BLS12-381 yet"
-                );
-                assert_eq!(refused.status, axum::http::StatusCode::BAD_REQUEST);
+                assert_eq!(refused.reason, reason, "{profile} {experiment}");
+                if reason == gated {
+                    assert_eq!(refused.status, axum::http::StatusCode::BAD_REQUEST);
+                }
                 assert!(openings.reserved().is_empty());
             };
             refused().await;
