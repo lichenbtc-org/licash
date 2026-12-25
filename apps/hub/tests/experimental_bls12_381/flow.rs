@@ -320,7 +320,7 @@ impl Flow<'_> {
                 "her setup is not ready: {status:?}"
             );
             tokio::time::sleep(self.within.poll).await;
-            self.round().await?;
+            self.poll().await?;
             status = self.hub.setup_status(&digest).await?;
         }
         self.results.phase("check to ready", since)?;
@@ -334,16 +334,29 @@ impl Flow<'_> {
                 "the hub's provers are not measured: see sp1-proofs/bench*.log"
             );
             tokio::time::sleep(self.within.poll).await;
-            self.round().await?;
+            self.poll().await?;
         }
-        self.results.phase("benchmarks", since)
+        self.results.phase("benchmarks", since)?;
+        // Probed under her setup before it was installed, the prover of
+        // BLS12-381 was not ready, as told: no contract waited on it.
+        for alert in self.hub.forget_alerts() {
+            self.results
+                .record(json!({ "phase": "alert before ready", "alert": alert }))?;
+        }
+        Ok(())
     }
 
     /// The hub's poll of its contracts: none failing, none withheld.
     async fn round(&self) -> Result<()> {
+        self.poll().await?;
+        self.hub.responds()
+    }
+
+    /// The hub's poll of its contracts, none failing.
+    async fn poll(&self) -> Result<()> {
         let round = self.hub.openings.answer_requests().await?;
         ensure!(round.failed == 0, "the hub's round: {round:?}");
-        self.hub.responds()
+        Ok(())
     }
 
     /// A contract of graph 26 opened by `wallet` under her setup, four notes

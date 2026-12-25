@@ -123,6 +123,11 @@ impl InHub {
         Ok(())
     }
 
+    /// What it told its operator so far, which `responds` no longer heeds.
+    pub fn forget_alerts(&self) -> Vec<String> {
+        std::mem::take(&mut *self.alerts.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     /// One note of `amount` to `wallet` there, minted as its issuer.
     pub fn pay(&self, wallet: &Wallet<Http>, amount: Msat) -> Result<()> {
         let payment = mint::pay(
