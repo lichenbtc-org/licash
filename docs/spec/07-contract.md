@@ -66,6 +66,7 @@ An implementation MUST build the same scripts, trees and transactions as those r
 - The scalar $`r`$ is garbled as the integer $`h_{\mathrm{eff}} \cdot s`$, with $`s = r / h_{\mathrm{eff}}`$ modulo the order of $`\mathbb{G}_1`$ and $`h_{\mathrm{eff}} = 1 - z = \texttt{0xd201000000010001}`$: 319 bits where $`r`$ alone is 255. $`h_{\mathrm{eff}}`$ erases every component of a point outside $`\mathbb{G}_1`$, so such a point counts as its $`\mathbb{G}_1`$ part. With $`r`$ below the order, $`r \cdot \pi_1`$ would reveal $`r`$ modulo the cofactor.
 - The masks $`\rho_i`$ are drawn from the whole curve, uniform subject to $`\sum 2^i \rho_i = O`$. A mask in $`\mathbb{G}_1`$ would vanish from $`q \cdot Q_i`$ ($`q`$ the order of $`\mathbb{G}_1`$) under a $`\pi_1`$ with a component of small order, and the hub would read $`r`$ bit by bit.
 - The points that are decoded whole, $`\pi_2`$, $`\pi_3`$ and the verifying key's, are refused outside their subgroups.
+- Each instance draws a 32-byte salt, the first bytes of the instance as sent and part of what its commitment hashes. Every hash of the garbling begins with the tag `lichen/babe/bls12-381/` and its kind (`and`, `dre`, `input`, `instance`, `we`), and the first three take the salt after it, so that no two instances, of one contract or of two, hash the same input, and none hashes one of BN254's. A shift of the arithmetic part is 96 bytes of its hash reduced modulo the base field's prime, where BN254 reduces 64.
 
 ## The Base
 

@@ -426,10 +426,10 @@ On Bitcoin and between the parties, on regtest with mainnet's counts (78 instanc
 | `challenge_assert`, vB (WU) | 17 037 (68 146) | 25 418 (101 671) |
 | `respond`, vB | 491 | 491 |
 | the hub's answer to a challenge, vB | 615 | 623 |
-| a garbled instance, bytes | 25 024 328 | 65 644 360 |
-| an instance upload as sent, bytes (the hub takes 67 108 864) | 25 024 379 | 65 644 411 |
+| a garbled instance, bytes | 25 024 328 | 65 644 392 |
+| an instance upload as sent, bytes (the hub takes 67 108 864) | 25 024 379 | 65 644 443 |
 | the ten kept instances of a contract on the hub's disk | 250 MB | 656 MB |
-| garbling 78 instances (12 cores, under other load: noisy) | 43 to 58 s | 77 s |
+| garbling 78 instances (12 cores, release build, light other load) | 20 to 21 s | 18 s |
 
 Both `challenge_assert`s are standard: Bitcoin Core 32.1 relays them with `-acceptnonstdtxn=0`.
 
