@@ -1,6 +1,7 @@
 //! One real mock opening shared by lifecycle fixtures. Its snapshots are
 //! built through the public protocol, never hand-edited into funded state.
 use std::collections::VecDeque;
+use std::sync::Arc;
 #[cfg(test)]
 use std::sync::OnceLock;
 
@@ -110,9 +111,34 @@ pub(crate) fn opened_points() -> &'static Opened {
     static OPENED: OnceLock<Opened> = OnceLock::new();
     OPENED.get_or_init(|| build(licash::recovery::POINT_LOCKS_FROM))
 }
+/// An opening on BLS12-381 ([`licash_contract::BLS12_381_GRAPH`]) under
+/// the experiment's genuine trust on regtest, of her own development key.
+#[cfg(test)]
+pub(crate) fn opened_experimental() -> &'static Opened {
+    static OPENED: OnceLock<Opened> = OnceLock::new();
+    OPENED.get_or_init(|| {
+        const DEV_KEY: &[u8] = include_bytes!(
+            "../../../crates/licash-contract/tests/data/sp1-bls12-381-dev/sp1_bls12_381_dev_groth16_vk.bin"
+        );
+        let key =
+            lichen_babe::sp1::Key::from_verified_setup(lichen_babe::Suite::Bls12_381, DEV_KEY)
+                .unwrap();
+        build_under(
+            licash_contract::BLS12_381_GRAPH,
+            wallet_seed(),
+            crate::trust_in(ChainProfile::Core30DefaultRegtest, true).unwrap(),
+            Some(Arc::new(key)),
+        )
+    })
+}
 /// An opening of graph id `id`, of a wallet of seed `[7; 32]`.
 #[cfg(test)]
 fn build(id: u32) -> Opened {
+    build_for(id, wallet_seed())
+}
+/// The contract seed of the wallet of seed `[7; 32]`.
+#[cfg(test)]
+fn wallet_seed() -> [u8; 32] {
     let dir = tempfile::tempdir().unwrap();
     let wallet = Wallet::create(
         &dir.path().join("wallet.sqlite"),
@@ -121,10 +147,19 @@ fn build(id: u32) -> Opened {
         Offline,
     )
     .unwrap();
-    build_for(id, wallet.contract_secrets().seed)
+    wallet.contract_secrets().seed
 }
 /// An opening of graph id `id` of the contract seed `seed`.
 pub(crate) fn build_for(id: u32, seed: [u8; 32]) -> Opened {
+    build_under(id, seed, Trust::mock(), None)
+}
+/// As [`build_for`], under `trust`, of her own key `own` if any.
+fn build_under(
+    id: u32,
+    seed: [u8; 32],
+    trust: Trust,
+    own: Option<Arc<lichen_babe::sp1::Key>>,
+) -> Opened {
     let mut quote = Quote::from_base(&opening::testing::base(&[3; 32]));
     quote.cap = 131_071;
     quote.graph.id = id;
@@ -152,13 +187,10 @@ pub(crate) fn build_for(id: u32, seed: [u8; 32]) -> Opened {
         value: Amount::from_sat(reserve + 3000 + 12),
         script_pubkey: ScriptBuf::new_p2tr(SECP256K1, key.x_only_public_key().0, None),
     };
-    let ctx = Context {
-        tip: 0,
-        trust: Trust::mock(),
-    };
+    let ctx = Context { tip: 0, trust };
     let (mut holder, first) = Holder::start(
         Start {
-            setup: None,
+            setup: own,
             seed,
             checkpoint: quote.chain.checkpoint.clone(),
             quote: quote.clone(),
@@ -291,5 +323,32 @@ pub(crate) fn build_for(id: u32, seed: [u8; 32]) -> Opened {
         hub: hub.to_bytes(),
         #[cfg(feature = "node")]
         awaiting_instances: awaiting_instances.expect("the hub awaited her instances"),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use licash_contract::opening::Phase;
+
+    #[test]
+    fn the_experimental_opening_loads_under_genuine_trust_alone() {
+        let opened = opened_experimental();
+        let context = |experiment| Context {
+            tip: 0,
+            trust: crate::trust_in(ChainProfile::Core30DefaultRegtest, experiment).unwrap(),
+        };
+        let holder = Holder::load(&opened.holder, &opened.seed, &context(true)).unwrap();
+        assert!(holder.phase() >= Phase::Funded);
+        assert_eq!(
+            holder.base().unwrap().parts().graph.id,
+            licash_contract::BLS12_381_GRAPH
+        );
+        let error = Holder::load(&opened.holder, &opened.seed, &context(false))
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("trust differ"), "{error}");
+        let compact = holder.to_compact_bytes();
+        let loaded = Holder::load_compact(&compact, &opened.seed, &context(true)).unwrap();
+        assert_eq!(loaded.to_bytes(), opened.holder);
     }
 }

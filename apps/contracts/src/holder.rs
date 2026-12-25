@@ -92,6 +92,26 @@ fn on_a_trusted_curve(
     Ok(())
 }
 
+/// Whether a contract of `mock` on `profile` is of the other mode than a
+/// process under `trust`: on regtest, a mock one in the experiment on
+/// BLS12-381 ([`crate::experiment_bls12_381`]), or one of the experiment
+/// out of it. Never elsewhere, where the network sets the trust.
+fn other_mode(
+    profile: licash::spend::ChainProfile,
+    mock: bool,
+    trust: &licash_contract::opening::Trust,
+) -> bool {
+    profile == licash::spend::ChainProfile::Core30DefaultRegtest && mock != trust.mock
+}
+
+/// The mode a contract of `mock` is carried on in, as its operator sets it.
+fn mode_of(mock: bool) -> &'static str {
+    match mock {
+        true => "mock proofs, without --contracts-experimental-bls12-381",
+        false => "the experiment on BLS12-381, --contracts-experimental-bls12-381",
+    }
+}
+
 /// Blocks from a recovery's assertion deadline to the close on `quote`:
 /// the hub's challenge, her answer to it and the delays on what she is
 /// paid after, with `SPARE` blocks to confirm in; [`AFTER_ASSERT`] at
@@ -879,11 +899,24 @@ fn keep_funded(
     hub: &str,
     funded: u64,
 ) -> Result<[u8; 32]> {
+    let mock = licash_contract::opening::Trust::mock();
+    keep_funded_under(store, saved, hub, funded, &mock)
+}
+
+/// [`keep_funded`] of a contract opened under `trust`.
+#[cfg(any(test, feature = "testing"))]
+fn keep_funded_under(
+    store: &Store,
+    saved: &crate::testing::Opened,
+    hub: &str,
+    funded: u64,
+    trust: &licash_contract::opening::Trust,
+) -> Result<[u8; 32]> {
     use bitcoin::hashes::Hash as _;
-    use licash_contract::opening::{Context, Fate, Phase, Trust};
+    use licash_contract::opening::{Context, Fate, Phase};
     let ctx = Context {
         tip: 0,
-        trust: Trust::mock(),
+        trust: *trust,
     };
     let holder = Holder::load(&saved.holder, &saved.seed, &ctx)?;
     let id = holder.id();
@@ -892,7 +925,7 @@ fn keep_funded(
     let new = New {
         id,
         hub,
-        mock: true,
+        mock: trust.mock,
         deposit: OutPoint {
             txid: bitcoin::Txid::from_byte_array(deposit.txid),
             vout: deposit.index,
