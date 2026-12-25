@@ -59,4 +59,4 @@ opt-level = 2
 # licash-statement's lichen-payout, on the host, is lichen-contract's: the
 # same source at both revisions. The guests (sp1/) keep theirs.
 [patch."https://github.com/lichenbtc-org/lichen"]
-lichen-payout = { git = "file:///tmp/opencode/lichen-org", rev = "5f82573ed56d1d0ccb6e891221a4e96bde006e59" }
+lichen-payout = { git = "file:///tmp/opencode/lichen-org", rev = "466eb1c817be3a9239e262f3eeee6ece91c25b45" }

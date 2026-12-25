@@ -17,8 +17,8 @@ licash-contract = { path = "../../crates/licash-contract" }
 licash-hp = { path = "../../crates/licash-hp" }
 licash-onchain.workspace = true
 licash-statement = { path = "../../crates/licash-statement" }
-lichen-babe = { git = "file:///tmp/opencode/lichen-org", rev = "5f82573ed56d1d0ccb6e891221a4e96bde006e59" }
-lichen-contract = { git = "file:///tmp/opencode/lichen-org", rev = "5f82573ed56d1d0ccb6e891221a4e96bde006e59" }
+lichen-babe = { git = "file:///tmp/opencode/lichen-org", rev = "466eb1c817be3a9239e262f3eeee6ece91c25b45" }
+lichen-contract = { git = "file:///tmp/opencode/lichen-org", rev = "466eb1c817be3a9239e262f3eeee6ece91c25b45" }
 lichen-btc = { git = "https://github.com/lichenbtc-org/lichen-btc", rev = "d7d2de04f7f8d51b44f61a68c7e1789f36502071" }
 licash-store.workspace = true
 licash-wallet.workspace = true

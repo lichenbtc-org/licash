@@ -1686,7 +1686,7 @@ dependencies = [
 [[package]]
 name = "lichen-babe"
 version = "0.4.5"
-source = "git+file:///tmp/opencode/lichen-org?rev=5f82573ed56d1d0ccb6e891221a4e96bde006e59#5f82573ed56d1d0ccb6e891221a4e96bde006e59"
+source = "git+file:///tmp/opencode/lichen-org?rev=466eb1c817be3a9239e262f3eeee6ece91c25b45#466eb1c817be3a9239e262f3eeee6ece91c25b45"
 dependencies = [
  "anyhow",
  "ark-bls12-381",
@@ -1735,7 +1735,7 @@ dependencies = [
 [[package]]
 name = "lichen-contract"
 version = "0.4.5"
-source = "git+file:///tmp/opencode/lichen-org?rev=5f82573ed56d1d0ccb6e891221a4e96bde006e59#5f82573ed56d1d0ccb6e891221a4e96bde006e59"
+source = "git+file:///tmp/opencode/lichen-org?rev=466eb1c817be3a9239e262f3eeee6ece91c25b45#466eb1c817be3a9239e262f3eeee6ece91c25b45"
 dependencies = [
  "anyhow",
  "bitcoin",
@@ -1748,7 +1748,7 @@ dependencies = [
 [[package]]
 name = "lichen-payout"
 version = "0.4.5"
-source = "git+file:///tmp/opencode/lichen-org?rev=5f82573ed56d1d0ccb6e891221a4e96bde006e59#5f82573ed56d1d0ccb6e891221a4e96bde006e59"
+source = "git+file:///tmp/opencode/lichen-org?rev=466eb1c817be3a9239e262f3eeee6ece91c25b45#466eb1c817be3a9239e262f3eeee6ece91c25b45"
 
 [[package]]
 name = "lichen-risc0"
