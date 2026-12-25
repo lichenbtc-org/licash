@@ -380,8 +380,13 @@ impl Setups {
     /// How far setup `digest` got, as its holder is told: one not paid for
     /// and not whole is [`Status::Unpaid`], whatever it holds. Unavailable
     /// where that is not read, of the setup ([`Setups::state`]) or of its
-    /// payment where what comes next turns on it ([`Setups::payment`]).
+    /// payment where what comes next turns on it ([`Setups::payment`]). It
+    /// waits out a refusal being kept, never told half of one.
     pub fn status(&self, digest: &[u8; 32]) -> Result<Status, Refused> {
+        let _admitting = self
+            .admitting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         Ok(match self.known(digest)? {
             Status::Absent | Status::Uploading { .. } if !self.paid(digest)? => Status::Unpaid,
             // Not checked on a payment not read, nor on one used up
@@ -2340,6 +2345,23 @@ mod tests {
         // Paid for still: uploaded again with no new payment.
         assert!(s.paid(&d).unwrap());
         drop(s.admit(&d, Part::Phase1, len).unwrap());
+    }
+
+    /// A status is not read while a refusal may be half kept: it waits
+    /// for what [`Setups::refuse`] holds.
+    #[test]
+    fn a_status_waits_for_a_refusal_being_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = setups(tmp.path(), "false", "false");
+        let refusing = s.admitting.lock().unwrap();
+        let (told, status) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| told.send(s.status(&[7; 32]).unwrap()));
+            assert!(status.recv_timeout(Duration::from_millis(200)).is_err());
+            drop(refusing);
+            let told = status.recv_timeout(Duration::from_secs(10));
+            assert_eq!(told.unwrap(), Status::Unpaid);
+        });
     }
 
     /// Admissions at once take no more than the places among the setups
