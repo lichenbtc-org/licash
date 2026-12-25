@@ -112,6 +112,23 @@ fn mode_of(mock: bool) -> &'static str {
     }
 }
 
+/// Say once in this process that contract `id` of `mock`, of the other
+/// mode ([`other_mode`]), is left as it is, and which mode carries it on:
+/// whether said now.
+fn left_for_its_mode(id: &[u8; 32], mock: bool) -> bool {
+    static SAID: std::sync::Mutex<std::collections::BTreeSet<[u8; 32]>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let now = SAID.lock().unwrap_or_else(|e| e.into_inner()).insert(*id);
+    if now {
+        tracing::warn!(
+            id = %crate::hex_id(id),
+            "a contract of the other mode on regtest, left as it is: carried on by a process of {}",
+            mode_of(mock)
+        );
+    }
+    now
+}
+
 /// Blocks from a recovery's assertion deadline to the close on `quote`:
 /// the hub's challenge, her answer to it and the delays on what she is
 /// paid after, with `SPARE` blocks to confirm in; [`AFTER_ASSERT`] at
@@ -524,9 +541,8 @@ pub async fn resume<T: Transport, C: Chain>(
         // On regtest, one of the other mode, mock or the experiment on
         // BLS12-381 (`crate::experiment_bls12_381`), is left as it is for a
         // process of its mode, neither carried on nor given up.
-        if wallet.network() == licash::spend::ChainProfile::Core30DefaultRegtest
-            && contract.mock != trust.mock
-        {
+        if other_mode(wallet.network(), contract.mock, &trust) {
+            left_for_its_mode(&id, contract.mock);
             continue;
         }
         // Live: carried on, F broadcast again and its fate found anew, only
@@ -1705,6 +1721,48 @@ mod tests {
     use super::*;
     use licash::amount::Msat;
 
+    /// The experiment's contract kept in `store` at `hub`, live: of the
+    /// other mode than the tests' process. Its id. Its deposit is told apart
+    /// from the mock fixtures', which share its coin.
+    pub(super) fn keep_other_mode(store: &Store, hub: &str) -> [u8; 32] {
+        let ctx = licash_contract::opening::Context {
+            tip: 0,
+            trust: crate::trust_in(ChainProfile::Core30DefaultRegtest, true).unwrap(),
+        };
+        let saved = crate::testing::opened_experimental();
+        let holder = Holder::load(&saved.holder, &saved.seed, &ctx).unwrap();
+        let o = holder.signed().unwrap();
+        let id = holder.id();
+        store
+            .insert(&New {
+                id,
+                hub,
+                mock: false,
+                deposit: OutPoint {
+                    txid: Txid::from_byte_array([5; 32]),
+                    vout: 0,
+                },
+                value: 60_000,
+                price: 23_000,
+                cap: o.base.parts().cap,
+                assert_height: o.base.parts().graph.request_height,
+                close_height: o.base.parts().graph.close_height,
+                since: 7,
+                state: &saved.holder,
+            })
+            .unwrap();
+        store.set_fate(&id, Fate::Live).unwrap();
+        id
+    }
+
+    #[test]
+    fn a_contract_of_the_other_mode_is_said_left_once() {
+        let id = [0xE7; 32];
+        assert!(left_for_its_mode(&id, false));
+        assert!(!left_for_its_mode(&id, false));
+        assert!(left_for_its_mode(&[0xE8; 32], true));
+    }
+
     /// Every quote answered with these bytes.
     struct Quotes(Vec<u8>);
 
@@ -2539,7 +2597,7 @@ mod tests {
     }
 
     /// A chain at height 250, asked nothing else.
-    struct Tip;
+    pub(super) struct Tip;
 
     impl Blocks for Tip {
         async fn height(&self) -> Result<u32, String> {

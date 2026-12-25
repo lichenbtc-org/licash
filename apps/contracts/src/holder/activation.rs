@@ -461,6 +461,14 @@ fn claimant_of(
         if !c.live(lock.tip) {
             continue;
         }
+        if super::other_mode(network, c.mock, &ctx.trust) {
+            super::left_for_its_mode(&c.id, c.mock);
+            why.push(format!(
+                "contract {id} is of the other mode on regtest: carried on by a process of {}",
+                super::mode_of(c.mock)
+            ));
+            continue;
+        }
         let (state, _) = store.state(&c.id)?;
         let opening = Holder::load(&state, seed, &ctx)?.signed()?;
         let parts = opening.base.parts();
@@ -1008,6 +1016,52 @@ mod tests {
             matches!(&point, Protection::Unclaimable(r) if r.contains("reads point locks")),
             "{point:?}"
         );
+    }
+
+    /// A contract of the other mode claims nothing and hides no other: alone
+    /// at its hub, the lock is unclaimable there, never trusted to the hub.
+    #[test]
+    fn a_contract_of_the_other_mode_claims_no_lock_and_stops_no_other() {
+        use licash::spend::ChainProfile;
+
+        use super::super::tests::keep_other_mode;
+
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::testing::wallet_file(dir.path());
+        let saved = crate::testing::opened_slim();
+        let ctx = Context {
+            tip: 0,
+            trust: crate::trust(regtest).unwrap(),
+        };
+        let o = Holder::load(&saved.holder, &saved.seed, &ctx)
+            .unwrap()
+            .signed()
+            .unwrap();
+        let parts = o.base.parts();
+        let urls = vec!["http://hub.example/".to_owned()];
+        let tip = parts.chain.checkpoint.height();
+        let lock = Claimed {
+            urls: &urls,
+            keyset: *parts.keyset.id(),
+            anchor: tip,
+            expiry: tip + 1,
+            depth: 1,
+            tip,
+            tx: None,
+            point: false,
+            signature: false,
+        };
+        let store = Store::open(&file).unwrap();
+        let claimant = || claimant_of(&saved.seed, regtest, &file, &store, &lock).unwrap();
+        let theirs = keep_other_mode(&store, "http://hub.example");
+        let alone = claimant();
+        assert!(
+            matches!(&alone, Claimant::Nobody(why) if why.contains(&crate::hex_id(&theirs))
+                && why.contains("--contracts-experimental-bls12-381"))
+        );
+        let mine = super::super::keep_funded(&store, saved, "http://hub.example", 0).unwrap();
+        assert!(matches!(claimant(), Claimant::By(id) if id == mine));
     }
 
     /// A lock of a transaction's terms paying her is a stake of the contract

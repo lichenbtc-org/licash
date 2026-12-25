@@ -1050,6 +1050,16 @@ pub async fn advance<T: Transport, C: Chain>(
             }
             continue;
         }
+        if let Some(mock) = left_to(&store, wallet.network(), &row.id)? {
+            let why = format!(
+                "of the other mode on regtest: carried on by a process of {}",
+                super::mode_of(mock)
+            );
+            if row.error.as_deref() != Some(why.as_str()) {
+                store.recovery_error(&row.id, Some(&why))?;
+            }
+            continue;
+        }
         let result = match Run::load(wallet, chain, &store, wallet_file, &row.id, rate).await {
             Ok(run) => run.steps().await,
             Err(e) => Err(e),
@@ -1060,6 +1070,18 @@ pub async fn advance<T: Transport, C: Chain>(
         }
     }
     list(&store)
+}
+/// Whether the recovery of contract `id` is left to a process of the other
+/// mode ([`super::other_mode`]): the contract's, if so, said once.
+fn left_to(store: &Store, network: ChainProfile, id: &[u8; 32]) -> Result<Option<bool>> {
+    let Some(c) = store.list()?.into_iter().find(|c| &c.id == id) else {
+        return Ok(None);
+    };
+    if !crate::trust(network).is_ok_and(|t| super::other_mode(network, c.mock, &t)) {
+        return Ok(None);
+    }
+    super::left_for_its_mode(id, c.mock);
+    Ok(Some(c.mock))
 }
 /// The coins her recoveries in `wallet_file` need of hers on Bitcoin now, each to
 /// be paid out of her notes to an address of her own, through a swap
@@ -1087,6 +1109,9 @@ pub async fn fee_needs<T: Transport, C: Chain>(
         }
         if stage == Stage::Claimed && store.request_guard(&row.id)? == Some(RequestGuard::Restored)
         {
+            continue;
+        }
+        if left_to(&store, wallet.network(), &row.id)?.is_some() {
             continue;
         }
         let state = State::decode(&row)?;

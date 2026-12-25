@@ -332,6 +332,65 @@ fn marked(tx: &Transaction) -> Transaction {
     tx
 }
 
+#[tokio::test]
+async fn a_recovery_of_the_other_mode_is_left_with_its_reason_and_stops_no_other() {
+    let w = World::new();
+    let o = w.holder.signed().unwrap();
+    let response = (w.hub.signed().unwrap())
+        .respond(w.hub.keys(), 4096)
+        .unwrap();
+    let contest = o.contest(&w.keys).unwrap();
+    let suite = licash_contract::suite(o.base.parts().graph.id).unwrap();
+    let proof =
+        lichen_babe::statement::mock_prove(suite, &licash_contract::graph::journal(&o.base));
+    let assertion = (w.hub.signed().unwrap())
+        .assert(w.hub.keys(), &proof)
+        .unwrap();
+    w.chain.mine(Some(response.clone()));
+    w.chain.mine(Some(contest.clone()));
+    w.start(
+        Stage::Contested,
+        &State {
+            amount: 4096,
+            reduced: Some(4096),
+            r: Some(w.r()),
+            r_height: Some(0),
+            response: Some(response),
+            response_height: Some(1),
+            contest: Some(contest),
+            contest_height: Some(2),
+            p: Some(w.p()),
+            from: Some(2),
+            ..State::default()
+        },
+    );
+    let theirs = super::super::tests::keep_other_mode(&w.store, "http://hub.example");
+    (w.store)
+        .start_recovery(
+            &theirs,
+            FORMAT,
+            Stage::Claiming.as_str(),
+            &State::default().encode(),
+        )
+        .unwrap();
+
+    let file = w.dir.path().join("wallet.sqlite");
+    let rate = FeeRate::from_sat_per_vb(2).unwrap();
+    let needs = fee_needs(&w.wallet, &w.chain, &file, rate).await.unwrap();
+    assert_eq!(needs.iter().map(|n| n.id).collect::<Vec<_>>(), [w.id]);
+
+    w.chain.mine(Some(assertion));
+    let error = || w.store.recovery(&theirs).unwrap().unwrap().error;
+    for _ in 0..2 {
+        assert_eq!(w.advance().await.len(), 2);
+        let why = error().unwrap();
+        assert!(why.contains("--contracts-experimental-bls12-381"), "{why}");
+    }
+    assert_eq!(w.state().verified, Some(false));
+    let row = w.store.recovery(&theirs).unwrap().unwrap();
+    assert_eq!(row.stage, Stage::Claiming.as_str());
+}
+
 async fn lifecycle(amount: u32, answer: bool, reorged: bool) {
     lifecycle_of(crate::testing::opened(), amount, answer, reorged).await
 }
