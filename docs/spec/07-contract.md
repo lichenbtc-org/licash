@@ -38,11 +38,12 @@ Here $`b`$ is what the holder claims and $`b'`$ what the hub says she is owed, b
 
 ### What is Lichen's
 
-The construction below Licash's own transactions is specified by reference to [Lichen](https://github.com/lichenbtc-org/lichen) at the revisions `crates/licash-contract/Cargo.toml` pins, and is not restated here:
+The construction below Licash's own transactions is specified by reference to [Lichen](https://github.com/lichenbtc-org/lichen) at the revisions `crates/licash-contract/Cargo.toml` pins (and `crates/licash-statement/Cargo.toml`, for the SP1 guests), and is not restated here:
 
 | Revision | Crates it provides |
 | --- | --- |
-| `lichen` at `9689ec5bb10187a167119ce7f08bae1dad50e978` | `lichen-contract` (`crates/contract`), `lichen-babe` (`crates/babe`), and `lichen-payout` (`crates/payout`, re-exported as `lichen_contract::payout`) |
+| `lichen` at `78b6fb07dff3e1b2e2531742fc0e38571c0cd965`, on the host | `lichen-contract` (`crates/contract`), `lichen-babe` (`crates/babe`), and `lichen-payout` (`crates/payout`, re-exported as `lichen_contract::payout`) |
+| `lichen` at `9689ec5bb10187a167119ce7f08bae1dad50e978`, in the SP1 guests | `lichen-payout`, the same source as at `78b6fb0`, which adds to it only `lichen-babe`'s check of an instance's count of field elements |
 | `lichen-btc` at `d7d2de04f7f8d51b44f61a68c7e1789f36502071` | `lichen-btc` (taproot trees, transactions, MuSig2, sighashes), `lichen-wots` (Winternitz one-time signatures with HASH160 chains) |
 
 An implementation MUST build the same scripts, trees and transactions as those revisions for the items this chapter names. What each section delegates, by Lichen item:
