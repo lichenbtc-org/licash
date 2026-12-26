@@ -1421,6 +1421,12 @@ pub struct ContractRange {
     /// out of its info then, as hubs before it said none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_setup_fee: Option<u64>,
+    /// Whether it takes a holder's setup on BLS12-381 too, for the same
+    /// fee, at routes of their own: said only with
+    /// [`own_setup_fee`](Self::own_setup_fee). Left out of its info when it
+    /// does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_setup_bls12_381: bool,
 }
 
 impl ContractRange {
@@ -1432,6 +1438,7 @@ impl ContractRange {
         Some(ContractRange {
             fee: self.fee.saturating_add(more),
             own_setup_fee: None,
+            own_setup_bls12_381: false,
             ..*self
         })
     }

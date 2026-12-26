@@ -34,7 +34,7 @@ use bitcoin::consensus::{deserialize, serialize};
 use bitcoin::hashes::{sha256, Hash as _};
 use bitcoin::{OutPoint, Txid};
 use licash_api::Fees;
-use licash_contract::opening::{Context, Fate, Holder, Phase};
+use licash_contract::opening::{Context, Fate, Holder, Phase, Trust};
 use licash_wallet::{BackupRecord, RestoredRecord, Transport, Wallet};
 
 use super::recovery::{self, Stage};
@@ -101,14 +101,23 @@ fn tagged(tag: &[u8], id: &[u8; 32]) -> [u8; 32] {
 /// as `resume` leaves it; a recovery this build cannot read is too, its
 /// contract's status telling there is one.
 pub fn backup_records<T: Transport>(wallet: &Wallet<T>, tip: u32) -> Result<Vec<ContractRecord>> {
+    records_under(wallet, tip, &crate::trust(wallet.network())?)
+}
+
+/// [`backup_records`] of a process under `trust`. On regtest one of the
+/// other mode ([`super::other_mode`]), which that process does not carry
+/// on, is made under its own mode's trust all the same: a set published
+/// replaces the last, so a process of either mode keeps both modes'.
+fn records_under<T: Transport>(
+    wallet: &Wallet<T>,
+    tip: u32,
+    trust: &Trust,
+) -> Result<Vec<ContractRecord>> {
     let Some(store) = Store::existing(wallet.path())? else {
         return Ok(Vec::new());
     };
     let seed = wallet.contract_secrets().seed;
-    let ctx = Context {
-        tip: 0,
-        trust: crate::trust(wallet.network())?,
-    };
+    let profile = wallet.network();
     let ceilings = store.ceilings()?;
     let mut records = Vec::new();
     for c in store.list()? {
@@ -123,6 +132,13 @@ pub fn backup_records<T: Transport>(wallet: &Wallet<T>, tip: u32) -> Result<Vec<
         if c.phase < Phase::Funded || over {
             continue;
         }
+        let ctx = Context {
+            tip: 0,
+            trust: match super::other_mode(profile, c.mock, trust) {
+                true => crate::trust_in(profile, !c.mock)?,
+                false => *trust,
+            },
+        };
         let body = match body_of(wallet.path().to_path_buf(), &store, &c, &seed, &ctx) {
             Ok(body) => body,
             Err(e) => {
@@ -165,10 +181,15 @@ pub fn backup_records<T: Transport>(wallet: &Wallet<T>, tip: u32) -> Result<Vec<
 /// contracts store is not made for it; a restore's records, not yet held
 /// again, are then carried by the backups until their objects expire.
 pub fn publish<T: Transport>(wallet: &Wallet<T>, tip: u32) -> Result<usize> {
+    publish_under(wallet, tip, &crate::trust(wallet.network())?)
+}
+
+/// [`publish`] of a process under `trust`.
+fn publish_under<T: Transport>(wallet: &Wallet<T>, tip: u32, trust: &Trust) -> Result<usize> {
     if super::list(wallet.path())?.is_empty() {
         return Ok(0);
     }
-    let records: Vec<BackupRecord> = backup_records(wallet, tip)?
+    let records: Vec<BackupRecord> = records_under(wallet, tip, trust)?
         .into_iter()
         .map(|r| BackupRecord {
             key: r.key,
@@ -245,6 +266,11 @@ fn short(key: &[u8; 32]) -> String {
     hex::encode(&key[..4])
 }
 
+type Made = HashMap<(PathBuf, [u8; 32]), Vec<u8>>;
+
+/// The bodies made in this process, by wallet file and contract.
+static MADE: std::sync::LazyLock<Mutex<Made>> = std::sync::LazyLock::new(Default::default);
+
 /// Contract `c`'s body, made once for this process: it does not change.
 fn body_of(
     file: PathBuf,
@@ -253,8 +279,6 @@ fn body_of(
     seed: &[u8; 32],
     ctx: &Context,
 ) -> Result<Vec<u8>> {
-    type Made = HashMap<(PathBuf, [u8; 32]), Vec<u8>>;
-    static MADE: std::sync::LazyLock<Mutex<Made>> = std::sync::LazyLock::new(Default::default);
     let key = (file, c.id);
     if let Some(body) = MADE
         .lock()
@@ -303,11 +327,22 @@ pub fn import_records<T: Transport>(
     wallet: &Wallet<T>,
     records: &[ContractRecord],
 ) -> Result<Vec<Import>> {
+    import_under(wallet, records, &crate::trust(wallet.network())?)
+}
+
+/// [`import_records`] in a process under `trust`. On regtest a contract of
+/// the other mode ([`super::other_mode`]) is refused, naming the mode a
+/// restore keeps it in.
+fn import_under<T: Transport>(
+    wallet: &Wallet<T>,
+    records: &[ContractRecord],
+    trust: &Trust,
+) -> Result<Vec<Import>> {
     let store = Store::open(wallet.path())?;
     let seed = wallet.contract_secrets().seed;
     let ctx = Context {
         tip: 0,
-        trust: crate::trust(wallet.network())?,
+        trust: *trust,
     };
     let is_recovery = |r: &ContractRecord| r.body.first() == Some(&RECOVERY_BODY);
     let mut order: Vec<usize> = (0..records.len()).collect();
@@ -317,7 +352,7 @@ pub fn import_records<T: Transport>(
         let record = &records[i];
         let kept = match is_recovery(record) {
             true => import_recovery(&store, record),
-            false => import_contract(&store, record, &seed, &ctx),
+            false => import_contract(&store, record, &seed, wallet.network(), &ctx),
         };
         done[i] = Some(kept.unwrap_or_else(|e| Import::Refused {
             key: record.key,
@@ -345,10 +380,18 @@ fn import_contract(
     store: &Store,
     record: &ContractRecord,
     seed: &[u8; 32],
+    profile: licash::spend::ChainProfile,
     ctx: &Context,
 ) -> Result<Import> {
     let body = Body::decode(&record.body).context("its body")?;
     let status = Status::decode(&record.status).context("its status")?;
+    ensure!(
+        !super::other_mode(profile, body.mock, &ctx.trust),
+        "its contract is of the other mode on regtest: a wallet restored under {} keeps it",
+        super::mode_of(body.mock)
+    );
+    let graph = Holder::graph_of(&body.compact).context("its snapshot")?;
+    super::on_a_trusted_curve(&body.hub, graph, profile, &ctx.trust, false)?;
     let holder = Holder::load_compact(&body.compact, seed, ctx).context("its snapshot")?;
     let id = holder.id();
     ensure!(key_of(&id) == record.key, "its key is not its contract's");
@@ -689,6 +732,132 @@ mod tests {
         fn contract(&self, id: &[u8; 32]) -> Option<Contract> {
             self.store.list().unwrap().into_iter().find(|c| &c.id == id)
         }
+
+        /// The keys of the records its wallet holds to back up.
+        fn held(&self) -> std::collections::BTreeSet<[u8; 32]> {
+            let c = rusqlite::Connection::open(self.wallet.path()).unwrap();
+            let mut stmt = c.prepare("SELECT key FROM records").unwrap();
+            let keys = stmt.query_map([], |r| r.get(0)).unwrap();
+            keys.map(Result::unwrap).collect()
+        }
+
+        /// Its bodies made again, as a process started anew makes them.
+        fn restarted(&self) {
+            let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+            made.retain(|(file, _), _| file != self.wallet.path());
+        }
+    }
+
+    const REGTEST: ChainProfile = ChainProfile::Core30DefaultRegtest;
+
+    /// `home`'s contract `id`, past giving up its recovery, published by a
+    /// process of its mode under `own`, then by one of the other mode under
+    /// `other` after a restart, and again by one of its own: its record and
+    /// its recovery's held each time, and alike.
+    fn kept_across_modes(home: &Home, id: &[u8; 32], own: &Trust, other: &Trust) {
+        recover(home, id, "claimed", 2_000);
+        let both = std::collections::BTreeSet::from([key_of(id), recovery_key_of(id)]);
+        assert_eq!(publish_under(&home.wallet, TIP, own).unwrap(), 2);
+        assert_eq!(home.held(), both);
+        let records = records_under(&home.wallet, TIP, own).unwrap();
+        for trust in [other, own] {
+            home.restarted();
+            assert_eq!(publish_under(&home.wallet, TIP, trust).unwrap(), 2);
+            assert_eq!(home.held(), both);
+            assert_eq!(records_under(&home.wallet, TIP, trust).unwrap(), records);
+        }
+    }
+
+    #[test]
+    fn a_mock_contract_keeps_its_records_published_in_the_experiment() {
+        let mock = crate::trust_in(REGTEST, false).unwrap();
+        let experiment = crate::trust_in(REGTEST, true).unwrap();
+        let (home, id) = Home::funded(opened_slim(), 0);
+        kept_across_modes(&home, &id, &mock, &experiment);
+    }
+
+    #[test]
+    fn a_contract_of_the_experiment_keeps_its_records_published_out_of_it() {
+        let mock = crate::trust_in(REGTEST, false).unwrap();
+        let experiment = crate::trust_in(REGTEST, true).unwrap();
+        let home = Home::new(7);
+        let saved = crate::testing::opened_experimental();
+        let id = crate::holder::keep_funded_under(
+            &home.store,
+            saved,
+            "http://hub.example",
+            0,
+            &experiment,
+        )
+        .unwrap();
+        kept_across_modes(&home, &id, &experiment, &mock);
+    }
+
+    /// A restore refuses a contract of the other mode on regtest, naming
+    /// the mode it is kept in, and its recovery with it: imported by a
+    /// wallet of that mode.
+    #[test]
+    fn a_record_of_the_other_mode_on_regtest_is_refused_naming_its_mode() {
+        let mock = crate::trust_in(REGTEST, false).unwrap();
+        let experiment = crate::trust_in(REGTEST, true).unwrap();
+        let (of_mock, mock_id) = Home::funded(opened_slim(), 0);
+        recover(&of_mock, &mock_id, "claimed", 2_000);
+        let of_experiment = Home::new(7);
+        let saved = crate::testing::opened_experimental();
+        let hub = "http://hub.example";
+        let experiment_id =
+            crate::holder::keep_funded_under(&of_experiment.store, saved, hub, 0, &experiment)
+                .unwrap();
+        recover(&of_experiment, &experiment_id, "claimed", 2_000);
+        for (home, id, own, other, needs) in [
+            (
+                &of_mock,
+                mock_id,
+                &mock,
+                &experiment,
+                "mock proofs, without",
+            ),
+            (
+                &of_experiment,
+                experiment_id,
+                &experiment,
+                &mock,
+                "the experiment on",
+            ),
+        ] {
+            let records = records_under(&home.wallet, TIP, own).unwrap();
+            let there = Home::new(7);
+            let done = import_under(&there.wallet, &records, other).unwrap();
+            assert!(
+                matches!(&done[..], [Import::Refused { reason, .. }, Import::Refused { reason: no, .. }]
+                    if reason.contains("other mode") && reason.contains(needs) && no.contains("no contract")),
+                "{done:?}"
+            );
+            assert!(there.store.list().unwrap().is_empty());
+            assert_eq!(
+                import_under(&there.wallet, &records, own).unwrap(),
+                vec![Import::Imported(id), Import::RecoveryImported(id)]
+            );
+        }
+    }
+
+    #[test]
+    fn a_contract_on_bls12_381_is_imported_under_the_mock_alone() {
+        let graph = licash_contract::BLS12_381_GRAPH;
+        let saved = crate::testing::build_for(graph, crate::testing::opened().seed);
+        let (home, id) = Home::funded(&saved, 0);
+        let records = home.records();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet.sqlite");
+        let signet = ChainProfile::Core30Signet;
+        let elsewhere = Wallet::create(&path, &[7; 32], signet, Offline).unwrap();
+        let refused = import_records(&elsewhere, &records).unwrap();
+        assert!(
+            matches!(&refused[..], [Import::Refused { reason, .. }] if reason.contains("BLS12-381")),
+            "{refused:?}"
+        );
+        assert!(Store::open(&path).unwrap().list().unwrap().is_empty());
+        assert_eq!(Home::new(7).import(&records), [Import::Imported(id)]);
     }
 
     #[test]

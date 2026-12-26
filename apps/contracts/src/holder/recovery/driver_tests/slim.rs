@@ -831,7 +831,10 @@ fn the_hubs_winternitz_assertion_is_read_and_challenged_by_her() {
         trust: Trust::mock(),
     };
     let hub = Hub::load(&saved.hub, &ctx).unwrap();
-    let proof = lichen_babe::statement::mock_prove(&licash_contract::graph::journal(&o.base));
+    let proof = lichen_babe::statement::mock_prove(
+        lichen_babe::Suite::Bn254,
+        &licash_contract::graph::journal(&o.base),
+    );
     let assertion = hub.signed().unwrap().assert(hub.keys(), &proof).unwrap();
     let read = o.babe.assertion(&assertion).unwrap();
     assert!(read.wots.is_some() && read.preimages.is_empty());

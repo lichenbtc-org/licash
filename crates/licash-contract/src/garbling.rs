@@ -17,7 +17,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Result};
-use lichen_babe::{opening::Garbler, setup::Hash, statement::Kind};
+use lichen_babe::{opening::Garbler, setup::Hash, statement::Kind, Suite};
 use lichen_btc::keys::Seed;
 use rand_core::{OsRng, RngCore};
 
@@ -47,7 +47,7 @@ impl std::error::Error for Mismatch {}
 /// key of her own, which only her machine has, is not one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Statement {
-    Mock,
+    Mock(Suite),
     Sp1([u8; 32]),
 }
 
@@ -69,7 +69,7 @@ impl GarbleSpec {
         journal: &[u8],
     ) -> Result<Self> {
         let statement = match kind {
-            Kind::Mock => Statement::Mock,
+            Kind::Mock(suite) => Statement::Mock(*suite),
             Kind::Sp1(program) => Statement::Sp1(*program),
             _ => bail!("only a statement under SP1's public setup is garbled apart"),
         };
@@ -112,7 +112,8 @@ impl GarbleSpec {
         out.extend_from_slice(&self.instances.to_le_bytes());
         out.extend_from_slice(&self.kept.to_le_bytes());
         match self.statement {
-            Statement::Mock => out.push(0),
+            Statement::Mock(Suite::Bn254) => out.push(0),
+            Statement::Mock(Suite::Bls12_381) => out.push(2),
             Statement::Sp1(program) => {
                 out.push(1);
                 out.extend_from_slice(&program);
@@ -136,8 +137,9 @@ impl GarbleSpec {
         let instances = u32::from_le_bytes(take(4)?.try_into()?);
         let kept = u32::from_le_bytes(take(4)?.try_into()?);
         let statement = match take(1)?[0] {
-            0 => Statement::Mock,
+            0 => Statement::Mock(Suite::Bn254),
             1 => Statement::Sp1(take(32)?.try_into()?),
+            2 => Statement::Mock(Suite::Bls12_381),
             other => bail!("a statement of kind {other}"),
         };
         let length = u32::from_le_bytes(take(4)?.try_into()?) as usize;
@@ -182,7 +184,7 @@ impl GarbleSpec {
 
     fn made(&self) -> Garbler {
         let kind = match self.statement {
-            Statement::Mock => Kind::Mock,
+            Statement::Mock(suite) => Kind::Mock(suite),
             Statement::Sp1(program) => Kind::Sp1(program),
         };
         Garbler::new(
@@ -237,7 +239,7 @@ impl Garbling {
         Ok(numbers
             .map(|i| {
                 let instance = self.garbler.instance(i);
-                (instance.commitment(), instance.hmsg)
+                (instance.commitment(), instance.hmsg())
             })
             .collect())
     }
@@ -259,7 +261,7 @@ mod tests {
     use super::*;
 
     fn spec() -> GarbleSpec {
-        GarbleSpec::new([7; 32], 4, 2, &Kind::Mock, b"journal").unwrap()
+        GarbleSpec::new([7; 32], 4, 2, &Kind::Mock(Suite::Bn254), b"journal").unwrap()
     }
 
     #[test]
@@ -283,12 +285,18 @@ mod tests {
     #[test]
     fn a_worker_builds_her_garblers_instances() {
         let spec = spec();
-        let garbler = Garbler::new(&Seed::new([7; 32]), 4, 2, &Kind::Mock, b"journal");
+        let garbler = Garbler::new(
+            &Seed::new([7; 32]),
+            4,
+            2,
+            &Kind::Mock(Suite::Bn254),
+            b"journal",
+        );
         let worker = GarbleSpec::decode(&spec.encode()).unwrap().prepare();
         let whole = worker.commitments(1..5).unwrap();
         for (i, (commitment, hmsg)) in whole.iter().enumerate() {
             let own = garbler.instance(i as u32 + 1);
-            assert_eq!((*commitment, *hmsg), (own.commitment(), own.hmsg));
+            assert_eq!((*commitment, *hmsg), (own.commitment(), own.hmsg()));
         }
         let pieces = [worker.commitments(1..3), worker.commitments(3..5)];
         assert_eq!(pieces.map(Result::unwrap).concat(), whole);

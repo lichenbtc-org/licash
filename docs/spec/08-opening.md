@@ -146,7 +146,7 @@ The hub's fee is $`\mathit{opening\_fee\_quote} = \mathit{opening} + \mathit{int
 | Bitcoin mainnet | 288 | 144 | 144 | 6 | 144 | 144 | 60,000 | 1,296 |
 | Mutinynet | 288 | 144 | 144 | 3 | 144 | 2,880 | 60,000 | 4,032 |
 
-`work_depth` is the floor of the table in the next section. `reserve_alice` is 0 from graph id 18 on (the slim graph) and 34,700 sat before it. `instances` and `kept` are 4 and 2 on regtest and 78 and 10 elsewhere. The limits are `max_transaction_bytes` 100,000, `max_publication_bytes` 64,000, `max_authorizations` 128 and `max_source_inputs` 128. The graph id a hub quotes is 24 when its trusted program decides every rule of [the holder's checks](#what-the-holder-checks-before-opening) (compact, lean, chained, own claims, leaf, two claims, disclose-by, slim, transaction locks, point locks, signature locks, the partial recovery of a lock of her own notes and the hold signatures of its inputs), 23 when it decides all but those signatures (and to finish an opening begun at 23), 22 when it decides all but those and the partial recovery (and to finish an opening begun at 22), 21 when it decides all but that and signature locks (and to finish an opening begun at 21), 20 when it decides all but those and point locks, 18 when it decides all but those and transaction locks, 17 when it decides the rules below the slim graph (an operator may quote 17 under the mock program), else 16.
+`work_depth` is the floor of the table in the next section. `reserve_alice` is 0 from graph id 18 on (the slim graph) and 34,700 sat before it. `instances` and `kept` are 4 and 2 on regtest and 78 and 10 elsewhere. The limits are `max_transaction_bytes` 100,000, `max_publication_bytes` 64,000, `max_authorizations` 128 and `max_source_inputs` 128. The graph id a hub quotes is 24 when its trusted program decides every rule of [the holder's checks](#what-the-holder-checks-before-opening) (compact, lean, chained, own claims, leaf, two claims, disclose-by, slim, transaction locks, point locks, signature locks, the partial recovery of a lock of her own notes and the hold signatures of its inputs), 23 when it decides all but those signatures (and to finish an opening begun at 23), 22 when it decides all but those and the partial recovery (and to finish an opening begun at 22), 21 when it decides all but that and signature locks (and to finish an opening begun at 21), 20 when it decides all but those and point locks, 18 when it decides all but those and transaction locks, 17 when it decides the rules below the slim graph (an operator may quote 17 under the mock program), else 16. In place of the newest a hub may quote 26, the graph on BLS12-381, under the mock program alone: the reference hub does so only when its code asks (`Openings::quote_bls12_381`, called by tests), and no option of its command line does but the experiment on regtest (`--contracts-experimental-bls12-381`), where it quotes 26 under the genuine programs, to open under holders' own setups alone. BLS12-381 contracts are experimental and not for production: SP1's Groth16 wrapper on BLS12-381 is an open pull request (succinctlabs/sp1#3086, pinned by commit in `sp1/host`), there is no public trusted setup for it yet, hubs accept graph 26 only with mock proofs (but in an experiment on regtest alone, `--contracts-experimental-bls12-381` given to both hub and holder, under the genuine programs and her own setup), and the modified garbling has had no external audit. BN254 contracts are unchanged.
 
 ### What a hub holds to for a quote it gave
 
@@ -163,7 +163,7 @@ The holder MUST make these checks before the first message leaves her, except th
 3. The checkpoint's height is at most her chain's tip, and the checkpoint she builds the Base with is the one her own chain source gives for that height. The close is $`\mathit{close\_height} = \min(\mathit{tip} + \mathit{blocks}, \text{checkpoint height} + \mathit{lock})`$, and $`\mathit{tip} + \mathit{blocks} - \mathit{close\_height} \le 36`$ (a quote older than that sells her blocks it never covers). The request height is $`\mathit{close\_height} - (\mathit{after\_assert} + \mathit{response\_window} + \mathit{contest\_window} + \mathit{assert\_window})`$, and MUST be above her tip, where $`\mathit{after\_assert} = \max(\mathit{challenge\_window} + \mathit{answer\_window} + \mathit{delta} + \mathit{delta\_prime} + 12, 140)`$.
 4. Her response window is $`\max(8, \mathit{bounds\_response\_window}, \mathit{publication\_window} + 2)`$, and at most the ceiling below.
 5. The quote's floors and ceilings (`Quote::check`), in this order, each a refusal when violated: `challenge_window`, `contest_window`, `publication_window`, `to_self_delay`, `funding_depth` and `work_depth` at least the floors of the table below; then `response_window`, `publication_window`, `contest_window`, `challenge_window`, `answer_window`, `to_self_delay`, `delta` and `delta_prime` at most 1,008; `assert_window` at most its ceiling; `instances` at most 128; where the graph id is 18 or above, `reserve_alice` is 0; otherwise her reserve affords a forced close of the widest filing at the rate floor of the table ([The forced-close affordability rule](#the-forced-close-affordability-rule)).
-6. The graph is one she can play. The graph id MUST be at least 16. The program she trusts MUST decide every rule the graph id turns on, as the table below says. For a graph id of 16 or 17 (leaf envelopes, a reserve of hers) the purse of the rule below MUST exist. Under mock trust she MUST NOT carry a setup of her own. **Reference default:** the reference wallet opens only on a quote of graph id 18 or above, and refuses an earlier one because no hub binds the deposit that returns her reserve.
+6. The graph is one she can play. The graph id MUST be at least 16. The program she trusts MUST decide every rule the graph id turns on, as the table below says. For a graph id of 16 or 17 (leaf envelopes, a reserve of hers) the purse of the rule below MUST exist. Under mock trust she MUST NOT carry a setup of her own. A graph of a curve she does not know MUST be refused ([07-contract.md](07-contract.md#the-lowest-graph-and-unknown-ids)). A quote of graph 26, on BLS12-381, MUST be refused unless she opens under mock trust or with a setup of her own, there being no public one on that curve; the reference wallet opens it under mock trust alone, but in the experiment on regtest, where it opens it under genuine trust with a setup of her own alone. **Reference default:** the reference wallet opens only on a quote of graph id 18 or above, and refuses an earlier one because no hub binds the deposit that returns her reserve.
 7. The deposit: a P2TR coin, her payout script native segwit (P2WPKH, P2WSH or P2TR), her coin worth $`\mathit{price} + \mathit{deposit\_units}`$ plus less than `dust`.
 8. The funded notes (checked when the expected Base is built, by the holder for Terms and by the hub for an Open): 1 to $`\min(64, \mathit{max\_authorizations})`$ funded outputs, each at most 48 bits of msat, summing to exactly `deposit_units` sat, and $`\mathit{deposit\_units} > 0`$.
 
@@ -215,12 +215,14 @@ From graph id 18 the rule is not applied. The constants are those of `crates/lic
 
 **Reference:** `crates/licash-contract/src/wire.rs` (`MAGIC`, `VERSION`, `VERSION_WOTS`, `Kind`, `Envelope`, `version_of`), `crates/licash/src/base.rs` (`Base::fresh_nonce`)
 
+Below, $`\ell`$ is the number of two-bit digits of $`\pi_1`$ ([07-contract.md](07-contract.md#the-keys-of-each-party)): 254 on BN254, 381 on BLS12-381.
+
 Every message of an opening after the Offer is an envelope.
 
 | Field | Size | Value |
 | --- | --- | --- |
 | `magic` | 4 | `LCOP` |
-| `version` | 2 | `u16`: 3, or 4 where the graph's hub key for $`\pi_1`$ is a Winternitz key (graph id 18 or above). |
+| `version` | 2 | `u16`: 3; 4 where the graph's hub key for $`\pi_1`$ is a Winternitz key (graph id 18 or above); 6 on BLS12-381 (graph id 26). 5 is no version. |
 | `kind` | 1 | `u8`, below. |
 | `id` | 32 | The opening id. |
 | `body` | 4 + n | `blob` of the message body. |
@@ -238,7 +240,7 @@ Every message of an opening after the Offer is an envelope.
 | 9 | Signed | Hub | [Signed](#signed) |
 | 10 | Funded | Hub, and holder | [Funded](#funded) |
 
-A reader MUST refuse an envelope with a wrong magic, a version other than 3 or 4, a kind other than 1 to 10, a truncated body, or bytes past the body. Every message of an opening is of the version its graph asks (4 from graph id 18, else 3): a hub or holder MUST refuse a message of the other version for that graph. The graph is named by the quote in the first request, so a hub reads the Open's version from the graph in the quote.
+A reader MUST refuse an envelope with a wrong magic, a version other than 3, 4 or 6, a kind other than 1 to 10, a truncated body, or bytes past the body. Every message of an opening is of the version its graph asks (6 for graph id 26, 4 from graph id 18, else 3): a hub or holder MUST refuse a message of the other version for that graph. The graph is named by the quote in the first request, so a hub reads the Open's version from the graph in the quote.
 
 The opening id is 32 bytes drawn by the holder from a cryptographically secure random source for each opening. It is the Base's `nonce` ([07-contract.md](07-contract.md)). It MUST be fresh and MUST NOT be reused by another opening or another choice of the hub: the holder's garbling and her secrets derive from her seed and the id, and a hub that chooses twice under one id could learn the secrets of the instances she kept. The hub binds the first id it sees on an Open, and every later message of an opening MUST carry the same id, in the envelope and in the route (`{id}` is lowercase `hex(32)`); a mismatch is a 400.
 
@@ -341,9 +343,9 @@ Sent by the hub in the answer to Open.
 | `base` | 4 + n | `blob` of the Base ([07-contract.md](07-contract.md)). |
 | `b_key` | see below | The hub's one-time key for $`b'`$, a Winternitz key of 4 bytes: 10 digits. |
 | `pi1` | see below | The hub's key for $`\pi_1`$: a Lamport key before graph id 18, a Winternitz key of 64 bytes from it. |
-| `adaptor` | 4 + 254 * 4 * 32 | `u32` count (254), then 254 digits of 4 x-only keys of 32 bytes each, in digit order. |
+| `adaptor` | 4 + $`\ell`$ * 4 * 32 | `u32` count ($`\ell`$), then $`\ell`$ digits of 4 x-only keys of 32 bytes each, in digit order. |
 
-A Winternitz key is `message_digits` (`u32`), `checksum_digits` (`u32`), `u32` count, then that many 20-byte hashes. The keys have: $`b'`$ (4 bytes) 8 message digits, 2 checksum digits and 10 hashes (212 bytes); a key for 32 bytes 64, 3 and 67 (1,352 bytes); $`\pi_1`$ (64 bytes) 128, 3 and 131 (2,632 bytes). A Lamport key is a `u32` count (254) then 254 x 4 hashes of 20 bytes (20,324 bytes). The reader MUST refuse parameters, digit counts or a key kind other than the graph id's.
+A Winternitz key is `message_digits` (`u32`), `checksum_digits` (`u32`), `u32` count, then that many 20-byte hashes. The keys have: $`b'`$ (4 bytes) 8 message digits, 2 checksum digits and 10 hashes (212 bytes); a key for 32 bytes 64, 3 and 67 (1,352 bytes); $`\pi_1`$ (64 bytes) 128, 3 and 131 (2,632 bytes), and on BLS12-381 (96 bytes) 192, 3 and 195 (3,912 bytes). A Lamport key is a `u32` count (254) then 254 x 4 hashes of 20 bytes (20,324 bytes). The reader MUST refuse parameters, digit counts or a key kind other than the graph id's.
 
 The holder refuses Terms, in order, unless: the hub's keys are well formed for the graph; the hub's payout script is native segwit; the Base's bytes equal the bytes of the expected Base she builds from her quote and Open (checkpoint hers, `program` and `setup` the ones she trusts, her `wanted` and her funded root, her party and the hub's party taken from Terms): else "terms differ from quote"; the program, the setup and `fundable_at(tip)` ($`\mathit{tip} + \mathit{funding\_depth} + \mathit{to\_self\_delay} + \mathit{deadline\_margin} \le \mathit{request\_height}`$) hold; and a draft graph built on the Base presigns, so that the hub's collateral is enough. A Terms sent again equals the first, else it is refused. After Terms the holder garbles.
 
@@ -359,7 +361,7 @@ Sent by the holder at `POST /v1/contracts/openings/{id}`.
 | `commitments` | 32 each | One per instance, instance 1 first (Lichen's `Instance::commitment`). |
 | `dealing` | below | The dealing of her input secrets (Lichen's `vsss::Dealing`). |
 
-The dealing is a `u32` count (254), then for each of the 254 digits and each of 4 values a `u32` count of points and then that many 33-byte compressed points (never the identity). Each polynomial has exactly $`N - M + 1`$ points. Its size is $`4 + 1{,}016 \times (4 + 33 \times (N - M + 1))`$.
+The dealing is a `u32` count ($`\ell`$), then for each of the $`\ell`$ digits and each of 4 values a `u32` count of points and then that many 33-byte compressed points (never the identity). Each polynomial has exactly $`N - M + 1`$ points. Its size is $`4 + 4\ell \times (4 + 33 \times (N - M + 1))`$.
 
 The hub checks: the digest of the request keys equals the Base's `holder_wots`; the count of commitments is N; every polynomial has $`N - M + 1`$ points; the draft graph builds and presigns. Else it answers 400 ("commit out of order" if there is no Open). The answer is a frame of Choose.
 
@@ -383,9 +385,9 @@ Sent by the holder after storing the choice, at `POST /v1/contracts/openings/{id
 | `count` | 4 | `u32`, $`N - M`$: one per instance not kept, in order. |
 | `i` | 4 | `u32`, the instance number. |
 | `seed` | 32 | The instance's seed. |
-| `shares` | 4 + 254 * 4 * 32 | The shares of her input secrets for it: `u32` count (254) then 254 x 4 values of 32 bytes. |
+| `shares` | 4 + $`\ell`$ * 4 * 32 | The shares of her input secrets for it: `u32` count ($`\ell`$) then $`\ell`$ x 4 values of 32 bytes. |
 
-Each entry is 32,552 bytes. The seeds and shares derive from her seed and the opening id, so that the same Opened can be built again: a hub refuses an Opened that differs from the one it took ("another opened set", 400). The hub checks, by Lichen's `opening::check`, that the opened instances are exactly those not kept, in order, that the shares lie on the dealing's polynomials, and that each opened instance rebuilds to its commitment for the statement of the Base and its journal. It does so at length: an answer may be 202. It refuses the message unless the choice is made and its Offer is not yet sent ("opened out of order"). The answer is empty until every kept instance has also arrived, then a frame of Offer.
+Each entry is 32,552 bytes on BN254 and 48,808 on BLS12-381. The seeds and shares derive from her seed and the opening id, so that the same Opened can be built again: a hub refuses an Opened that differs from the one it took ("another opened set", 400). The hub checks, by Lichen's `opening::check`, that the opened instances are exactly those not kept, in order, that the shares lie on the dealing's polynomials, and that each opened instance rebuilds to its commitment for the statement of the Base and its journal. It does so at length: an answer may be 202. It refuses the message unless the choice is made and its Offer is not yet sent ("opened out of order"). The answer is empty until every kept instance has also arrived, then a frame of Offer.
 
 ### Instance
 
@@ -395,6 +397,8 @@ Sent by the holder for each kept instance, at `POST /v1/contracts/openings/{id}/
 | --- | --- | --- |
 | `i` | 4 | `u32`, the kept instance number. |
 | `bytes` | 4 + n | `blob` of the instance (Lichen's `Instance::to_bytes`). |
+
+An instance's bytes are 25,024,328 on BN254 and 65,644,392 on BLS12-381 (measured under the mock authority).
 
 The hub checks the instance is one it kept, parses, and that its commitment equals Commit's `commitments[i]`: else 400. It stores the instance before it answers. Before it reads the body it refuses (404 unknown, 400 given up, or 400 if the phase is not "chosen" or "offered", 503 if too many uploads of the opening or of all openings are going). The answer is empty until the last piece (Opened and every instance) is in, then a frame of Offer. Instances may be sent in any order, three at a time, and again.
 
@@ -410,7 +414,7 @@ Sent by the hub (kind 7). `F` is funded with the hub's coins and her deposit.
 | `prevout count` | 4 | `u32`, the number of `F`'s inputs. |
 | `prevouts` | 4 + n each | `blob` of each input's spent `TxOut`, in input order. |
 | `sigs` | below | The hub's signatures on the graph's transactions. |
-| `presigs` | 4 + 254 * 4 * 97 | `u32` count (254), then 254 x 4 adaptor presignatures. |
+| `presigs` | 4 + $`\ell`$ * 4 * 97 | `u32` count ($`\ell`$), then $`\ell`$ x 4 adaptor presignatures. |
 
 `sigs` is a `u32` count, then entries in strictly increasing order of name (bytewise): `blob` of the name in UTF-8 (Lichen's `sig_name`), `blob` of the signature. A reader MUST refuse names that are not strictly increasing. The presignature is 97 bytes: `r_final` (32, x-only), `r` (33, compressed SEC1), `s'` (32): Lichen's `AdaptorSig`, produced by the hub's adaptor keys in `Terms` on the graph's challenge sighash and her dealing's points (`reveal::check_presigs`).
 
@@ -538,7 +542,7 @@ A setup is the Groth16 proving key and verifying key of SP1's wrap circuit (the 
 
 ### How a setup is named
 
-A setup is named by its digest, 32 bytes: $`\mathrm{SHA256}(\mathit{vk} \mathbin{\Vert} \mathit{root})`$.
+A setup is named by its digest, 32 bytes: $`\mathrm{SHA256}(\mathit{vk} \mathbin{\Vert} \mathit{root})`$. The key is of the curve of the contract's graph, and MUST be refused for a graph of the other. A setup is its curve and its digest, and the curve is never read of its files, its length or its digest: it is that of the route it is handed to (BN254 at `/v1/contracts/setups/`, BLS12-381 at `/v1/contracts/setups-bls12-381/`) and of the contract's graph. A hub keeps the setups of the two curves apart. A hub that takes setups on BLS12-381 is one that opens contracts under holders' setups and says `own_setup_bls12_381` in `contracts.range`; the routes of BLS12-381 answer 404 on any other. No contract opens under a setup on BLS12-381 now: the reference hub refuses (400) an Open that names a setup on a graph of that curve, new or sent again. The field sizes below are BN254's.
 
 | Field | Size | Value |
 | --- | --- | --- |
@@ -565,6 +569,8 @@ A point is in gnark's compressed encoding: x big-endian (for a G2 point the coef
 
 A reader of a key MUST refuse it unless: its length is 492; its last 8 bytes are zero; it decodes as a gnark Groth16 key with six input points; every G1 point (`alpha` and the six inputs) is on the curve, in its subgroup and not the identity, and so is every G2 point (`beta2`, `gamma2`, `delta2`); `beta1` and `beta2` are the same `beta` and `delta1` and `delta2` the same `delta` (a pairing check of each); and re-encoding the decoded points gives exactly the bytes read. The last rule gives a key one encoding and so one digest. These checks make a well-formed key, not SP1's circuit's: whoever takes a key takes its setup on trust.
 
+On BLS12-381 a key is 732 bytes: the same fields in the same order, a G1 point 48 bytes and a G2 point 96 (the compressed encoding gnark writes for that curve), under the same checks, and `root` is `VK_ROOT_BYTES` of the `sp1-verifier` of succinctlabs/sp1#3086 at the commit this repository pins.
+
 ### Parts
 
 A transcript has two parts, named `phase1` and `phase2`: the contribution to each phase in gnark's multi-party setup format, as the holder's tool writes it. This specification does not define their bytes. A hub keeps a part only if its size is one of these:
@@ -573,6 +579,15 @@ A transcript has two parts, named `phase1` and `phase2`: the contribution to eac
 | --- | --- |
 | `phase1` | exactly 3,221,225,737 |
 | `phase2` | from 536,871,115 to 2,147,483,648 (2 GiB) |
+
+On BLS12-381:
+
+| Part | Size in bytes |
+| --- | --- |
+| `phase1` | exactly 4,831,838,585 |
+| `phase2` | from 805,306,651 to 3,221,225,472 (3 GiB) |
+
+Phase 1's exact size differs between the curves, so a part of that name made for the other curve is refused; the ranges of `phase2` overlap, so its size does not tell the curves apart. A transcript that passes the sizes and is not of the curve of the route it was sent to is checked, refused and uses up its payment. A wallet SHOULD check both parts and the key against the curve named before it pays.
 
 ### Status
 
@@ -600,6 +615,8 @@ Every route answers an error with its status and a plain-text reason as the body
 | `/v1/contracts/setups/{digest}` | GET | none | The status. |
 | `/v1/contracts/setups/{digest}/paid` | POST | A `Release` (JSON, `Content-Type: application/json`) of [05-payments.md](05-payments.md): the spend that pays for the setup. | The status. |
 | `/v1/contracts/setups/{digest}/{part}` | PUT | The part's bytes, with a `Content-Length` header. | The status. |
+
+A setup on BLS12-381 has the same three routes under `/v1/contracts/setups-bls12-381/`, with the same bodies, answers, checks, `own_setup_fee` and limits, which the two curves share: the places of a route's requests and of the uploads, the setups pending and the one check at a time. Where a check below says that the hub opens contracts under holders' setups (404), on these routes it is that the hub takes setups on BLS12-381. A spend pays one setup of either curve: at step 8 a spend that paid for a setup of one curve has paid another setup for the other's routes, of the same digest too.
 
 `GET` checks, in order: the digest is 64 hexadecimal digits (400); the hub opens contracts under holders' setups (404). It then answers the status, or 503 if it cannot read what it holds of the setup, or cannot read what it holds of its payment while the setup is `unpaid`, `absent`, `uploading` or `queued` by what else it holds, or holds its whole transcript on a payment used up (step 4 of `POST .../paid`): it does not answer `unpaid` or `queued` then. It takes no signature: any party may ask the status of any digest.
 
@@ -645,7 +662,7 @@ A transcript that verifies is an honest setup of the circuit whatever its holder
 
 ### Quote and Open
 
-A holder asks the quote of [08-opening.md](08-opening.md) with the query parameter `setup`, the setup's digest in 64 hexadecimal digits. A hub answers 400 if the digest is not valid, if the hub opens none under holders' setups, or if it does not hold the setup `ready`. The reason is free text that names the setup's status (the reference prints its Rust debug form). The quote it answers is made under the hub's terms for such a contract: its `opening_fee_quote` is the hub's fee at its current step plus `own_setup_fee`, and `own_setup_fee` is not multiplied by the step.
+A holder asks the quote of [08-opening.md](08-opening.md) with the query parameter `setup`, the setup's digest in 64 hexadecimal digits. The setup asked for is that of the curve of the graph the hub quotes. A hub answers 400 if the digest is not valid, if the hub opens none under holders' setups, or if it does not hold the setup `ready`. The reason is free text that names the setup's status (the reference prints its Rust debug form). The quote it answers is made under the hub's terms for such a contract: its `opening_fee_quote` is the hub's fee at its current step plus `own_setup_fee`, and `own_setup_fee` is not multiplied by the step.
 
 The holder names the setup in her Open as its last field: her verifying key, 492 bytes, present only for a setup of her own (an Open of SP1's public setup ends before it). An Open is refused if the key is not well formed, if its digest is the digest of SP1's own key (`SP1's public key, named as her own`), or if the Open is for a contract under the mock authority. The hub's Base then carries $`\mathtt{Recipe.setup} = \mathrm{SHA256}(\mathit{vk} \mathbin{\Vert} \mathit{root})`$ of her key ([07-contract.md](07-contract.md)).
 
@@ -799,9 +816,9 @@ Protocol: at most 128 instances, and a holder garbles only when $`0 < \mathit{ke
 | --- | --- |
 | Body of the Open request | 1 MiB |
 | Body of a step (Commit, Opened, Consent, Funded) | 16 MiB |
-| Body of an Instance upload | 64 MiB (an instance is about 25 MB on signet) |
+| Body of an Instance upload | 64 MiB (an instance is about 25 MB on BN254 and 66 MB on BLS12-381, whose upload leaves 1,464,453 bytes of it) |
 | Body of a request about a contract once open (fold, evidence, proof) | 256 KiB |
-| Time to read a request's body | 300 s (an Instance: 60 s without a byte, 30 min in all) |
+| Time to read a request's body | 300 s (an Instance: 60 s without a byte, 30 min in all, 45 min on BLS12-381) |
 | Time the hub waits for a step before answering 202 | 20 s |
 | Quotes answered at once | 2 |
 | Opens and steps read at once | 16 and 12, answered 2 at once |

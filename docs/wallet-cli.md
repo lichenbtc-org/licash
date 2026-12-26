@@ -683,7 +683,7 @@ of it but less than dust: a coin short of the price, or beyond what the hub's
 largest contract takes, opens none, and says so. Until the notes come the
 contract can't be closed early, and should the hub never issue them, forcing
 it closed claims them. It uploads about 250 MB to the hub, the garbled
-instances the hub keeps (25 MB each), and keeps none of them: it derives
+instances the hub keeps (25 MB each; 656 MB of 66 MB each on BLS12-381, experimental and under mock proofs alone), and keeps none of them: it derives
 them again when needed. The contracts are in the wallet file (a snapshot of
 it, such as `sqlite3 wallet.sqlite ".backup FILE"`, holds the wallet and its
 contracts as one); `contracts/` next to it holds what a forced close under way uses. `--blocks` sets the blocks to its close (by default half a year, within the hub's range), `--max-price` the most to pay besides your part (by default no more
@@ -731,6 +731,10 @@ no longer fits the contract (about all of your part spent on fees), the coin
 stays yours to open with or spend. Notes on Lightning pay for it once received
 at a hub (`receive`). A wallet file without paid openings is unchanged by
 them: their table is made with the first one.
+
+`contract open <hub> --setup <dir>` opens under a Groth16 setup of your own in place of SP1's public one, for the hub's fee for it (its info's `own_setup_fee`). `<dir>` is what `licash-setup make` wrote ([sp1.md](sp1.md#a-setup-of-her-own)). First `contract setup upload <hub> <dir>` pays that fee from your notes at the hub for one check of the setup and uploads it, and `contract setup status <hub> <dir>` says how far the check got. `upload` first checks the sizes of the parts in `<dir>` it is about to send (Phase 1's whenever it is there) and pays and sends nothing if one is of no setup on the curve asked for. `status` does not look at the parts, and a part deleted after its upload is no error. Both `setup` commands take `--suite bn254|bls12-381`, BN254 without it. `--suite bls12-381` is for a setup on BLS12-381 (`licash-setup-bls12-381 make`, [sp1.md](sp1.md#a-setup-of-ones-own-on-bls12-381)) at a hub that says it takes them (`own_setup_bls12_381` in its info); any other hub is paid nothing. No contract opens under such a setup yet, but in the experiment below: the fee, the same as on BN254, buys its check and test alone, and `contract open --setup` takes a BN254 setup only.
+
+`--contracts-experimental-bls12-381` (or `LICASH_WALLET_CONTRACTS_EXPERIMENTAL_BLS12_381=true`) is an experiment on regtest alone, not for production: with it the wallet takes the genuine programs in place of the mock ones, and `contract open <hub> --setup <dir>` opens a contract on BLS12-381 under your own setup of that curve, at a hub started with the same option ([hub.md](hub.md#her-own-setup-on-bls12-381)). It opens no other contract meanwhile, none without `--setup` and none paid for with notes (`--with-notes`), and a wallet of another network refuses to run with it. Use a wallet of its own: a contract opened under the mock programs is not carried on with it, nor one of the experiment without it. Such a contract of the other mode is left as it is: the wallet says so once a run, with its id and the mode it needs, and keeps its backup record; a restore refuses it, naming that mode, and a wallet of that mode takes it. While the wallet runs in the wrong mode, Bitcoin's deadlines keep running but nothing is done for that contract: no forced close, no step of its recovery or of a dispute in progress (her request, her challenge of a false assertion, her timeout), and no lock only it could claim is taken. A window that passes meanwhile is missed, which can lose what the contract holds: run a wallet of its mode before then.
 
 A contract of graph 18 or later has no reserve of yours, so its default pays
 the hub alone and names no deposit. A wallet no longer follows a hub's

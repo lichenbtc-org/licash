@@ -799,8 +799,8 @@ pub async fn force_close(
     let forcing = recovery::recoveries(path)?.iter().all(|r| r.id != id);
     if forcing {
         let tip = chain.height().await.map_err(|e| anyhow::anyhow!(e))?;
-        let bound = recovery::challenge_bound_of(wallet, path, &id, tip);
-        if let Some(need) = recovery::challenge_shortfall(wallet, path, rate, bound)? {
+        let (suite, bound) = recovery::challenge_bound_of(wallet, path, &id, tip);
+        if let Some(need) = recovery::challenge_shortfall(wallet, path, suite, rate, bound)? {
             eprintln!(
                 "warning: no coin of {} sat on Bitcoin besides the others to set aside for a \
                  challenge's fee: should the hub prove falsely, a challenge pays what the \
@@ -1203,6 +1203,7 @@ mod tests {
             ppm_year_funded: 5_000,
             year_blocks: licash_api::YEAR_BLOCKS,
             own_setup_fee: None,
+            own_setup_bls12_381: false,
         }
     }
 

@@ -3,7 +3,8 @@
 //! proves a kept input in Groth16, as a contract's proof is, then
 //! compressed: the seconds a unit of [`UNIT`] cycles takes, and those of the wrap
 //! every proof ends with. About two minutes on a GPU, the better part of an
-//! hour on a CPU.
+//! hour on a CPU. On BLS12-381, under a stand-in setup
+//! ([`probe::bench_setup`]): the speed is the circuit's, whoever's the keys.
 
 use std::fs::read;
 use std::path::Path;
@@ -13,6 +14,7 @@ use anyhow::{Context, Result};
 use serde_json::json;
 
 use crate::probe;
+use crate::suite::Suite;
 use crate::zkvm::{self, keep, Run};
 use sp1_sdk::ProvingKey;
 
@@ -31,8 +33,8 @@ pub(crate) fn input() -> Result<Vec<u8>> {
     read(&path).with_context(|| format!("no input to measure with at {}", path.display()))
 }
 
-/// The measure: written to `out`.
-pub async fn bench(out: &Path, program: Option<&str>) -> Result<()> {
+/// The measure: written to `out`, saying in `suite` the curve `named`.
+pub async fn bench(out: &Path, program: Option<&str>, named: Option<Suite>) -> Result<()> {
     let bytes = input()?;
     let elf = probe::program(program)?;
     let expected = crate::hp::expected(&bytes)?;
@@ -55,11 +57,16 @@ pub async fn bench(out: &Path, program: Option<&str>) -> Result<()> {
     let compressed = t.elapsed().as_secs_f64();
     println!("bench: compressed, {compressed:.1} s");
     zkvm::seal(
-        &proof,
+        Suite::PROVER,
+        &proof.bytes(),
+        proof.public_values.as_slice(),
         &zkvm::statement_id(pk.verifying_key()),
         &zkvm::groth16_key()?,
     )?;
-    let report = report(device, cycles, compressed, groth16);
+    let mut report = report(device, cycles, compressed, groth16);
+    if let Some(suite) = named {
+        report["suite"] = suite.name().into();
+    }
     println!("bench: {report}");
     keep(out, &serde_json::to_vec(&report)?)?;
     Ok(())

@@ -9,7 +9,7 @@ use licash::recovery::{
     SIGNED_INPUTS_FROM, SLIM_FROM, TX_LOCK_FROM,
 };
 use licash::spend::ChainProfile;
-use licash_contract::opening::{Bounds, Ceilings, Floors, Quote};
+use licash_contract::opening::{Bounds, Ceilings, Floors, Quote, Trust};
 
 /// The headers a contract's budget reaches past its close, beyond the blocks
 /// its collateral is locked for. Her request is spent by the hub's
@@ -306,7 +306,7 @@ pub struct Range {
 /// quote, and its bounds; the terms holders choose among.
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
-    profile: ChainProfile,
+    pub(super) profile: ChainProfile,
     /// Its windows, depths and reserve on that network.
     on: Network,
     /// The terms holders choose among.
@@ -322,6 +322,8 @@ pub struct Timing {
     /// Whether it quotes the graph before the slim one where the program
     /// reads that too ([`Timing::with_before_slim`]).
     before_slim: bool,
+    /// Whether it quotes the graph on BLS12-381 ([`Timing::with_bls12_381`]).
+    bls12_381: bool,
     signature_quotes: bool,
     /// Whether it quotes graph 23 where the program reads it
     /// ([`Timing::with_partial_quotes`]).
@@ -409,6 +411,7 @@ impl Timing {
             work_depth: Floors::of(profile).work_depth,
             opening_fee: OPENING_FEE,
             before_slim: false,
+            bls12_381: false,
             signature_quotes: true,
             partial_quotes: true,
             signed_input_quotes: true,
@@ -447,6 +450,31 @@ impl Timing {
             signed_input_quotes,
             ..self
         }
+    }
+
+    /// These terms, quoting the graph on BLS12-381 or not as
+    /// `bls12_381_quotes` says, whatever the hub quotes new openings (one
+    /// begun finishes on its own graph), still under the mock program alone.
+    pub(super) fn with_bls12_381_quotes(self, bls12_381_quotes: bool) -> Self {
+        Self {
+            bls12_381: bls12_381_quotes,
+            ..self
+        }
+    }
+
+    /// These terms, quoting the graph on BLS12-381
+    /// ([`licash_contract::BLS12_381_GRAPH`]) in place of the newest, under
+    /// the mock program alone: an error under a genuine one, which reads no
+    /// such contract.
+    pub fn with_bls12_381(self) -> Result<Self> {
+        ensure!(
+            crate::trust(self.profile)?.mock,
+            "the graph on BLS12-381 is quoted under the mock program alone"
+        );
+        Ok(Self {
+            bls12_381: true,
+            ..self
+        })
     }
 
     /// These terms, quoting the graph before the slim one
@@ -701,6 +729,8 @@ impl Timing {
             ppm_year_funded: r.ppm_year_funded.saturating_mul(self.surcharge()),
             year_blocks: self.profile.blocks_a_year(),
             own_setup_fee: self.own_setup_fee.filter(|_| !self.own),
+            // The hub says it of the setups it takes.
+            own_setup_bls12_381: false,
         }
     }
 
@@ -817,7 +847,16 @@ impl Timing {
     /// reads it: [`Timing::with_before_slim`] is heeded under a mock program
     /// alone, where no fixture binds it, and ignored under a genuine one.
     pub(super) fn graph_id(&self) -> u32 {
-        match crate::trust(self.profile) {
+        self.graph_id_under(crate::trust(self.profile))
+    }
+
+    /// [`Timing::graph_id`] under `trust`: in the experiment on BLS12-381
+    /// ([`crate::experiment_bls12_381`]), the graph on that curve.
+    fn graph_id_under(&self, trust: Result<Trust>) -> u32 {
+        match trust {
+            Ok(t) if crate::experimental(self.profile, &t) || t.mock && self.bls12_381 => {
+                licash_contract::BLS12_381_GRAPH
+            }
             Ok(t)
                 if t.point_locks
                     && t.tx_locks
@@ -967,6 +1006,45 @@ mod tests {
     use licash_contract::opening::Hub;
     use licash_contract::wire::Writer;
     use sha2::{Digest, Sha256};
+
+    /// The graph on BLS12-381 is quoted when asked for, under the mock
+    /// program alone, and by default never.
+    #[test]
+    fn the_bls12_381_graph_is_quoted_when_asked_for_under_mock_proofs_alone() {
+        let timing = Timing::of(ChainProfile::Core30DefaultRegtest, RANGE).unwrap();
+        assert_eq!(timing.graph_id(), SIGNED_INPUTS_FROM);
+        let asked = timing.with_bls12_381().unwrap();
+        assert_eq!(asked.graph_id(), licash_contract::BLS12_381_GRAPH);
+        assert_eq!(
+            asked.with_before_slim().graph_id(),
+            licash_contract::BLS12_381_GRAPH
+        );
+        for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
+            let timing = Timing::of(profile, RANGE).unwrap();
+            let e = timing.with_bls12_381().unwrap_err();
+            assert!(e.to_string().contains("mock program alone"), "{e}");
+        }
+    }
+
+    #[test]
+    fn the_experiment_quotes_the_bls12_381_graph_on_regtest_alone() {
+        for profile in ChainProfile::ALL {
+            let Ok(timing) = Timing::of(profile, RANGE) else {
+                continue;
+            };
+            let under = |experiment| timing.graph_id_under(crate::trust_in(profile, experiment));
+            let unchanged = match crate::trust(profile) {
+                Ok(_) => SIGNED_INPUTS_FROM,
+                Err(_) => PI1_ALONE_FROM,
+            };
+            let experiment = match profile {
+                ChainProfile::Core30DefaultRegtest => licash_contract::BLS12_381_GRAPH,
+                _ => unchanged,
+            };
+            assert_eq!(under(true), experiment, "{profile}");
+            assert_eq!(under(false), unchanged, "{profile}");
+        }
+    }
 
     #[test]
     fn the_quoted_limits_read_every_spend_the_hub_retires_notes_for() {

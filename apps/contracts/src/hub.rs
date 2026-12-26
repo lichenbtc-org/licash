@@ -32,6 +32,7 @@ pub use standby::{ACTED as STANDBY_ACTED, RESTORED as STANDBY_RESTORED};
 pub use witness::{superseded, Leadership, Witnesses, INSTANCE_FILE, SUPERSEDED_FILE};
 
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -43,7 +44,7 @@ use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::Router;
+use axum::{Extension, Router};
 pub use dispute::{Claims, Evidencer, Found, LockCheckpoints, Played};
 pub use fold::FoldLedger;
 pub use funded::{Declined, FundedIssue, Issuer, FUNDED_DEPTH};
@@ -68,9 +69,9 @@ use licash::spend::ChainProfile;
 use licash_chain_client::Source;
 pub use licash_contract::opening::HubPhase;
 use licash_contract::opening::{Context, Hub, Trust};
+use lichen_babe::Suite;
 
 use crate::{
-    setup::{SETUP, SETUP_PAID, SETUP_PART},
     Frame, Offer, EVIDENCE, FOLD, FOLD_CLAIM, FOLD_SIGN, FUNDED, INSTANCE, MAX_BODY, OPEN, PROOF,
     QUOTE, STEP,
 };
@@ -229,6 +230,10 @@ pub struct Openings {
     /// What the operator is told of the hub's header chain, once there is a
     /// way to tell them, and again only when it changes.
     chain_told: Mutex<Option<String>>,
+    /// On regtest, the live contracts of the other mode it leaves, found at
+    /// startup ([`refuse_other_mode`]): told the operator once there is a
+    /// way to.
+    modes_told: Option<String>,
     /// The live contracts under a holder's own setup not ready here, found
     /// at startup ([`Openings::check_own_setups`]): told the operator once
     /// there is a way to.
@@ -367,6 +372,14 @@ fn no_setups() -> Refused {
     }
 }
 
+/// A hub that takes no setup on BLS12-381: 404, as [`no_setups`].
+fn no_setups_on_bls12_381() -> Refused {
+    Refused {
+        status: StatusCode::NOT_FOUND,
+        reason: "this hub opens no contract under a setup of hers on BLS12-381".into(),
+    }
+}
+
 /// What a message is answered with.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -441,8 +454,7 @@ pub fn openings(data: &Path) -> Result<Vec<Summary>> {
             abandoned: row.abandoned,
             created_at: row.created_at.max(0) as u64,
             updated_at: row.updated_at.max(0) as u64,
-            terms: [store::FORMAT, store::OWN_KEY]
-                .contains(&row.format)
+            terms: (store::READ.contains(&row.format) && store::agrees(row.format, &row.state))
                 .then(|| peek(&row.state))
                 .flatten(),
         })
@@ -499,6 +511,10 @@ impl Openings {
         }
         let store = Store::open(data)?;
         refuse_unreadable(&store, data)?;
+        let modes_told = refuse_other_mode(&store, data, profile, &trust)?;
+        if let Some(message) = &modes_told {
+            tracing::error!("{message}");
+        }
         // The chain program's headers are the hub's, kept from the first
         // contract's checkpoint.
         let mut chain_told = None;
@@ -539,6 +555,7 @@ impl Openings {
             }),
             chain,
             chain_told: Mutex::new(chain_told),
+            modes_told,
             setups_told: Mutex::default(),
             renting: std::sync::OnceLock::new(),
             rent_told: Mutex::default(),
@@ -715,8 +732,9 @@ impl Openings {
     /// sat more than its fee ([`Timing::with_own_setup_fee`]): it takes
     /// their uploads ([`crate::setup`]), checks them and tests them with
     /// its prover, in `setups/` of its data, which a standby is to have
-    /// too. Refused under the mock authority, which proves nothing. Set
-    /// once.
+    /// too, and those on BLS12-381 in `setups-bls12-381/` if the
+    /// environment configures them (docs/hub.md). Refused under the mock
+    /// authority, which proves nothing. Set once.
     pub fn open_own_setups(&self, fee: u64) -> Result<()> {
         let Some(prover) = &self.prover else {
             bail!("a hub under the mock authority opens no contract under a setup of hers");
@@ -753,19 +771,24 @@ impl Openings {
         };
         let mut told = Vec::new();
         for (id, state) in live {
-            let message = match Hub::peek(&state) {
-                Ok(peek) => {
-                    let digest = peek.base.parts().recipe.setup;
-                    if setups.ready(&digest).is_some() {
+            let own = Hub::peek(&state).and_then(|peek| {
+                let parts = peek.base.parts();
+                let suite = licash_contract::suite(parts.graph.id)?;
+                Ok((suite, parts.recipe.setup))
+            });
+            let message = match own {
+                Ok((suite, digest)) => {
+                    if setups.ready(suite, &digest).is_some() {
                         continue;
                     }
                     format!(
                         "contract {} is live under its holder's own setup {}, not ready here \
-                         ({}): none of its claims is answered until it is (setups/ of the \
+                         ({}): none of its claims is answered until it is ({}/ of the \
                          hub it was opened at)",
                         crate::hex_id(&id),
                         hex::encode(digest),
-                        setups.said(&digest)
+                        setups.said(suite, &digest),
+                        setups::dir_name(suite)
                     )
                 }
                 Err(e) => format!(
@@ -783,15 +806,16 @@ impl Openings {
         Ok(())
     }
 
-    /// The key of her setup `digest`, if the hub holds it ready.
-    fn own_key(&self, digest: &[u8; 32]) -> Option<lichen_babe::sp1::Key> {
-        self.setups.get()?.ready(digest)
+    /// The key of her setup `digest` on `suite`, if the hub holds it
+    /// ready.
+    fn own_key(&self, suite: Suite, digest: &[u8; 32]) -> Option<lichen_babe::sp1::Key> {
+        self.setups.get()?.ready(suite, digest)
     }
 
-    /// Its terms now, of a contract under her own setup `setup` (its
-    /// digest) if named: refused unless the hub holds it ready.
-    fn terms_for(&self, setup: Option<[u8; 32]>) -> Result<Timing, Refused> {
-        let Some(digest) = setup else {
+    /// Its terms now, of a contract under her own setup `setup` (its curve
+    /// and digest) if named: refused unless the hub holds it ready.
+    fn terms_for(&self, setup: Option<setups::Id>) -> Result<Timing, Refused> {
+        let Some((suite, digest)) = setup else {
             return Ok(self.timing());
         };
         let (Some(setups), Some(terms)) = (self.setups.get(), self.timing().own_setup()) else {
@@ -799,47 +823,61 @@ impl Openings {
                 "this hub opens no contract under a setup of hers",
             ));
         };
-        match setups.ready(&digest) {
+        match setups.ready(suite, &digest) {
             Some(_) => Ok(terms),
             None => Err(Refused::bad(format!(
                 "her setup {} is not ready here: {}",
                 hex::encode(digest),
-                setups.said(&digest)
+                setups.said(suite, &digest)
             ))),
         }
     }
 
-    /// The [`crate::setup::Status`] of her setup `digest` here.
-    pub fn setup_status(&self, digest: &[u8; 32]) -> Result<crate::setup::Status, Refused> {
-        let setups = self.setups.get().ok_or_else(no_setups)?;
-        setups.status(digest)
+    /// The setups on `suite`, if the hub takes them.
+    fn setups_of(&self, suite: Suite) -> Result<&Arc<setups::Setups>, Refused> {
+        let setups = self.setups.get().filter(|s| s.takes(suite));
+        setups.ok_or_else(|| match suite {
+            Suite::Bn254 => no_setups(),
+            Suite::Bls12_381 => no_setups_on_bls12_381(),
+        })
     }
 
-    /// Take the spend `release` as the payment for her setup `digest`: the
-    /// hub's fee for her own setup at least, beside the fee of the spend
-    /// (`pay_setups_with`'s ledger), which the hub then releases. Refused
-    /// without releasing it if it pays less. One spend pays one setup, for
-    /// one check (`setups::Setups::pay`): a spend that paid for another, or
-    /// for a check that was had, is [`NotPaid::Used`]. A setup paid for
-    /// already is told so, nothing released: so is the second of two
-    /// spends posted at once for one setup, which waits for the first to
-    /// be recorded (`setups::Setups::pay_once`), on a thread of its own
+    /// The [`crate::setup::Status`] of her setup `digest` on `suite` here.
+    pub fn setup_status(
+        &self,
+        suite: Suite,
+        digest: &[u8; 32],
+    ) -> Result<crate::setup::Status, Refused> {
+        self.setups_of(suite)?.status(suite, digest)
+    }
+
+    /// Take the spend `release` as the payment for her setup `digest` on
+    /// `suite`: the hub's fee for her own setup at least, beside the fee of
+    /// the spend (`pay_setups_with`'s ledger), which the hub then releases.
+    /// Refused without releasing it if it pays less. One spend pays one
+    /// setup, for one check (`setups::Setups::pay`): a spend that paid for
+    /// another, or for a check that was had, is [`NotPaid::Used`]. A setup
+    /// paid for already is told so, nothing released: so is the second of
+    /// two spends posted at once for one setup, which waits for the first
+    /// to be recorded (`setups::Setups::pay_once`), on a thread of its own
     /// that ends its payment whether or not its request does. Its status
     /// after.
     pub async fn pay_setup(
         &self,
+        suite: Suite,
         digest: [u8; 32],
         release: licash_api::Release,
     ) -> Result<crate::setup::Status, NotPaid> {
-        let setups = self.setups.get().ok_or_else(no_setups)?.clone();
+        let setups = self.setups_of(suite)?.clone();
         let fee = self.timing().own_setup_fee().ok_or_else(no_setups)?;
         let payer = self.setup_payer.get().cloned();
         let payer = payer.ok_or_else(|| Refused::unavailable("the hub takes no payment"))?;
         let paying = setups.clone();
-        let paid =
-            tokio::task::spawn_blocking(move || paying.pay_once(&digest, || payer(&release, fee)));
+        let paid = tokio::task::spawn_blocking(move || {
+            paying.pay_once(suite, &digest, || payer(&release, fee))
+        });
         paid.await.map_err(Refused::unavailable)??;
-        Ok(setups.status(&digest)?)
+        Ok(setups.status(suite, &digest)?)
     }
 
     /// Release the spends that pay for her setups through `f` from now on:
@@ -851,20 +889,21 @@ impl Openings {
         let _ = self.setup_payer.set(f);
     }
 
-    /// Keep `body`, part `part` of her setup `digest`, its `length` bytes
-    /// said (`Setups::admit`): its status after.
+    /// Keep `body`, part `part` of her setup `digest` on `suite`, its
+    /// `length` bytes said (`Setups::admit`): its status after.
     pub async fn keep_setup(
         &self,
+        suite: Suite,
         digest: [u8; 32],
         part: crate::setup::Part,
         length: Option<u64>,
         body: axum::body::Body,
     ) -> Result<crate::setup::Status, Refused> {
-        let setups = self.setups.get().ok_or_else(no_setups)?;
+        let setups = self.setups_of(suite)?;
         // Its room promised until it is kept or refused.
-        let _promised = setups.admit(&digest, part, length)?;
+        let _promised = setups.admit(suite, &digest, part, length)?;
         let length = length.unwrap_or(0);
-        setups.keep(digest, part, length, body).await
+        setups.keep(suite, digest, part, length, body).await
     }
 
     /// Ask `depth` blocks of work on top of a request's response in the
@@ -899,6 +938,15 @@ impl Openings {
     pub fn quote_before_slim(&self) {
         let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
         *timing = timing.with_before_slim();
+    }
+
+    /// Quote the graph on BLS12-381 from now on
+    /// ([`Timing::with_bls12_381`]): under the mock program alone, those
+    /// open already keep theirs.
+    pub fn quote_bls12_381(&self) -> Result<()> {
+        let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
+        *timing = timing.with_bls12_381()?;
+        Ok(())
     }
 
     /// Quote the slim graph again from now on ([`Timing::with_slim`]).
@@ -1065,6 +1113,15 @@ impl Openings {
         funded: u32,
         setup: Option<[u8; 32]>,
     ) -> Result<Offer, Refused> {
+        // Her setup's curve is that of the graph quoted.
+        let setup = match setup {
+            Some(digest) => {
+                let graph = self.timing().graph_id();
+                let suite = licash_contract::suite(graph).map_err(Refused::unavailable)?;
+                Some((suite, digest))
+            }
+            None => None,
+        };
         let terms = self.terms_for(setup)?;
         terms.allows(cap, blocks).map_err(Refused::bad)?;
         if funded > cap {
@@ -1108,7 +1165,9 @@ impl Openings {
         });
         let full = step.is_none() || lends.is_none() || run::admits(&self.store()).is_err();
         let timing = self.timing().at_step(step.unwrap_or(terms::MAX_STEP));
-        let range = timing.range();
+        let mut range = timing.range();
+        range.own_setup_bls12_381 = range.own_setup_fee.is_some()
+            && (self.setups.get()).is_some_and(|s| s.takes(Suite::Bls12_381));
         licash_api::Contracts {
             mock: self.trust.mock,
             range,
@@ -1313,6 +1372,9 @@ impl Openings {
             .clone()
         {
             f(&message);
+        }
+        if let Some(message) = &self.modes_told {
+            f(message);
         }
         for message in self
             .setups_told
@@ -1600,6 +1662,38 @@ pub fn router(openings: Arc<Openings>) -> Router {
     let router = Router::new();
     #[cfg(feature = "forced-disputes")]
     let router = router.route(crate::DISPUTE, post(ask_dispute).layer(small(2)));
+    // A setup's routes, of each curve, share their places.
+    let (statuses, payments) = (small(4), small(2));
+    let parts = budget(8, SETUP_TIME);
+    let router = [Suite::Bn254, Suite::Bls12_381]
+        .into_iter()
+        .fold(router, |router, suite| {
+            let routes = crate::setup::routes(suite);
+            let curve = Extension(suite);
+            router
+                .route(
+                    routes.status,
+                    get(setup_status)
+                        .layer::<_, Infallible>(statuses.clone())
+                        .layer(curve),
+                )
+                // Gigabytes each, streamed to disk: as many at once as the
+                // setups take (two, each of two parts), the rest refused
+                // before a byte of their body is read, some at once.
+                // A release: the ledger's fsync, and a signature or two.
+                .route(
+                    routes.paid,
+                    post(setup_paid)
+                        .layer::<_, Infallible>(payments.clone())
+                        .layer(curve),
+                )
+                .route(
+                    routes.part,
+                    put(setup_part)
+                        .layer::<_, Infallible>(parts.clone())
+                        .layer(curve),
+                )
+        });
     router
         .route(QUOTE, get(quote).layer(budget(2, REQUEST_TIME)))
         .route(
@@ -1631,15 +1725,18 @@ pub fn router(openings: Arc<Openings>) -> Router {
         .route(PROOF, post(show_proof).layer(small(2)))
         // Its body unread.
         .route(FUNDED, post(funded).layer(budget(2, REQUEST_TIME)))
-        .route(SETUP, get(setup_status).layer(small(4)))
-        // Gigabytes each, streamed to disk: as many at once as the setups
-        // take (two, each of two parts), the rest refused before a byte of
-        // their body is read, some at once.
-        // A release: the ledger's fsync, and a signature or two.
-        .route(SETUP_PAID, post(setup_paid).layer(small(2)))
-        .route(SETUP_PART, put(setup_part).layer(budget(8, SETUP_TIME)))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(openings)
+}
+
+/// The time an upload of an instance on `suite` has, `time` being the one of
+/// an instance on BN254: half as much again on BLS12-381, past the 35
+/// minutes its holder allows its 66 MB, and short of [`IDLE`].
+fn instance_time(time: Duration, suite: Suite) -> Duration {
+    match suite {
+        Suite::Bn254 => time,
+        Suite::Bls12_381 => time * 3 / 2,
+    }
 }
 
 /// The places of the instance upload route ([`admit_instance`]).
@@ -1725,16 +1822,17 @@ async fn admit_instance(
         Ok(id) => id,
         Err(e) => return Refused::bad(e).into_response(),
     };
-    if let Err(refused) = uploads.openings.awaits_instances(&id) {
-        return refused.into_response();
-    }
+    let suite = match uploads.openings.awaits_instances(&id) {
+        Ok(suite) => suite,
+        Err(refused) => return refused.into_response(),
+    };
     let Some(_place) = uploads.take_of(id) else {
         return busy("too many uploads of this opening: retry later");
     };
     let Ok(permit) = uploads.limit.clone().try_acquire_owned() else {
         return busy("too many contract requests: retry later");
     };
-    let until = tokio::time::Instant::now() + uploads.time;
+    let until = tokio::time::Instant::now() + instance_time(uploads.time, suite);
     let request = idle_within(request, uploads.idle);
     let response = match tokio::time::timeout_at(until, next.run(request)).await {
         Ok(response) => response,
@@ -1967,27 +2065,32 @@ async fn quote(
 
 async fn setup_status(
     State(openings): State<Arc<Openings>>,
+    Extension(suite): Extension<Suite>,
     UrlPath(digest): UrlPath<String>,
 ) -> Result<axum::Json<crate::setup::Status>, Refused> {
     let digest = crate::parse_id(&digest).map_err(Refused::bad)?;
-    Ok(axum::Json(openings.setup_status(&digest)?))
+    Ok(axum::Json(openings.setup_status(suite, &digest)?))
 }
 
 /// The spend that pays for her setup: released, and the setup taken once
 /// it pays the hub enough.
 async fn setup_paid(
     State(openings): State<Arc<Openings>>,
+    Extension(suite): Extension<Suite>,
     UrlPath(digest): UrlPath<String>,
     axum::Json(release): axum::Json<licash_api::Release>,
 ) -> Result<axum::Json<crate::setup::Status>, NotPaid> {
     let digest = crate::parse_id(&digest).map_err(Refused::bad)?;
-    Ok(axum::Json(openings.pay_setup(digest, release).await?))
+    Ok(axum::Json(
+        openings.pay_setup(suite, digest, release).await?,
+    ))
 }
 
 /// A part of her setup's transcript, once it is paid for: read only once
 /// the part's length is taken.
 async fn setup_part(
     State(openings): State<Arc<Openings>>,
+    Extension(suite): Extension<Suite>,
     UrlPath((digest, part)): UrlPath<(String, String)>,
     request: Request,
 ) -> Result<axum::Json<crate::setup::Status>, Refused> {
@@ -1997,7 +2100,9 @@ async fn setup_part(
     let (parts, body) = request.into_parts();
     let length = (parts.headers.get(axum::http::header::CONTENT_LENGTH))
         .and_then(|v| v.to_str().ok()?.parse().ok());
-    let status = openings.keep_setup(digest, part, length, body).await?;
+    let status = openings
+        .keep_setup(suite, digest, part, length, body)
+        .await?;
     Ok(axum::Json(status))
 }
 
@@ -2114,6 +2219,52 @@ async fn sign_fold(
     Ok(bitcoin::consensus::serialize(&fold))
 }
 
+/// On regtest, refuse to run under `trust` on `data` while `store` holds
+/// live signed contracts of the other mode ([`crate::experiment_bls12_381`])
+/// and none of its own: the hub would play none, every claim of them paid
+/// all it asks. Holding both, as only an earlier build of the experiment
+/// could leave it, it plays its own: what to tell the operator of the
+/// others.
+fn refuse_other_mode(
+    store: &Store,
+    data: &Path,
+    profile: ChainProfile,
+    trust: &Trust,
+) -> Result<Option<String>> {
+    if profile != ChainProfile::Core30DefaultRegtest {
+        return Ok(None);
+    }
+    let (others, own): (Vec<_>, Vec<_>) =
+        (store.signed_modes()?.into_iter()).partition(|(_, mock)| *mock != trust.mock);
+    let Some((_, mock)) = others.first() else {
+        return Ok(None);
+    };
+    let ids: Vec<_> = others.iter().map(|(id, _)| crate::hex_id(id)).collect();
+    let (theirs, started) = match mock {
+        true => ("mock proofs", "without --contracts-experimental-bls12-381"),
+        false => (
+            "the experiment on BLS12-381",
+            "with --contracts-experimental-bls12-381",
+        ),
+    };
+    let what = format!(
+        "{} signed contracts live in {} are of {theirs} ({}), which this hub, started as it \
+         is, does not play",
+        ids.len(),
+        data.display(),
+        ids.join(", ")
+    );
+    ensure!(
+        !own.is_empty(),
+        "{what}: start it {started} until they end, or start this one from a new data \
+         directory, giving them up"
+    );
+    Ok(Some(format!(
+        "{what}, every claim of them paid all it asks: a hub started {started} on this data \
+         plays them"
+    )))
+}
+
 /// Refuse to run on `data` while `store` holds a live contract this build
 /// can't play, whose every claim would be paid all it asks: the operator
 /// runs the release that stored it until it ends, or gives it up by
@@ -2124,8 +2275,12 @@ fn refuse_unreadable(store: &Store, data: &Path) -> Result<()> {
         return Ok(());
     };
     let ids: Vec<_> = unreadable.iter().map(|(id, _)| crate::hex_id(id)).collect();
-    let (by, run) = match *format > store::OWN_KEY {
+    let (by, run) = match *format > store::BLS12_381_OWN_KEY {
         true => ("a later release", "run that release"),
+        false if store::READ.contains(format) => (
+            "no release, their states of another curve's than their rows'",
+            "restore them from a backup",
+        ),
         false => (
             "an earlier release (up to 4, proven with RISC Zero)",
             "run the release before until they end",
@@ -2144,7 +2299,18 @@ fn refuse_unreadable(store: &Store, data: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::setup::{SETUP, SETUP_PAID, SETUP_PART};
     use tower::ServiceExt;
+
+    #[test]
+    fn an_instance_on_bls12_381_has_half_as_long_again_to_upload() {
+        assert_eq!(instance_time(INSTANCE_TIME, Suite::Bn254), INSTANCE_TIME);
+        let bls = instance_time(INSTANCE_TIME, Suite::Bls12_381);
+        // Past what its holder's transport allows 65,644,392 bytes, and
+        // short of when an opening is given up.
+        assert!(bls > Duration::from_secs(120 + 65_644_392 / (32 << 10)));
+        assert!(bls < IDLE);
+    }
 
     #[tokio::test]
     async fn admission_precedes_body_buffering_and_lasts_through_response_delivery() {
@@ -2622,6 +2788,141 @@ mod tests {
         }
     }
 
+    /// A node whose chain is one block long, for what asks only its tip.
+    async fn a_node() -> Source {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let tip = serde_json::json!({
+            "result": {"blocks": 1, "bestblockhash": hex::encode([0; 32])},
+            "error": null,
+            "id": 0,
+        });
+        let app = axum::Router::new().fallback(move || async move { axum::Json(tip) });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        format!("http://{at}").parse().unwrap()
+    }
+
+    /// Every file under `dir` with its bytes, but SQLite's shared memory
+    /// index, which a reader writes.
+    pub(super) fn files(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut all = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                all.extend(files(&path));
+            } else if !path.to_string_lossy().ends_with("-shm") {
+                all.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+        all
+    }
+
+    /// An assertion's proof and response pinned, and an instance kept, for
+    /// an opening the store does not hold: whatever would use them stops
+    /// with an error, and nothing on disk changes.
+    #[tokio::test]
+    async fn a_pin_or_kept_instance_of_no_opening_is_an_error_and_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut openings = test_openings(dir.path());
+        openings.source = a_node().await;
+        let id = [7; 32];
+        let request = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: Vec::new(),
+            output: Vec::new(),
+        };
+        let proof = lichen_babe::statement::mock_prove(lichen_babe::Suite::Bn254, b"its statement");
+        let proof = lichen_babe::statement::proof_to_bytes(&proof);
+        {
+            let pins = responses::Responses::open(dir.path()).unwrap();
+            pins.pin(&id, &request, b"evidence").unwrap();
+            pins.pin(&dispute::tagged(&id, b"assert"), &request, &proof)
+                .unwrap();
+        }
+        openings.store().keep(&id, 1, b"instance").unwrap();
+        assert!(!openings.never_signed().unwrap());
+        assert!(openings.store().signed_ids().unwrap().is_empty());
+        let before = files(dir.path());
+        for refused in [
+            openings.show_proof(&id, &[0; 64]).await.map(drop),
+            openings.show_evidence(&id, &[0; 64]).await.map(drop),
+        ] {
+            let e = refused.unwrap_err();
+            assert!(e.reason.contains("no such contract"), "{}", e.reason);
+        }
+        let e = openings.play(&id).await.map(drop).unwrap_err();
+        assert!(e.to_string().contains("no signed opening"), "{e:#}");
+        assert_eq!(files(dir.path()), before);
+    }
+
+    /// A row of a graph of no curve, as one a later release wrote under a
+    /// format this one reads would be, is read as an error by each reader
+    /// of its state, and stays as it was.
+    #[tokio::test]
+    async fn a_row_of_a_graph_of_no_curve_is_an_error_to_each_reader() {
+        for later in [25, 27] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut openings = test_openings(dir.path());
+            openings.source = a_node().await;
+            let id = [8; 32];
+            let state = licash_contract::opening::testing::hub_of_graph(funded(), later);
+            {
+                let store = openings.store();
+                assert!(store
+                    .insert(&id, 0, true, false, &deposit(0), &[0; 32], &state)
+                    .unwrap());
+                store.save(&id, 0, true, &[0; 32], &state).unwrap();
+            }
+            let before = files(dir.path());
+            let e = openings.play(&id).await.map(drop).unwrap_err();
+            assert!(format!("{e:#}").contains("of a later release"), "{e:#}");
+            let e = openings.show_proof(&id, &[0; 64]).await.unwrap_err();
+            assert!(e.reason.contains("of a later release"), "{}", e.reason);
+            let e = openings.lendable(&[0; 32]).unwrap_err();
+            assert!(format!("{e:#}").contains("of a later release"), "{e:#}");
+            let listed = super::openings(dir.path()).unwrap();
+            assert!(listed.len() == 1 && listed[0].terms.is_none());
+            assert_eq!(files(dir.path()), before);
+        }
+    }
+
+    /// A pinned proof that does not decode on the contract's curve is an
+    /// error, and stays pinned; none pinned, or empty evidence, is none.
+    #[test]
+    fn a_pinned_proof_that_does_not_decode_is_an_error() {
+        use lichen_babe::Suite;
+        let dir = tempfile::tempdir().unwrap();
+        let openings = test_openings(dir.path());
+        let pins = responses::Responses::open(dir.path()).unwrap();
+        let request = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: Vec::new(),
+            output: Vec::new(),
+        };
+        let proof = lichen_babe::statement::mock_prove(Suite::Bn254, b"journal");
+        let proof = lichen_babe::statement::proof_to_bytes(&proof);
+        for (id, evidence) in [(1, &b""[..]), (2, b"not a proof"), (3, &proof)] {
+            let tag = dispute::tagged(&[id; 32], b"assert");
+            pins.pin(&tag, &request, evidence).unwrap();
+        }
+        for none in [0, 1] {
+            let pinned = openings.own_proof(&[none; 32], Suite::Bn254).unwrap();
+            assert!(pinned.is_none());
+        }
+        assert_eq!(
+            openings.own_proof(&[3; 32], Suite::Bn254).unwrap(),
+            Some(lichen_babe::statement::mock_prove(Suite::Bn254, b"journal"))
+        );
+        for (id, suite) in [(2, Suite::Bn254), (3, Suite::Bls12_381)] {
+            let e = openings.own_proof(&[id; 32], suite).unwrap_err();
+            assert!(e.to_string().contains("does not decode"), "{e}");
+        }
+        let tag = dispute::tagged(&[2; 32], b"assert");
+        assert_eq!(pins.evidence(&tag).unwrap().unwrap(), b"not a proof");
+    }
+
     pub(super) fn test_openings(dir: &Path) -> Openings {
         let profile = ChainProfile::Core30DefaultRegtest;
         let keyset = Hub::peek(funded()).unwrap().base.parts().keyset.clone();
@@ -2649,6 +2950,7 @@ mod tests {
             prover: None,
             chain: None,
             chain_told: Mutex::default(),
+            modes_told: None,
             setups_told: Mutex::default(),
             renting: std::sync::OnceLock::new(),
             rent_told: Mutex::default(),
@@ -2672,7 +2974,7 @@ mod tests {
 
     /// An opening's POST on a coin of `owner`'s depositing `deposit`, its
     /// quote and Open signed by `signer`, if any.
-    fn opening_signed(
+    pub(super) fn opening_signed(
         owner: &bitcoin::key::Keypair,
         signer: Option<&bitcoin::key::Keypair>,
         deposit: bitcoin::OutPoint,
@@ -3032,7 +3334,7 @@ mod tests {
             tail: 0.0,
         };
         // Without a prover, room for any.
-        assert!(openings.room_for(&[0; 32], u64::MAX).is_ok());
+        assert!(openings.room_for(&[0; 32], Suite::Bn254, u64::MAX).is_ok());
         openings.prover = Some(prover::Prover::ready_at(dir.path(), speed));
         let commit = |n: u8| {
             let id = [n; 32];
@@ -3052,7 +3354,7 @@ mod tests {
                 .set_coins(&id, &[deposit(100 + u32::from(n))])
                 .unwrap();
         };
-        let room = |openings: &Openings| openings.room_for(&[0; 32], largest);
+        let room = |openings: &Openings| openings.room_for(&[0; 32], Suite::Bn254, largest);
         for n in 1..=3 {
             commit(n);
         }
@@ -3063,7 +3365,7 @@ mod tests {
         assert!(full.reason.contains("no room"), "{}", full.reason);
         // Not counted: an opening not funded, given up, ended, or the mock
         // authority's, nor the opening asking itself.
-        assert!(openings.room_for(&[4; 32], largest).is_ok());
+        assert!(openings.room_for(&[4; 32], Suite::Bn254, largest).is_ok());
         openings
             .store()
             .insert(&[5; 32], 0, false, false, &deposit(5), &[0; 32], funded())
@@ -3269,6 +3571,79 @@ mod tests {
         assert!(refuse_unreadable(&store, &data).is_ok());
     }
 
+    /// On regtest, a hub whose live signed contracts are all of the other
+    /// mode (mock ones in the experiment on BLS12-381, or the experiment's
+    /// out of it) does not start; holding some of its own too, it starts and
+    /// tells the operator of the others. Never elsewhere, nor for one never
+    /// signed or given up.
+    #[test]
+    fn a_hub_with_live_contracts_of_the_other_mode_alone_does_not_start_on_regtest() {
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        for experiment in [false, true] {
+            let trust = crate::trust_in(regtest, experiment).unwrap();
+            let theirs = !trust.mock;
+            let dir = tempfile::tempdir().unwrap();
+            let data = crate::testing::hub_data(dir.path());
+            let store = Store::open(&data).unwrap();
+            let signed = |id: u8, mock: bool| {
+                let id = [id; 32];
+                let deposit = deposit(u32::from(id[0]));
+                store
+                    .insert(&id, 0, mock, false, &deposit, &[0; 32], funded())
+                    .unwrap();
+                store.save(&id, 0, true, &[0; 32], funded()).unwrap();
+            };
+            store
+                .insert(&[1; 32], 0, theirs, false, &deposit(1), &[0; 32], funded())
+                .unwrap();
+            assert_eq!(
+                refuse_other_mode(&store, &data, regtest, &trust).unwrap(),
+                None
+            );
+            signed(2, theirs);
+            let why = refuse_other_mode(&store, &data, regtest, &trust)
+                .unwrap_err()
+                .to_string();
+            let named = |text: &str, id: u8| text.contains(&crate::hex_id(&[id; 32]));
+            assert!(named(&why, 2) && !named(&why, 1), "{why}");
+            let started = ["with", "without"][usize::from(experiment)];
+            assert!(
+                why.contains(&format!("start it {started} --contracts")),
+                "{why}"
+            );
+            for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
+                let there = crate::trust_in(profile, experiment).unwrap();
+                assert_eq!(
+                    refuse_other_mode(&store, &data, profile, &there).unwrap(),
+                    None
+                );
+            }
+
+            signed(3, trust.mock);
+            let told = refuse_other_mode(&store, &data, regtest, &trust)
+                .unwrap()
+                .unwrap();
+            assert!(named(&told, 2) && !named(&told, 3), "{told}");
+            let mut openings = test_openings(dir.path());
+            openings.modes_told = Some(told.clone());
+            let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+            let into = heard.clone();
+            openings.alert_with(Arc::new(move |m: &str| into.lock().unwrap().push(m.into())));
+            assert_eq!(*heard.lock().unwrap(), vec![told]);
+
+            let db = rusqlite::Connection::open(dir.path().join("hub.sqlite")).unwrap();
+            db.execute(
+                "UPDATE openings SET abandoned = 1 WHERE mock = ?1",
+                [theirs],
+            )
+            .unwrap();
+            assert_eq!(
+                refuse_other_mode(&store, &data, regtest, &trust).unwrap(),
+                None
+            );
+        }
+    }
+
     #[test]
     fn abandonment_rechecks_activity_and_returns_only_the_coins_actually_abandoned() {
         let dir = tempfile::tempdir().unwrap();
@@ -3294,6 +3669,135 @@ mod tests {
         );
         assert!(store.abandon(&id, i64::MAX).unwrap().is_none());
         assert!(store.locked().unwrap().is_empty());
+    }
+
+    /// Setups taken as [`Openings::open_own_setups`] takes them, on
+    /// BLS12-381 too if `bls`, for `fee` sat, paid by the spends a stand-in
+    /// takes as they are.
+    fn taking_setups(openings: &Openings, dir: &Path, fee: u64, bls: bool) {
+        let limits = setups::Limits {
+            memory: 1 << 30,
+            time: Duration::from_secs(60),
+        };
+        let mut setups =
+            setups::Setups::with(dir, "false".into(), "false".into(), dir.into(), limits).unwrap();
+        if bls {
+            Arc::get_mut(&mut setups)
+                .unwrap()
+                .take_bls12_381(setups::Bls12381 {
+                    verifier: "false".into(),
+                    installer: "false".into(),
+                    circuit: dir.into(),
+                })
+                .unwrap();
+        }
+        assert!(openings.setups.set(setups).is_ok());
+        let mut timing = openings.timing.write().unwrap();
+        *timing = timing.with_own_setup_fee(Some(fee));
+        openings.pay_setups_with(Arc::new(|release, _| Ok([release.keyset.0[0]; 32])));
+    }
+
+    /// The answer of `app` to `method` `route` of setup [7; 32], paying by
+    /// the spend `spend` if a POST: its status, its mark of a spend used
+    /// up, its body.
+    async fn setup_ask(
+        app: &Router,
+        method: &str,
+        route: &str,
+        spend: u8,
+    ) -> (StatusCode, Option<String>, String) {
+        let url = route
+            .replace("{digest}", &hex::encode([7; 32]))
+            .replace("{part}", "phase1");
+        let request = axum::http::Request::builder().method(method).uri(url);
+        let body = match method {
+            "POST" => format!(r#"{{"keyset":"{spend:02x}","signed":"00","witness":"00"}}"#),
+            _ => String::new(),
+        };
+        let request = request
+            .header("content-type", "application/json")
+            .header("content-length", body.len())
+            .body(Body::from(body));
+        let response = app.clone().oneshot(request.unwrap()).await.unwrap();
+        let status = response.status();
+        let mark = response.headers().get("licash-spend");
+        let mark = mark.map(|v| v.to_str().unwrap().to_owned());
+        let body = axum::body::to_bytes(response.into_body(), 1 << 16).await;
+        let body = String::from_utf8_lossy(&body.unwrap()).into_owned();
+        (status, mark, body)
+    }
+
+    /// A hub not told of BLS12-381 refuses its routes as one taking no
+    /// setups does, keeps nothing of it, and its info says nothing of it.
+    #[tokio::test]
+    async fn a_hub_not_told_of_bls12_381_is_as_before() {
+        use crate::setup::{routes, Routes};
+        for taking in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let openings = test_openings(dir.path());
+            if taking {
+                taking_setups(&openings, dir.path(), 40_000, false);
+            }
+            let info = serde_json::to_value(openings.advertise()).unwrap();
+            assert_eq!(info["range"].get("own_setup_bls12_381"), None, "{info}");
+            let app = router(Arc::new(openings));
+            let Routes { status, paid, part } = routes(Suite::Bls12_381);
+            for (method, route) in [("GET", status), ("POST", paid), ("PUT", part)] {
+                let (code, _, why) = setup_ask(&app, method, route, 1).await;
+                assert_eq!(code, StatusCode::NOT_FOUND, "{route}: {why}");
+                assert!(why.contains("on BLS12-381"), "{why}");
+            }
+            assert!(!dir.path().join("setups-bls12-381").exists());
+            let (code, _, body) = setup_ask(&app, "GET", SETUP, 1).await;
+            let expected = match taking {
+                true => (StatusCode::OK, r#"{"state":"unpaid"}"#),
+                false => (
+                    StatusCode::NOT_FOUND,
+                    "this hub opens no contract under a setup of hers",
+                ),
+            };
+            assert_eq!(code, expected.0, "{body}");
+            assert!(body.contains(expected.1), "{body}");
+        }
+    }
+
+    /// A hub taking setups on BLS12-381 says so beside its fee, serves
+    /// them at their routes, and takes one spend for one setup of either
+    /// curve, marking it used up on the other's routes.
+    #[tokio::test]
+    async fn a_hub_taking_bls12_381_serves_its_routes_beside_bn254s() {
+        use crate::setup::{routes, Routes};
+        let dir = tempfile::tempdir().unwrap();
+        let openings = test_openings(dir.path());
+        taking_setups(&openings, dir.path(), 40_000, true);
+        let range = openings.advertise().range;
+        assert!(range.own_setup_bls12_381);
+        assert_eq!(range.own_setup_fee, Some(40_000));
+        assert!(!range.own_setup().unwrap().own_setup_bls12_381);
+        let openings = Arc::new(openings);
+        let app = router(openings.clone());
+        let Routes { status, paid, part } = routes(Suite::Bls12_381);
+        let (code, _, why) = setup_ask(&app, "PUT", part, 1).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{why}");
+        let (code, mark, body) = setup_ask(&app, "POST", paid, 1).await;
+        assert_eq!((code, mark), (StatusCode::OK, None), "{body}");
+        assert_eq!(body, r#"{"state":"absent"}"#);
+        assert_eq!(
+            setup_ask(&app, "GET", status, 1).await.2,
+            r#"{"state":"absent"}"#
+        );
+        assert_eq!(
+            setup_ask(&app, "GET", SETUP, 1).await.2,
+            r#"{"state":"unpaid"}"#
+        );
+        let (code, mark, why) = setup_ask(&app, "POST", SETUP_PAID, 1).await;
+        assert_eq!(
+            (code, mark.as_deref()),
+            (StatusCode::CONFLICT, Some("used")),
+            "{why}"
+        );
+        *openings.timing.write().unwrap() = openings.timing().with_own_setup_fee(None);
+        assert!(!openings.advertise().range.own_setup_bls12_381);
     }
 
     /// A holder's setup is paid for by a spend released at the hub, paying
@@ -3382,7 +3886,7 @@ mod tests {
             }
         };
         let upload = |digest| async move {
-            let length = *crate::setup::Part::Phase1.sizes().start();
+            let length = *crate::setup::Part::Phase1.sizes(Suite::Bn254).start();
             let request = HttpRequest::put(url(SETUP_PART, digest).replace("{part}", "phase1"))
                 .header("content-length", length)
                 .body(Body::empty())
@@ -3483,8 +3987,8 @@ mod tests {
         };
         let d = [7; 32];
         let (first, second) = tokio::join!(
-            openings.pay_setup(d, spend(1)),
-            openings.pay_setup(d, spend(2))
+            openings.pay_setup(Suite::Bn254, d, spend(1)),
+            openings.pay_setup(Suite::Bn254, d, spend(2))
         );
         assert_eq!(first.unwrap(), crate::setup::Status::Absent);
         assert_eq!(second.unwrap(), crate::setup::Status::Absent);

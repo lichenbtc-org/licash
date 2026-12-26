@@ -45,7 +45,7 @@ fn par<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
 }
 pub use fate::{Fate, Funding, Spent};
 pub use graph::journal;
-pub use state::{risc_zero, Deadlines, Peek};
+pub use state::{risc_zero, snapshot_format, Deadlines, Peek};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Trust {
@@ -984,6 +984,12 @@ impl Holder {
             s.quote.graph.id,
             licash::recovery::PI1_ALONE_FROM
         );
+        crate::suite(s.quote.graph.id)?;
+        ensure!(
+            s.quote.graph.id != crate::BLS12_381_GRAPH || ctx.trust.mock || s.setup.is_some(),
+            "a graph of id {} is on BLS12-381, where SP1 has no public Groth16 setup yet",
+            s.quote.graph.id
+        );
         ensure!(
             s.quote.graph.id < licash::recovery::COMPACT_FROM || ctx.trust.compact,
             "a graph of id {} files a compact claim, which the program trusted doesn't decide",
@@ -1280,7 +1286,8 @@ impl Holder {
             self.kept.as_ref().is_some_and(|k| k.contains(&i)),
             "instance not kept"
         );
-        let built = Instance::from_bytes(bytes).context("not an instance")?;
+        let suite = crate::suite(self.quote.graph.id)?;
+        let built = Instance::from_bytes(suite, bytes).context("not an instance")?;
         self.check_committed(i, &built)
     }
     fn check_committed(&self, i: u32, built: &Instance) -> Result<()> {
@@ -1288,7 +1295,7 @@ impl Holder {
         let k = (i as usize).wrapping_sub(1);
         ensure!(
             committed.commitments.get(k) == Some(&built.commitment())
-                && self.hmsg.get(k) == Some(&built.hmsg),
+                && self.hmsg.get(k) == Some(&built.hmsg()),
             "instance {i} is not the one she committed to"
         );
         Ok(())
@@ -1417,7 +1424,7 @@ impl Holder {
                                     Spot::Here(check) => {
                                         let at = check as usize % pairs.len();
                                         let own = garbler.instance(at as u32 + 1);
-                                        (at, (own.commitment(), own.hmsg))
+                                        (at, (own.commitment(), own.hmsg()))
                                     }
                                     Spot::Built(number, bytes) => {
                                         ensure!(
@@ -1425,9 +1432,10 @@ impl Holder {
                                             "a check at instance {number} of {}",
                                             pairs.len()
                                         );
-                                        let own = Instance::from_bytes(bytes)
+                                        let suite = crate::suite(self.quote.graph.id)?;
+                                        let own = Instance::from_bytes(suite, bytes)
                                             .context("not an instance")?;
-                                        (number as usize - 1, (own.commitment(), own.hmsg))
+                                        (number as usize - 1, (own.commitment(), own.hmsg()))
                                     }
                                 };
                                 if pairs[at] != own {
@@ -1440,7 +1448,7 @@ impl Holder {
                             }
                             None => par(r.instances as usize, |i| {
                                 let inst = garbler.instance(i as u32 + 1);
-                                (inst.commitment(), inst.hmsg)
+                                (inst.commitment(), inst.hmsg())
                             }),
                         };
                         let commit = wire::Commit {
@@ -1465,7 +1473,8 @@ impl Holder {
                         self.kept = Some(k);
                     }
                     Kind::Offer => {
-                        let o = wire::Offer::decode(&m.body)?;
+                        let suite = crate::suite(self.quote.graph.id)?;
+                        let o = wire::Offer::decode(&m.body, suite)?;
                         if let Some(previous) = &self.offer {
                             ensure!(*previous == o, "another offer");
                             return self.pending();
@@ -1647,13 +1656,14 @@ impl Hub {
     }
 
     /// A new opening of `quote`, paying the hub's share to `payout`, a
-    /// script of its wallet.
-    pub fn new(quote: Quote, bounds: Bounds, payout: ScriptBuf) -> Self {
+    /// script of its wallet: refused of a graph of no curve ([`crate::suite`]).
+    pub fn new(quote: Quote, bounds: Bounds, payout: ScriptBuf) -> Result<Self> {
+        crate::suite(quote.graph.id)?;
         let mut secret = [0; 32];
         OsRng.fill_bytes(&mut secret);
         let mut hub = Self::with(&secret, quote, Some(bounds));
         hub.payout = Some(payout);
-        hub
+        Ok(hub)
     }
     /// The hub as a party of the terms: its keys and its payout script.
     fn party(&self) -> Result<licash::base::Party> {
@@ -1860,7 +1870,7 @@ impl Hub {
                 ensure!(self.id.is_none_or(|id| id == m.id), "another opening");
                 match m.kind {
                     Kind::Open => {
-                        let o = wire::Open::decode(&m.body)?;
+                        let o = wire::Open::decode(&m.body, crate::suite(self.quote.graph.id)?)?;
                         same_kind(o.mock, ctx)?;
                         if let Some(previous) = &self.open {
                             ensure!(*previous == o, "another Open");
@@ -1885,7 +1895,8 @@ impl Hub {
                         self.base = Some(b);
                     }
                     Kind::Commit => {
-                        let c = wire::Commit::decode(&m.body)?;
+                        let suite = crate::suite(self.quote.graph.id)?;
+                        let c = wire::Commit::decode(&m.body, suite)?;
                         if let Some(previous) = &self.commit {
                             ensure!(*previous == c, "another commitment for this opening");
                             return self.pending();
@@ -1923,7 +1934,8 @@ impl Hub {
                         announce_choice = true;
                     }
                     Kind::Opened => {
-                        let o = wire::Opened::decode(&m.body)?;
+                        let suite = crate::suite(self.quote.graph.id)?;
+                        let o = wire::Opened::decode(&m.body, suite)?;
                         if let Some(previous) = &self.opened {
                             ensure!(*previous == o, "another opened set");
                             return if self.phase() == HubPhase::Chosen {
@@ -1959,14 +1971,15 @@ impl Hub {
                             self.kept.as_ref().is_some_and(|k| k.contains(&inst.i)),
                             "instance not kept"
                         );
+                        let suite = crate::suite(self.quote.graph.id)?;
                         let parsed =
-                            Instance::from_bytes(&inst.bytes).context("invalid instance")?;
+                            Instance::from_bytes(suite, &inst.bytes).context("invalid instance")?;
                         ensure!(
                             parsed.commitment()
                                 == self.commit.as_ref().unwrap().commitments[inst.i as usize - 1],
                             "instance differs from commitment"
                         );
-                        self.received.insert(inst.i, parsed.hmsg);
+                        self.received.insert(inst.i, parsed.hmsg());
                         keep = Some(Out::Keep {
                             i: inst.i,
                             bytes: inst.bytes,
@@ -2092,6 +2105,36 @@ pub mod testing {
 
     /// The notes the fixtures' holder funds her part of the contract with,
     /// 12 sat of the keyset's.
+    /// The same snapshot under its body `body`, its checksum redone.
+    pub fn rehashed(mut body: Vec<u8>) -> Vec<u8> {
+        let digest = lichen_btc::bitcoin::hashes::sha256::Hash::hash(&body).to_byte_array();
+        body.extend(digest);
+        body
+    }
+    /// Snapshot `bytes`, its quote `q` said to be of graph `graph`.
+    pub fn of_graph(bytes: &[u8], q: &Quote, graph: u32) -> Vec<u8> {
+        let written = |q: &Quote| {
+            let mut w = wire::Writer::default();
+            w.quote(q);
+            w.0
+        };
+        let (old, mut other) = (written(q), q.clone());
+        other.graph.id = graph;
+        let at = bytes.windows(old.len()).position(|w| w == old).unwrap();
+        let mut body = bytes[..bytes.len() - 32].to_vec();
+        body[at..at + old.len()].copy_from_slice(&written(&other));
+        rehashed(body)
+    }
+    /// The hub's snapshot `bytes`, of a mock contract, said to be of graph
+    /// `graph`: one of a later release, where `graph` is of no curve.
+    pub fn hub_of_graph(bytes: &[u8], graph: u32) -> Vec<u8> {
+        let ctx = Context {
+            tip: 1,
+            trust: Trust::mock(),
+        };
+        let hub = Hub::load(bytes, &ctx).unwrap();
+        of_graph(bytes, &hub.quote, graph)
+    }
     pub fn funded() -> wire::FundedNotes {
         let output = |n: u64| {
             let point = licash::crypto::generator_mul(&n.into());
@@ -2219,7 +2262,9 @@ pub mod testing {
 
 #[cfg(test)]
 mod tests {
+    use super::testing::{of_graph, rehashed};
     use super::*;
+    use lichen_babe::Suite;
     use lichen_btc::bitcoin::{
         absolute, key::TapTweak, secp256k1::SECP256K1, transaction, Amount, TxIn, Witness,
     };
@@ -2243,13 +2288,25 @@ mod tests {
         Input::Message(Envelope { id, kind, body }.to_bytes_for(graph))
     }
     fn sent(out: &[Out], kind: Kind) -> Vec<u8> {
-        out.iter()
+        let message = out
+            .iter()
             .find_map(|o| match o {
                 Out::Send(b) if Kind::peek(b) == Some(kind) => Some(b.clone()),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("no {kind:?} in {out:?}"))
+            .unwrap_or_else(|| panic!("no {kind:?} in {out:?}"));
+        TRACE.with_borrow_mut(|t| t.messages.push((kind, message.clone())));
+        message
     }
+    /// What the last openings of this test sent and stored, step by step.
+    #[derive(Default)]
+    struct Trace {
+        messages: Vec<(Kind, Vec<u8>)>,
+        states: Vec<Stored>,
+    }
+    /// At a phase: her snapshot, whole and compact, and the hub's.
+    type Stored = (Phase, Vec<u8>, Vec<u8>, Vec<u8>);
+    thread_local!(static TRACE: std::cell::RefCell<Trace> = Default::default());
     /// A wallet's script (P2WSH), told apart by `n`.
     fn wallet_script(n: u8) -> ScriptBuf {
         ScriptBuf::from_bytes([&[0x00, 0x20][..], &[n; 32]].concat())
@@ -2279,6 +2336,10 @@ mod tests {
         assert_eq!(hub.to_bytes(), h);
         let compact = Holder::load_compact(&holder.to_compact_bytes(), &[1; 32], ctx).unwrap();
         assert_eq!(compact.to_bytes(), a);
+        TRACE.with_borrow_mut(|t| {
+            t.states
+                .push((holder.phase(), a, holder.to_compact_bytes(), h))
+        });
     }
     pub(super) fn sign_deposit(
         tx: &mut Transaction,
@@ -2953,9 +3014,15 @@ mod tests {
         // Her payout script is not what she named, and the open survives the
         // wire.
         assert_ne!(open.party.payout_spk, close);
-        assert_eq!(wire::Open::decode(&open.encode()).unwrap(), open);
+        assert_eq!(
+            wire::Open::decode(&open.encode(), Suite::Bn254).unwrap(),
+            open
+        );
         for cut in [1, 9, 33] {
-            assert!(wire::Open::decode(&open.encode()[..open.encode().len() - cut]).is_err());
+            assert!(
+                wire::Open::decode(&open.encode()[..open.encode().len() - cut], Suite::Bn254)
+                    .is_err()
+            );
         }
 
         // The default pays her reserve to the script she named, the hub its
@@ -3108,8 +3175,11 @@ mod tests {
     /// A holder and a hub of four instances, two kept, the hub's terms sent:
     /// the terms she has not taken yet, her machine as it was at her Open.
     fn at_terms() -> (Holder, Hub, Vec<Out>, Vec<Out>, Context) {
+        at_terms_of(licash::recovery::PI1_ALONE_FROM)
+    }
+    fn at_terms_of(graph: u32) -> (Holder, Hub, Vec<Out>, Vec<Out>, Context) {
         let id = [3; 32];
-        let q = Quote::from_base(&testing::base(&id));
+        let q = Quote::from_base(&testing::base_at(&id, graph));
         let ctx = Context {
             tip: 1,
             trust: Trust::mock(),
@@ -3131,13 +3201,13 @@ mod tests {
                     vout: 0,
                 },
                 coin: TxOut {
-                    value: Amount::from_sat(1_001_012),
+                    value: Amount::from_sat(price(&q.graph, &q.fees).unwrap()),
                     script_pubkey: ScriptBuf::new_p2tr(SECP256K1, key.x_only_public_key().0, None),
                 },
                 payout: wallet_script(5),
                 wanted,
                 funded: testing::funded(),
-                close: testing::close(),
+                close: testing::close_at(graph),
             },
             id,
             &ctx,
@@ -3317,14 +3387,39 @@ mod tests {
     /// boundary, to the funded contract on both sides: the holder, the hub,
     /// their context and the instances the hub kept. `b` is
     /// [`testing::base`]'s, of any graph id.
+    /// Instance `bytes` of a circuit short of a gate.
+    fn one_gate_short(suite: Suite, bytes: &[u8]) -> Instance {
+        let mut instance = Instance::from_bytes(suite, bytes).unwrap();
+        match &mut instance {
+            Instance::Bn254(i) => drop(i.gc.ands.pop()),
+            Instance::Bls12_381(i) => drop(i.gc.ands.pop()),
+        }
+        instance
+    }
     fn funded_opening(b: &Base) -> (Holder, Hub, Context, Vec<(u32, Vec<u8>)>) {
+        funded_opening_under(b, None)
+    }
+    /// [`funded_opening`] under mock proofs, or under her own key `own`.
+    fn funded_opening_under(
+        b: &Base,
+        own: Option<Arc<lichen_babe::sp1::Key>>,
+    ) -> (Holder, Hub, Context, Vec<(u32, Vec<u8>)>) {
         let id = b.parts().nonce;
         let graph_id = b.parts().graph.id;
-        let q = Quote::from_base(b);
-        let ctx = Context {
-            tip: 1,
-            trust: Trust::mock(),
+        let mut q = Quote::from_base(b);
+        let trust = match &own {
+            None => Trust::mock(),
+            Some(_) => {
+                q.recipe.setup = [0; 32];
+                Trust {
+                    program: q.recipe.program,
+                    setup: lichen_babe::sp1::setup_digest(),
+                    mock: false,
+                    ..Trust::mock()
+                }
+            }
         };
+        let ctx = Context { tip: 1, trust };
         let key = HolderKeys::derive(&[1; 32], &id).party.funding;
         let coin = TxOut {
             value: Amount::from_sat(price(&q.graph, &q.fees).unwrap()),
@@ -3337,7 +3432,7 @@ mod tests {
         };
         let (mut a, first) = Holder::with_id(
             Start {
-                setup: None,
+                setup: own,
                 seed: [1; 32],
                 quote: q.clone(),
                 checkpoint: q.chain.checkpoint.clone(),
@@ -3366,9 +3461,10 @@ mod tests {
         let open = Envelope::from_bytes(&sent(&first, Kind::Open))
             .unwrap()
             .body;
+        let suite = crate::suite(graph_id).unwrap();
         let unbound = wire::Open {
             request_keys: [0; 32],
-            ..wire::Open::decode(&open).unwrap()
+            ..wire::Open::decode(&open, suite).unwrap()
         };
         let mut fresh = Hub::with(&[2; 32], q, Some(bounds));
         fresh.payout = Some(wallet_script(6));
@@ -3393,7 +3489,7 @@ mod tests {
             .body;
         let swapped = wire::Commit {
             holder: HolderKeys::derive(&[8; 32], &id).public(),
-            ..wire::Commit::decode(&body).unwrap()
+            ..wire::Commit::decode(&body, suite).unwrap()
         };
         let mut other = Hub::load(&h.to_bytes(), &ctx).unwrap();
         let error = other
@@ -3502,8 +3598,7 @@ mod tests {
             let bytes = a.instance(i).unwrap();
             // Even if a malformed circuit was committed before the choice,
             // keeping it must fail before any funding signature leaves.
-            let mut bad = Instance::from_bytes(&bytes).unwrap();
-            bad.gc.ands.pop();
+            let bad = one_gate_short(suite, &bytes);
             let mut adversarial = Hub::load(&h.to_bytes(), &ctx).unwrap();
             adversarial.commit.as_mut().unwrap().commitments[i as usize - 1] = bad.commitment();
             let before = adversarial.to_bytes();
@@ -3524,7 +3619,11 @@ mod tests {
                 .unwrap_err();
             assert!(err.to_string().contains("invalid instance"), "{err}");
             assert_eq!(adversarial.to_bytes(), before);
-            let counting = [[0; 24].as_slice(), &(1u64 << 50).to_le_bytes()].concat();
+            let salt = match suite {
+                Suite::Bn254 => 0,
+                Suite::Bls12_381 => 32,
+            };
+            let counting = [&vec![0; salt + 24][..], &(1u64 << 50).to_le_bytes()].concat();
             let err = adversarial
                 .step(
                     message(
@@ -3693,6 +3792,516 @@ mod tests {
         }
     }
 
+    /// SP1's Groth16 proof on BLS12-381 of licash's signet statement guest
+    /// (program `00f6c4be…`), as SP1's SDK wrote it, with its verifying key
+    /// and public values. Made under a development setup (one party, its
+    /// secrets never destroyed): never to be trusted, for tests only.
+    mod development {
+        pub const KEY: &[u8] =
+            include_bytes!("../tests/data/sp1-bls12-381-dev/sp1_bls12_381_dev_groth16_vk.bin");
+        pub const PROOF: &[u8] =
+            include_bytes!("../tests/data/sp1-bls12-381-dev/sp1_bls12_381_dev_proof.bin");
+        pub const JOURNAL: &[u8] =
+            include_bytes!("../tests/data/sp1-bls12-381-dev/sp1_bls12_381_dev_public_values.bin");
+        pub const PROGRAM: &str =
+            "00f6c4be28cf82dc4d7ef7c9cd3005d331277046b4a693b142a05f633a5d0554";
+    }
+
+    fn development_key() -> Arc<lichen_babe::sp1::Key> {
+        let key =
+            lichen_babe::sp1::Key::from_verified_setup(Suite::Bls12_381, development::KEY).unwrap();
+        Arc::new(key)
+    }
+
+    /// The Base of `testing::base_at` of graph `graph`, `edit`ed.
+    fn edited(graph: u32, edit: impl FnOnce(&mut licash::base::Parts)) -> Base {
+        let mut parts = testing::base_at(&[graph as u8; 32], graph).parts().clone();
+        edit(&mut parts);
+        Base::new(parts).unwrap()
+    }
+
+    /// A key of her own on BLS12-381, with a real proof under it: her Open
+    /// carries its 732 bytes, and the statement her instances are garbled
+    /// for verifies SP1's proof for its public values and no other journal.
+    #[test]
+    fn her_own_key_on_bls12_381_verifies_a_real_proof_for_its_journal_alone() {
+        let graph_id = crate::BLS12_381_GRAPH;
+        let suite = crate::suite(graph_id).unwrap();
+        let own = development_key();
+        let program = lichen_babe::statement::image_id(development::PROGRAM);
+        let base = edited(graph_id, |p| {
+            p.recipe.program = program;
+            p.recipe.setup = own.digest();
+        });
+
+        let public = wire::Open::decode(
+            &Envelope::from_bytes(&frozen("mock-message-open.bin"))
+                .unwrap()
+                .body,
+            Suite::Bn254,
+        )
+        .unwrap();
+        let open = wire::Open {
+            mock: false,
+            setup: Some(own.clone()),
+            ..public.clone()
+        };
+        let bytes = open.encode();
+        assert_eq!(wire::Open::decode(&bytes, suite).unwrap(), open);
+        let on_bn254 = wire::Open {
+            mock: false,
+            setup: Some(wire::tests::own_key()),
+            ..public
+        };
+        for (bytes, suite) in [(on_bn254.encode(), suite), (bytes, Suite::Bn254)] {
+            let e = wire::Open::decode(&bytes, suite).unwrap_err();
+            assert!(e.to_string().contains("bytes past her Open"), "{e}");
+        }
+
+        let kind = graph::kind(&base, false, Some(&own)).unwrap();
+        assert_eq!(
+            kind,
+            lichen_babe::statement::Kind::Sp1Own(program, own.clone())
+        );
+        let seal = lichen_babe::sp1::seal_under(development::PROOF, &own).unwrap();
+        assert_eq!(seal.len(), 384);
+        let proof = lichen_babe::statement::proof_from_seal(suite, seal).unwrap();
+        assert!(kind.verify(development::JOURNAL, &proof));
+        let mut other = development::JOURNAL.to_vec();
+        other[0] ^= 1;
+        assert!(!kind.verify(&other, &proof));
+
+        let e = graph::kind(&base, false, None).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("no public Groth16 setup on BLS12-381"),
+            "{e}"
+        );
+        let public_setup = edited(graph_id, |p| {
+            p.recipe.setup = lichen_babe::sp1::setup_digest();
+        });
+        let e = graph::kind(&public_setup, false, None).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("no public Groth16 setup on BLS12-381"),
+            "{e}"
+        );
+        let e = graph::kind(&base, false, Some(&wire::tests::own_key())).unwrap_err();
+        assert!(e.to_string().contains("another curve"), "{e}");
+    }
+
+    /// A whole opening under her own key on BLS12-381: format 14 at every
+    /// phase, read back as written.
+    #[test]
+    fn an_opening_under_her_own_key_on_bls12_381_is_of_format_14() {
+        let graph_id = crate::BLS12_381_GRAPH;
+        TRACE.take();
+        let (a, h, ctx, _) = funded_opening_under(
+            &testing::base_at(&[graph_id as u8; 32], graph_id),
+            Some(development_key()),
+        );
+        assert_eq!(h.own_key(), Some(&development_key()));
+        for (_, holder, compact, hub) in &TRACE.take().states {
+            for bytes in [holder, compact, hub] {
+                assert_eq!(bytes[4..6], state::BLS12_381_OWN_KEY.to_be_bytes());
+            }
+        }
+        assert_eq!(Hub::peek(&h.to_bytes()).unwrap().phase, HubPhase::Funded);
+        assert!(Holder::deadlines(&a.to_bytes()).is_ok());
+        for format in [state::FORMAT, state::OWN_KEY] {
+            let e = Hub::load(&as_format(&h.to_bytes(), format), &ctx)
+                .err()
+                .unwrap();
+            assert!(e.to_string().contains("on another curve"), "{e}");
+        }
+        let e = Hub::load(&as_format(&h.to_bytes(), state::BLS12_381), &ctx)
+            .err()
+            .unwrap();
+        assert!(e.to_string().contains("of an Open that says 14"), "{e}");
+    }
+
+    /// The same snapshot under another header format, its checksum redone.
+    fn as_format(bytes: &[u8], format: u16) -> Vec<u8> {
+        let mut body = bytes[..bytes.len() - 32].to_vec();
+        body[4..6].copy_from_slice(&format.to_be_bytes());
+        rehashed(body)
+    }
+    /// A snapshot's format and its graph's curve agree, or nothing reads it.
+    #[test]
+    fn a_snapshot_of_another_curve_than_its_format_says_is_refused() {
+        let mock = Context {
+            tip: 1,
+            trust: Trust::mock(),
+        };
+        for graph in [licash::recovery::SIGNED_INPUTS_FROM, crate::BLS12_381_GRAPH] {
+            let (a, h, _, _, _) = at_terms_of(graph);
+            let (holder, compact, hub) = (a.to_bytes(), a.to_compact_bytes(), h.to_bytes());
+            let formats = match crate::suite(graph).unwrap() {
+                Suite::Bn254 => [state::BLS12_381, state::BLS12_381_OWN_KEY],
+                Suite::Bls12_381 => [state::FORMAT, state::OWN_KEY],
+            };
+            for format in formats {
+                let (holder, compact, hub) = (
+                    as_format(&holder, format),
+                    as_format(&compact, format),
+                    as_format(&hub, format),
+                );
+                for e in [
+                    Holder::load(&holder, &[1; 32], &mock).map(drop).err(),
+                    Holder::load_compact(&compact, &[1; 32], &mock)
+                        .map(drop)
+                        .err(),
+                    Holder::reserve(&holder).map(drop).err(),
+                    Holder::deadlines(&holder).map(drop).err(),
+                    Holder::graph_of(&holder).map(drop).err(),
+                    Holder::graph_of(&compact).map(drop).err(),
+                    Hub::load(&hub, &mock).map(drop).err(),
+                    Hub::peek(&hub).map(drop).err(),
+                ] {
+                    let e = e.expect("read across curves");
+                    assert!(e.to_string().contains("on another curve"), "{e}");
+                }
+            }
+            for later in [25, 27, u32::MAX] {
+                let (holder, compact, hub) = (
+                    of_graph(&holder, &a.quote, later),
+                    of_graph(&compact, &a.quote, later),
+                    of_graph(&hub, &h.quote, later),
+                );
+                for e in [
+                    Holder::load(&holder, &[1; 32], &mock).map(drop).err(),
+                    Holder::load_compact(&compact, &[1; 32], &mock)
+                        .map(drop)
+                        .err(),
+                    Holder::reserve(&holder).map(drop).err(),
+                    Holder::deadlines(&holder).map(drop).err(),
+                    Holder::graph_of(&holder).map(drop).err(),
+                    Holder::graph_of(&compact).map(drop).err(),
+                    Hub::load(&hub, &mock).map(drop).err(),
+                    Hub::peek(&hub).map(drop).err(),
+                ] {
+                    let e = e.expect("a later graph read");
+                    assert!(e.to_string().contains("of a later release"), "{e}");
+                }
+            }
+        }
+    }
+
+    /// A hub's snapshot whose Base is of another graph than its quote's is
+    /// not peeked at.
+    #[test]
+    fn a_base_of_another_graph_than_the_quotes_is_not_peeked_at() {
+        for graph in [licash::recovery::SIGNED_INPUTS_FROM, crate::BLS12_381_GRAPH] {
+            let (_, h, _, _, _) = at_terms_of(graph);
+            let snapshot = h.to_bytes();
+            assert!(Hub::peek(&snapshot).is_ok());
+            let base = h.base.as_ref().unwrap();
+            let old = base.to_bytes();
+            let at = snapshot.windows(old.len()).position(|w| w == old).unwrap();
+            let other = match graph {
+                crate::BLS12_381_GRAPH => licash::recovery::SIGNED_INPUTS_FROM,
+                _ => crate::BLS12_381_GRAPH,
+            };
+            for graph in [25, 27, other] {
+                let mut parts = base.parts().clone();
+                parts.graph.id = graph;
+                let new = Base::new(parts).unwrap().to_bytes();
+                assert_eq!(new.len(), old.len());
+                let mut body = snapshot[..snapshot.len() - 32].to_vec();
+                body[at..at + old.len()].copy_from_slice(&new);
+                let e = Hub::peek(&rehashed(body)).map(drop).unwrap_err();
+                assert!(e.to_string().contains("another graph"), "{e}");
+            }
+        }
+    }
+
+    /// A message of another version than its graph's, or a key of her own of
+    /// the other curve's size, moves neither side.
+    #[test]
+    fn a_message_of_the_other_curve_is_refused_and_moves_nothing() {
+        for graph in [licash::recovery::SIGNED_INPUTS_FROM, crate::BLS12_381_GRAPH] {
+            let (mut a, mut h, first, terms, ctx) = at_terms_of(graph);
+            let (holder, hub) = (a.to_bytes(), h.to_bytes());
+            let versions = match crate::suite(graph).unwrap() {
+                Suite::Bn254 => [5, wire::VERSION_BLS12_381],
+                Suite::Bls12_381 => [wire::VERSION_WOTS, 5],
+            };
+            for version in versions {
+                let other = |message: Vec<u8>| {
+                    let mut message = message;
+                    message[4..6].copy_from_slice(&version.to_be_bytes());
+                    Input::Message(message)
+                };
+                assert!(h.step(other(sent(&first, Kind::Open)), &ctx).is_err());
+                assert!(a.step(other(sent(&terms, Kind::Terms)), &ctx).is_err());
+                assert_eq!((a.to_bytes(), h.to_bytes()), (holder.clone(), hub.clone()));
+            }
+            let genuine = Context {
+                tip: 1,
+                trust: Trust {
+                    program: [11; 32],
+                    setup: lichen_babe::sp1::setup_digest(),
+                    mock: false,
+                    ..Trust::mock()
+                },
+            };
+            let envelope = Envelope::from_bytes(&sent(&first, Kind::Open)).unwrap();
+            let suite = crate::suite(graph).unwrap();
+            let open = wire::Open::decode(&envelope.body, suite).unwrap();
+            let other = match suite {
+                Suite::Bn254 => development_key(),
+                Suite::Bls12_381 => wire::tests::own_key(),
+            };
+            let body = wire::Open {
+                mock: false,
+                setup: Some(other),
+                ..open
+            }
+            .encode();
+            let mut fresh = Hub::with(&[2; 32], h.quote.clone(), h.bounds);
+            fresh.payout = Some(wallet_script(6));
+            let before = fresh.to_bytes();
+            let e = fresh
+                .step(message(graph, envelope.id, Kind::Open, body), &genuine)
+                .unwrap_err();
+            assert!(e.to_string().contains("bytes past her Open"), "{e}");
+            assert_eq!(fresh.to_bytes(), before);
+        }
+    }
+
+    /// Without a key of her own, a contract on BLS12-381 opens under the
+    /// mock program alone; a graph of no curve opens under none.
+    #[test]
+    fn a_holder_starts_no_contract_of_no_curve_nor_of_a_public_setup_on_bls12_381() {
+        let id = [3; 32];
+        let key = HolderKeys::derive(&[1; 32], &id).party.funding;
+        let genuine = Trust {
+            program: [11; 32],
+            setup: lichen_babe::sp1::setup_digest(),
+            mock: false,
+            ..Trust::mock()
+        };
+        for (graph, trust, why) in [
+            (25, Trust::mock(), "of a later release"),
+            (27, Trust::mock(), "of a later release"),
+            (crate::BLS12_381_GRAPH, genuine, "on BLS12-381"),
+        ] {
+            let mut quote =
+                Quote::from_base(&testing::base_at(&id, licash::recovery::SIGNED_INPUTS_FROM));
+            quote.graph.id = graph;
+            let start = Start {
+                setup: None,
+                seed: [1; 32],
+                quote: quote.clone(),
+                checkpoint: quote.chain.checkpoint.clone(),
+                deposit: OutPoint {
+                    txid: Txid::from_byte_array([4; 32]),
+                    vout: 0,
+                },
+                coin: TxOut {
+                    value: Amount::from_sat(price(&quote.graph, &quote.fees).unwrap()),
+                    script_pubkey: ScriptBuf::new_p2tr(SECP256K1, key.x_only_public_key().0, None),
+                },
+                payout: wallet_script(5),
+                wanted: wire::Wanted {
+                    request_height: quote.graph.request_height,
+                    close_height: quote.graph.close_height,
+                    response_window: quote.graph.response_window,
+                },
+                funded: testing::funded(),
+                close: testing::close_at(licash::recovery::SIGNED_INPUTS_FROM),
+            };
+            let again = Start {
+                setup: None,
+                seed: start.seed,
+                quote: start.quote.clone(),
+                checkpoint: start.checkpoint.clone(),
+                deposit: start.deposit,
+                coin: start.coin.clone(),
+                payout: start.payout.clone(),
+                wanted: start.wanted,
+                funded: testing::funded(),
+                close: testing::close_at(licash::recovery::SIGNED_INPUTS_FROM),
+            };
+            let ctx = Context { tip: 1, trust };
+            for e in [
+                Holder::with_id(start, id, &ctx).map(drop).err(),
+                Holder::start(again, &ctx).map(drop).err(),
+            ] {
+                let e = e.expect("a holder started");
+                assert!(e.to_string().contains(why), "{graph}: {e}");
+            }
+        }
+    }
+
+    /// A quote or Base of a graph of no curve makes no hub, no holder and
+    /// no statement, and panics nowhere.
+    #[test]
+    fn a_hub_and_a_statement_of_a_graph_of_no_curve_are_refused() {
+        let graph = licash::recovery::SIGNED_INPUTS_FROM;
+        let known = testing::base_at(&[graph as u8; 32], graph);
+        for later in [25, 27] {
+            let mut parts = known.parts().clone();
+            parts.graph.id = later;
+            let base = Base::new(parts).unwrap();
+            let bounds = Bounds {
+                lock: 2000,
+                response_window: 24,
+            };
+            for e in [
+                Hub::new(Quote::from_base(&base), bounds, wallet_script(6))
+                    .map(drop)
+                    .err(),
+                graph::kind(&base, true, None).map(drop).err(),
+                graph::kind(&base, false, None).map(drop).err(),
+                graph::kind(&base, false, Some(&development_key()))
+                    .map(drop)
+                    .err(),
+            ] {
+                let e = e.expect("taken of a later graph");
+                assert!(e.to_string().contains("of a later release"), "{e}");
+            }
+        }
+    }
+
+    /// Writes the hex of BLS12-381 snapshots and messages to the directory
+    /// `LICASH_BLS_DUMP` names, to check a release's refusal of them.
+    #[test]
+    fn write_bls12_381_states_for_an_older_reader() {
+        let Ok(dir) = std::env::var("LICASH_BLS_DUMP") else {
+            return;
+        };
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).unwrap();
+        let graph = crate::BLS12_381_GRAPH;
+        let write = |name: String, bytes: &[u8]| {
+            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            std::fs::write(dir.join(name), hex).unwrap();
+        };
+        for (name, own) in [("mock", None), ("own", Some(development_key()))] {
+            TRACE.take();
+            funded_opening_under(&testing::base_at(&[graph as u8; 32], graph), own);
+            let trace = TRACE.take();
+            let (_, holder, compact, hub) = trace.states.last().unwrap();
+            write(format!("{name}-holder.hex"), holder);
+            write(format!("{name}-compact.hex"), compact);
+            write(format!("{name}-hub.hex"), hub);
+            for (kind, bytes) in &trace.messages {
+                write(format!("{name}-message-{kind:?}.hex").to_lowercase(), bytes);
+            }
+        }
+    }
+
+    fn frozen_directory() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/bn254")
+    }
+    fn frozen(file: &str) -> Vec<u8> {
+        std::fs::read(frozen_directory().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"))
+    }
+    fn message_file(kind: Kind) -> String {
+        format!("message-{}.bin", format!("{kind:?}").to_lowercase())
+    }
+
+    /// Every BN254 state and message written before the first BLS12-381
+    /// graph loads and is written again byte for byte. `tests/data/bn254/`
+    /// was written once, by the build before it, of graph 24 openings under
+    /// mock proofs and under a key of her own, as the stored states and the
+    /// messages of those openings; the funded mock states, whole, are graph
+    /// 24's generation. Frozen: never written again.
+    #[test]
+    fn frozen_bn254_states_and_messages_are_read_and_written_as_before() {
+        let graph = licash::recovery::SIGNED_INPUTS_FROM;
+        let generation = |file: &str| {
+            std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/generations/base8-graph24-00f6c4be")
+                    .join(file),
+            )
+            .unwrap()
+        };
+        let mock = Context {
+            tip: 1,
+            trust: Trust::mock(),
+        };
+        let genuine = Context {
+            tip: 1,
+            trust: Trust {
+                program: [11; 32],
+                setup: lichen_babe::sp1::setup_digest(),
+                mock: false,
+                ..Trust::mock()
+            },
+        };
+        for (name, ctx) in [("mock", &mock), ("own", &genuine)] {
+            for (stage, phase, hub_phase) in [
+                ("midway", Phase::Chosen, HubPhase::Chosen),
+                ("funded", Phase::Funded, HubPhase::Funded),
+            ] {
+                let (holder, hub) = match (name, stage) {
+                    ("mock", "funded") => {
+                        (generation("holder-state.bin"), generation("hub-state.bin"))
+                    }
+                    _ => (
+                        frozen(&format!("{name}-{stage}-holder.bin")),
+                        frozen(&format!("{name}-{stage}-hub.bin")),
+                    ),
+                };
+                let a = Holder::load(&holder, &[1; 32], ctx).unwrap();
+                assert_eq!(a.phase(), phase, "{name} {stage}");
+                assert_eq!(a.to_bytes(), holder, "{name} {stage}");
+                let h = Hub::load(&hub, ctx).unwrap();
+                assert_eq!(h.phase(), hub_phase, "{name} {stage}");
+                assert_eq!(h.to_bytes(), hub, "{name} {stage}");
+                assert_eq!(h.own_key().is_some(), name == "own");
+                assert_eq!(Hub::peek(&hub).unwrap().phase, hub_phase);
+                // The generation's funded states are of another opening
+                // than the compact one, of the same seeds.
+                let compact = frozen(&format!("{name}-{stage}-compact.bin"));
+                let c = Holder::load_compact(&compact, &[1; 32], ctx).unwrap();
+                assert_eq!(c.to_compact_bytes(), compact, "{name} {stage}");
+                if (name, stage) != ("mock", "funded") {
+                    assert_eq!(c.to_bytes(), holder, "{name} {stage}");
+                    assert_eq!(a.to_compact_bytes(), compact, "{name} {stage}");
+                }
+            }
+        }
+        let read = |name: &str, kind: Kind| {
+            let bytes = frozen(&format!("{name}-{}", message_file(kind)));
+            let m = Envelope::from_bytes_for(&bytes, graph).unwrap();
+            assert_eq!(m.to_bytes_for(graph), bytes, "{name} {kind:?}");
+            assert_eq!(Kind::peek(&bytes), Some(kind));
+            m.body
+        };
+        let suite = Suite::Bn254;
+        macro_rules! same {
+            ($name:expr, $kind:ident, $decode:expr) => {{
+                let body = read($name, Kind::$kind);
+                let decode = $decode;
+                assert_eq!(decode(&body).unwrap().encode(), body, stringify!($kind));
+            }};
+        }
+        same!("mock", Open, |b| wire::Open::decode(b, suite));
+        same!("own", Open, |b| wire::Open::decode(b, suite));
+        same!("mock", Terms, wire::Terms::decode);
+        same!("mock", Commit, |b| wire::Commit::decode(b, suite));
+        same!("mock", Choose, wire::Choose::decode);
+        same!("mock", Opened, |b| wire::Opened::decode(b, suite));
+        same!("mock", Offer, |b| wire::Offer::decode(b, suite));
+        same!("mock", Consent, wire::Consent::decode);
+        same!("mock", Funded, wire::Funded::decode);
+        // An instance, megabytes, by the digest of the one her state
+        // garbles again.
+        let a = Holder::load(&frozen("mock-midway-holder.bin"), &[1; 32], &mock).unwrap();
+        let i = a.kept.as_ref().unwrap()[0];
+        let bytes = a.instance(i).unwrap();
+        assert_eq!(bytes.len(), 25_024_328);
+        let digest = lichen_btc::bitcoin::hashes::sha256::Hash::hash(&bytes);
+        assert_eq!(
+            digest.to_string(),
+            "0ac58d7c1d9746680f1907cd5600e781895b02d25ebf6a0fcf113dbd3ad1f4f2"
+        );
+    }
+
     /// The slim graph (id 18, [`licash::recovery::SLIM_FROM`]) opened whole
     /// and disputed: its messages are of version 4, the hub signs π1 with a
     /// Winternitz key, her payouts carry no `equiv_b` leaf and no reserve of
@@ -3700,13 +4309,32 @@ mod tests {
     /// coin of her own, there being no purse.
     #[test]
     fn a_slim_graph_opens_and_the_hub_proves_the_dispute() {
-        let graph_id = licash::recovery::SLIM_FROM;
+        a_slim_opening_and_its_dispute(licash::recovery::SLIM_FROM, wire::VERSION_WOTS);
+    }
+
+    /// The same of the graph on BLS12-381, under mock proofs: its messages
+    /// are of its own version and its snapshots of format 13.
+    #[test]
+    fn the_bls12_381_graph_opens_and_the_hub_proves_the_dispute() {
+        a_slim_opening_and_its_dispute(crate::BLS12_381_GRAPH, wire::VERSION_BLS12_381);
+    }
+
+    fn a_slim_opening_and_its_dispute(graph_id: u32, version: u16) {
+        let suite = crate::suite(graph_id).unwrap();
         let (a, h, ctx, stored_instance) =
             funded_opening(&testing::base_at(&[graph_id as u8; 32], graph_id));
-        // Every message of it is of version 4, and of no other graph's.
+        let format = match suite {
+            Suite::Bn254 => state::FORMAT,
+            Suite::Bls12_381 => state::BLS12_381,
+        };
+        assert_eq!(a.to_bytes()[4..6], format.to_be_bytes());
+        assert_eq!(a.to_compact_bytes()[4..6], format.to_be_bytes());
+        assert_eq!(h.to_bytes()[4..6], format.to_be_bytes());
+        assert_eq!(Hub::peek(&h.to_bytes()).unwrap().phase, HubPhase::Funded);
+        // Every message of it is of its version, and of no other graph's.
         for out in a.pending().unwrap().iter().chain(&h.pending().unwrap()) {
             if let Out::Send(bytes) = out {
-                assert_eq!(&bytes[4..6], &wire::VERSION_WOTS.to_be_bytes());
+                assert_eq!(&bytes[4..6], &version.to_be_bytes());
                 assert!(Envelope::from_bytes_for(bytes, graph_id).is_ok());
                 assert!(Envelope::from_bytes_for(bytes, graph_id - 1).is_err());
             }
@@ -3879,20 +4507,27 @@ mod tests {
         // The hub responds and asserts under its Winternitz key.
         let response = ho.respond(&h.keys, 1024).unwrap();
         assert_eq!(crate::graph::responded(&ho.base, &response).unwrap(), 1024);
-        let proof = lichen_babe::statement::mock_prove(&journal(&ao.base));
+        let proof = lichen_babe::statement::mock_prove(suite, &journal(&ao.base));
         let asserted = ho.assert(&h.keys, &proof).unwrap();
         let assertion = ao.assertion(&asserted).unwrap();
         assert!(assertion.preimages.is_empty() && assertion.wots.is_some());
         assert_eq!(assertion.digits, crate::dispute::asserted_digits(&proof));
         // No π2 and π3 on chain: she checks with the ones the hub shows.
         let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(&proof);
-        assert!(ao
-            .verify_assertion_with(&asserted, &[pi2, pi3].concat())
-            .unwrap());
+        let (g2, g1) = graph::pi23_bytes(suite);
+        assert_eq!((pi2.len(), pi3.len()), (g2, g1));
+        let pair = [pi2, pi3].concat();
+        assert!(ao.verify_assertion_with(&asserted, &pair).unwrap());
+        assert!(assertion.proof_with(&pair[1..]).is_none());
+        assert!(assertion.proof_with(&[&pair[..], &[0]].concat()).is_none());
         // Its witness is Lichen's Winternitz one, much lighter than 254
         // Lamport preimages' (7,700 vB).
         eprintln!("graph 18 assert: {} vB", asserted.vsize());
-        assert!(asserted.vsize() < 4_000);
+        // On BLS12-381 π1 is of half as many digits again.
+        match suite {
+            Suite::Bn254 => assert!(asserted.vsize() < 4_000),
+            Suite::Bls12_381 => assert!(asserted.vsize() < 6_000),
+        }
         let challenge = ao.challenge(&a.keys, &asserted).unwrap();
         eprintln!("graph 18 challenge_assert: {} vB", challenge.vsize());
         let (i, bytes) = &stored_instance[0];
@@ -3939,7 +4574,17 @@ mod tests {
     /// the compact formats are not taken for each other.
     #[test]
     fn a_compact_snapshot_regenerates_its_dealing_and_is_not_a_whole_one() {
-        let (a, _, ctx, _) = funded_opening(&testing::base(&[3; 32]));
+        a_compact_snapshot_of(&testing::base(&[3; 32]));
+    }
+
+    #[test]
+    fn a_compact_snapshot_on_bls12_381_regenerates_its_dealing() {
+        let graph = crate::BLS12_381_GRAPH;
+        a_compact_snapshot_of(&testing::base_at(&[graph as u8; 32], graph));
+    }
+
+    fn a_compact_snapshot_of(b: &Base) {
+        let (a, _, ctx, _) = funded_opening(b);
         let whole = a.to_bytes();
         let compact = a.to_compact_bytes();
         let loaded = Holder::load_compact(&compact, &[1; 32], &ctx).unwrap();
@@ -4164,7 +4809,10 @@ mod tests {
             lichen_contract::payout::Word::new(1024)
         );
         assert_eq!(crate::graph::responded(&ho.base, &response).unwrap(), 1024);
-        let proof = lichen_babe::statement::mock_prove(&journal(&ao.base));
+        let proof = lichen_babe::statement::mock_prove(
+            crate::suite(ao.base.parts().graph.id).unwrap(),
+            &journal(&ao.base),
+        );
         let asserted = ho.assert(&h.keys, &proof).unwrap();
         // No π2 and π3 on chain: she checks with the ones the hub shows.
         let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(&proof);
@@ -4180,7 +4828,7 @@ mod tests {
         let r = &ao.base.parts().recipe;
         let unbound = |seed: [u8; 32]| {
             lichen_babe::vsss::deal(
-                lichen_babe::setup::DIGITS,
+                crate::suite(ao.base.parts().graph.id).unwrap().digits(),
                 (r.instances - r.kept) as usize,
                 &mut <rand_chacha::ChaCha20Rng as rand_core::SeedableRng>::from_seed(seed),
             )
@@ -4227,19 +4875,28 @@ mod tests {
             .unwrap()
             .is_some());
         // Of another π1 than the block's: none.
-        let other = lichen_babe::statement::mock_prove(b"another statement");
+        let other = lichen_babe::statement::mock_prove(
+            crate::suite(ao.base.parts().graph.id).unwrap(),
+            b"another statement",
+        );
         assert!(ho
             .answer(&mined, Some(other), &challenged, *i, bytes)
             .unwrap()
             .is_none());
-        let mut bad = Instance::from_bytes(bytes).unwrap();
-        bad.gc.ands.pop();
+        let mut bad = Instance::from_bytes(Suite::Bn254, bytes).unwrap();
+        let Instance::Bn254(inner) = &mut bad else {
+            unreachable!()
+        };
+        inner.gc.ands.pop();
         assert!(ho
             .answer(&asserted, None, &challenge, *i, &bad.to_bytes())
             .unwrap()
             .is_none());
-        let mut bad = Instance::from_bytes(bytes).unwrap();
-        bad.hmsg[0] ^= 1;
+        let mut bad = Instance::from_bytes(Suite::Bn254, bytes).unwrap();
+        let Instance::Bn254(inner) = &mut bad else {
+            unreachable!()
+        };
+        inner.hmsg[0] ^= 1;
         assert!(ho
             .answer(&asserted, None, &challenge, *i, &bad.to_bytes())
             .unwrap()

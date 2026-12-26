@@ -216,6 +216,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ark-bls12-381"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3df4dcc01ff89867cd86b0da835f23c3f02738353aaee7dde7495af71363b8d5"
+dependencies = [
+ "ark-ec",
+ "ark-ff",
+ "ark-serialize",
+ "ark-std",
+]
+
+[[package]]
 name = "ark-bn254"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3859,6 +3871,10 @@ name = "licash-hub-service"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "ark-bls12-381",
+ "ark-ec",
+ "ark-ff",
+ "ark-serialize",
  "axum",
  "bitcoin",
  "bitcoincore-rpc",
@@ -3870,10 +3886,12 @@ dependencies = [
  "libc",
  "licash",
  "licash-api",
+ "licash-chain",
  "licash-chain-client",
  "licash-contract",
  "licash-contracts",
  "licash-dashboard",
+ "licash-hp",
  "licash-hub",
  "licash-nostr",
  "licash-notify",
@@ -3886,10 +3904,13 @@ dependencies = [
  "licash-transport",
  "licash-wallet",
  "licash-witness",
+ "lichen-babe",
  "lichen-btc",
  "nostr-sdk",
  "rand_core 0.6.4",
+ "reqwest",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
@@ -4272,7 +4293,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sp1-verifier",
+ "sp1-verifier 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "tempfile",
  "tokio",
  "tracing",
@@ -4333,9 +4354,10 @@ dependencies = [
 [[package]]
 name = "lichen-babe"
 version = "0.4.5"
-source = "git+https://github.com/lichenbtc-org/lichen?rev=78b6fb07dff3e1b2e2531742fc0e38571c0cd965#78b6fb07dff3e1b2e2531742fc0e38571c0cd965"
+source = "git+https://github.com/lichenbtc-org/lichen?rev=baebfdf70f783e2768eb7bc4a11c3542c2921be0#baebfdf70f783e2768eb7bc4a11c3542c2921be0"
 dependencies = [
  "anyhow",
+ "ark-bls12-381",
  "ark-bn254",
  "ark-ec",
  "ark-ff",
@@ -4355,7 +4377,8 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "sha2 0.10.9",
- "sp1-verifier",
+ "sp1-verifier 6.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sp1-verifier 6.10.0 (git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9)",
 ]
 
 [[package]]
@@ -4380,7 +4403,7 @@ dependencies = [
 [[package]]
 name = "lichen-contract"
 version = "0.4.5"
-source = "git+https://github.com/lichenbtc-org/lichen?rev=78b6fb07dff3e1b2e2531742fc0e38571c0cd965#78b6fb07dff3e1b2e2531742fc0e38571c0cd965"
+source = "git+https://github.com/lichenbtc-org/lichen?rev=baebfdf70f783e2768eb7bc4a11c3542c2921be0#baebfdf70f783e2768eb7bc4a11c3542c2921be0"
 dependencies = [
  "anyhow",
  "bitcoin",
@@ -4393,7 +4416,7 @@ dependencies = [
 [[package]]
 name = "lichen-payout"
 version = "0.4.5"
-source = "git+https://www.github.com/lichenbtc-org/lichen?rev=78b6fb07dff3e1b2e2531742fc0e38571c0cd965#78b6fb07dff3e1b2e2531742fc0e38571c0cd965"
+source = "git+https://www.github.com/lichenbtc-org/lichen?rev=baebfdf70f783e2768eb7bc4a11c3542c2921be0#baebfdf70f783e2768eb7bc4a11c3542c2921be0"
 
 [[package]]
 name = "lichen-risc0"
@@ -5147,6 +5170,15 @@ dependencies = [
  "primeorder",
  "rand_core 0.6.4",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "pairing"
+version = "0.23.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81fec4625e73cf41ef4bb6846cafa6d44736525f442ba45e407c4a000a13996f"
+dependencies = [
+ "group",
 ]
 
 [[package]]
@@ -6791,6 +6823,39 @@ dependencies = [
  "sha2 0.10.9",
  "substrate-bn-succinct-rs",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sp1-verifier"
+version = "6.10.0"
+source = "git+https://github.com/succinctlabs/sp1?rev=3549a2730dd752524bb56913891f15b0270cbad9#3549a2730dd752524bb56913891f15b0270cbad9"
+dependencies = [
+ "ark-bls12-381",
+ "ark-ff",
+ "ark-groth16",
+ "ark-serialize",
+ "blake3",
+ "cfg-if",
+ "hex",
+ "lazy_static",
+ "sha2 0.10.9",
+ "sp1_bls12_381",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sp1_bls12_381"
+version = "0.8.0-sp1-6.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b2ad1e32db3c05d37e4385e3e48795f14d687a5797bf2eee0a7753d7eaa9661"
+dependencies = [
+ "cfg-if",
+ "ff",
+ "group",
+ "pairing",
+ "rand_core 0.6.4",
+ "sp1-lib",
+ "subtle",
 ]
 
 [[package]]

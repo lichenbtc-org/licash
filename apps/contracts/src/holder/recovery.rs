@@ -23,6 +23,7 @@ use licash_wallet::{
     first_spend, ClaimNote, ClaimSlot, FundedNote, LockClaim, PayoutState, Transport, Uncertified,
     Wallet,
 };
+use lichen_babe::Suite;
 use lichen_contract::Role;
 use serde::{Deserialize, Serialize};
 
@@ -44,8 +45,8 @@ const DUST: Amount = Amount::from_sat(330);
 /// reserve of hers ([`Run::slim_budget`]): a few coins of hers, and its two
 /// outputs.
 const COMMITMENT_VSIZE: u64 = 400;
-/// About a challenge's virtual size, its revealed secrets among it (20,717
-/// vB measured), and its fee child's.
+/// About a challenge's virtual size on BN254, its revealed secrets among
+/// it (20,717 vB measured), and its fee child's.
 const CHALLENGE_VB: u64 = 21_000;
 
 /// What a challenge pays of its own fee, of the contract's funds: its
@@ -53,15 +54,30 @@ const CHALLENGE_VB: u64 = 21_000;
 /// pay no less than the rest.
 const CHALLENGE_PAID: Amount = Amount::from_sat(20_000);
 
-/// The coin of hers to set aside, at the forced close of a contract, for
-/// a challenge's fee child should the hub's assertion be false: for twice
+/// [`CHALLENGE_VB`] and [`CHALLENGE_PAID`] of a challenge on BLS12-381,
+/// larger as its proof is: 25,418 vB measured, and 25,662 with its fee
+/// child.
+const CHALLENGE_BLS12_381: (u64, Amount) = (26_000, Amount::from_sat(25_000));
+
+/// The virtual size a challenge on `suite` and its fee child come to about,
+/// and what the challenge pays of its own fee.
+fn challenge_size(suite: Suite) -> (u64, Amount) {
+    match suite {
+        Suite::Bn254 => (CHALLENGE_VB, CHALLENGE_PAID),
+        Suite::Bls12_381 => CHALLENGE_BLS12_381,
+    }
+}
+
+/// The coin of hers to set aside, at the forced close of a contract on
+/// `suite`, for a challenge's fee child should the hub's assertion be false: for twice
 /// the challenge's fee at `rate`, her rate, the rate rising meanwhile,
 /// less what the challenge pays of it itself (`CHALLENGE_PAID`); and
 /// the most the challenge can win at most (`bound`, if known), as her
 /// child never pays more (`Run::challenge_bound`).
-pub fn challenge_reserve(rate: FeeRate, bound: Option<Amount>) -> Amount {
-    let twice = rate.fee_vb(CHALLENGE_VB * 2).unwrap_or(Amount::MAX);
-    let need = twice.checked_sub(CHALLENGE_PAID).unwrap_or(Amount::ZERO);
+pub fn challenge_reserve(suite: Suite, rate: FeeRate, bound: Option<Amount>) -> Amount {
+    let (vb, paid) = challenge_size(suite);
+    let twice = rate.fee_vb(vb * 2).unwrap_or(Amount::MAX);
+    let need = twice.checked_sub(paid).unwrap_or(Amount::ZERO);
     bound.map_or(need, |bound| need.min(bound))
 }
 
@@ -69,26 +85,31 @@ pub fn challenge_reserve(rate: FeeRate, bound: Option<Amount>) -> Amount {
 /// child of `coin`, her coin for it, paying no more than `bound` (what the
 /// challenge wins, if known): to tell her, before she forces a close, how
 /// high the chain's rates may be for a challenge to get in.
-pub fn challenge_rate(coin: Amount, bound: Option<Amount>) -> f64 {
+pub fn challenge_rate(suite: Suite, coin: Amount, bound: Option<Amount>) -> f64 {
+    let (vb, floor) = challenge_size(suite);
     let child = bound.map_or(coin, |bound| coin.min(bound));
-    let paid = child.checked_add(CHALLENGE_PAID).unwrap_or(Amount::MAX);
-    paid.to_sat() as f64 / CHALLENGE_VB as f64
+    let paid = child.checked_add(floor).unwrap_or(Amount::MAX);
+    paid.to_sat() as f64 / vb as f64
 }
 
 /// The most a challenge of contract `id` in `wallet_file` can win before
-/// it is forced closed: its cap claimed whole, and the hub's reserve. None
-/// if its opening cannot be read: no bound.
+/// it is forced closed: its cap claimed whole, and the hub's reserve; and
+/// the curve it is on. If its opening cannot be read: no bound, and BN254,
+/// which every contract before graph 26 is on.
 pub fn challenge_bound_of<T: Transport>(
     wallet: &Wallet<T>,
     wallet_file: &std::path::Path,
     id: &[u8; 32],
     tip: u32,
-) -> Option<Amount> {
+) -> (Suite, Option<Amount>) {
     match super::inspect(wallet, wallet_file, id, tip) {
-        Ok(i) => Some(Amount::from_sat(u64::from(i.claim_limit) + i.hub_reserve)),
+        Ok(i) => {
+            let bound = u64::from(i.claim_limit) + i.hub_reserve;
+            (i.suite, Some(Amount::from_sat(bound)))
+        }
         Err(e) => {
             tracing::warn!(id = %crate::hex_id(id), "a contract's challenge not bounded: {e:#}");
-            None
+            (Suite::Bn254, None)
         }
     }
 }
@@ -109,10 +130,11 @@ pub fn challenge_marker(id: &[u8; 32]) -> Txid {
 pub fn challenge_shortfall<T: Transport>(
     wallet: &Wallet<T>,
     wallet_file: &std::path::Path,
+    suite: Suite,
     rate: FeeRate,
     bound: Option<Amount>,
 ) -> Result<Option<Amount>> {
-    let need = challenge_reserve(rate, bound);
+    let need = challenge_reserve(suite, rate, bound);
     let coins = super::coins(wallet, wallet_file)?;
     // Her publication may need one of her coins too, the smallest that
     // pays its fee: one besides it.
@@ -1028,6 +1050,16 @@ pub async fn advance<T: Transport, C: Chain>(
             }
             continue;
         }
+        if let Some(mock) = left_to(&store, wallet.network(), &row.id)? {
+            let why = format!(
+                "of the other mode on regtest: carried on by a process of {}",
+                super::mode_of(mock)
+            );
+            if row.error.as_deref() != Some(why.as_str()) {
+                store.recovery_error(&row.id, Some(&why))?;
+            }
+            continue;
+        }
         let result = match Run::load(wallet, chain, &store, wallet_file, &row.id, rate).await {
             Ok(run) => run.steps().await,
             Err(e) => Err(e),
@@ -1038,6 +1070,21 @@ pub async fn advance<T: Transport, C: Chain>(
         }
     }
     list(&store)
+}
+/// Whether the recovery of contract `id` is left to a process of the other
+/// mode ([`super::other_mode`]): the contract's, if so, said once.
+fn left_to(store: &Store, network: ChainProfile, id: &[u8; 32]) -> Result<Option<bool>> {
+    if network != ChainProfile::Core30DefaultRegtest {
+        return Ok(None);
+    }
+    let Some(c) = store.list()?.into_iter().find(|c| &c.id == id) else {
+        return Ok(None);
+    };
+    if !crate::trust(network).is_ok_and(|t| super::other_mode(network, c.mock, &t)) {
+        return Ok(None);
+    }
+    super::left_for_its_mode(id, c.mock);
+    Ok(Some(c.mock))
 }
 /// The coins her recoveries in `wallet_file` need of hers on Bitcoin now, each to
 /// be paid out of her notes to an address of her own, through a swap
@@ -1065,6 +1112,9 @@ pub async fn fee_needs<T: Transport, C: Chain>(
         }
         if stage == Stage::Claimed && store.request_guard(&row.id)? == Some(RequestGuard::Restored)
         {
+            continue;
+        }
+        if left_to(&store, wallet.network(), &row.id)?.is_some() {
             continue;
         }
         let state = State::decode(&row)?;
@@ -2271,7 +2321,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
     fn slim_challenge(&self) -> Amount {
         let parts = self.o.base.parts();
         let bound = u64::from(parts.cap) * parts.graph.unit_sats + parts.graph.reserve_hub;
-        challenge_reserve(self.rate, Some(Amount::from_sat(bound)))
+        challenge_reserve(self.suite(), self.rate, Some(Amount::from_sat(bound)))
     }
 
     /// In a contract without a reserve of hers, whether her coins on
@@ -2749,7 +2799,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         if (self.wallet.silent_coins()?.iter()).any(|c| c.spending == Some(marker)) {
             return Ok(None);
         }
-        let need = challenge_reserve(self.rate, self.challenge_bound_or_none(state));
+        let need = challenge_reserve(self.suite(), self.rate, self.challenge_bound_or_none(state));
         let free = super::coins(self.wallet, self.wallet_file)?;
         if free.iter().any(|c| c.value >= need.to_sat()) {
             return Ok(None);
@@ -3448,7 +3498,6 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         );
         let body = self.keys.sign_as_claim(&digest).to_vec();
         let bytes = super::fold::post(self.wallet, &hub, &url, body).await?;
-        ensure!(bytes.len() == 96, "{} bytes, not π2 and π3", bytes.len());
         self.o.verify_assertion_with(assertion, &bytes)
     }
 
@@ -3745,7 +3794,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         if coins.iter().any(|c| c.spending == Some(marker)) {
             return Ok(());
         }
-        let need = challenge_reserve(self.rate, self.challenge_bound_or_none(state));
+        let need = challenge_reserve(self.suite(), self.rate, self.challenge_bound_or_none(state));
         let free = super::coins(self.wallet, self.wallet_file)?;
         match free
             .iter()
@@ -3788,6 +3837,11 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         Ok(Some(
             unit * u64::from(b) + self.o.babe.spec.terms.reserve_hub,
         ))
+    }
+
+    /// The curve of the graph her contract's opening was read under.
+    fn suite(&self) -> Suite {
+        licash_contract::suite(self.o.base.parts().graph.id).unwrap_or(Suite::Bn254)
     }
 
     /// [`Self::challenge_bound`], or none if it cannot be read: the coin
@@ -4668,6 +4722,7 @@ mod tests {
         let sat = Amount::from_sat;
         let rate = |vb| FeeRate::from_sat_per_vb(vb).unwrap();
         // Twice 21,000 vB at the rate, less the 20,000 sat it pays itself.
+        let challenge_reserve = |rate, bound| challenge_reserve(Suite::Bn254, rate, bound);
         assert_eq!(challenge_reserve(rate(2), None), sat(64_000));
         assert_eq!(challenge_reserve(rate(9), None), sat(358_000));
         // At its own floor, it pays most of it.
@@ -4679,17 +4734,25 @@ mod tests {
         // A rate past reckoning: the bound, if any.
         let wild = FeeRate::from_sat_per_kwu(u64::MAX);
         assert_eq!(challenge_reserve(wild, Some(sat(285_000))), sat(285_000));
+        // On BLS12-381, twice 26,000 vB at the rate, less the 25,000 sat.
+        let bls = |vb| super::challenge_reserve(Suite::Bls12_381, rate(vb), None);
+        assert_eq!(bls(2), sat(79_000));
+        assert_eq!(bls(1), sat(27_000));
     }
 
     #[test]
     fn a_challenge_pays_its_floor_and_what_her_coin_adds_up_to_what_it_wins() {
         let sat = Amount::from_sat;
+        let challenge_rate = |coin, bound| challenge_rate(Suite::Bn254, coin, bound);
         // Her coin of 64,000 sat and its 20,000: 4 sat/vB over 21,000 vB.
         assert_eq!(challenge_rate(sat(64_000), None), 4.0);
         // No coin: its floor alone, under 1 sat/vB of the whole.
         assert!(challenge_rate(Amount::ZERO, None) < 1.0);
         // Her coin above what it wins: the child pays no more than that.
         assert_eq!(challenge_rate(sat(1_000_000), Some(sat(64_000))), 4.0);
+        // On BLS12-381, her coin of 79,000 sat and its 25,000 over 26,000 vB.
+        let bls = super::challenge_rate(Suite::Bls12_381, sat(79_000), None);
+        assert_eq!(bls, 4.0);
     }
 
     #[test]

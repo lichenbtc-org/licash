@@ -23,6 +23,7 @@ use licash_contract::{
     },
     MAX_INSTANCES,
 };
+use lichen_babe::Suite;
 use lichen_btc::bitcoin::{
     absolute,
     consensus::serialize,
@@ -719,7 +720,7 @@ fn own_key() -> std::sync::Arc<lichen_babe::sp1::Key> {
     let first = bytes[292..324].to_vec();
     bytes.copy_within(324..356, 292);
     bytes[324..356].copy_from_slice(&first);
-    std::sync::Arc::new(lichen_babe::sp1::Key::from_verified_setup(&bytes).unwrap())
+    std::sync::Arc::new(lichen_babe::sp1::Key::from_verified_setup(Suite::Bn254, &bytes).unwrap())
 }
 
 fn open_input(o: &Open) -> Value {
@@ -750,7 +751,7 @@ fn opens(f: &mut File) {
     let section = "Open";
     let open = holder_open();
     let bytes = open.encode();
-    assert_eq!(Open::decode(&bytes).unwrap(), open);
+    assert_eq!(Open::decode(&bytes, Suite::Bn254).unwrap(), open);
     f.vector(
         "open/mock",
         section,
@@ -765,7 +766,7 @@ fn opens(f: &mut File) {
     };
     let own_bytes = own.encode();
     assert_eq!(own_bytes.len(), bytes.len() + OWN_KEY_BYTES);
-    assert_eq!(Open::decode(&own_bytes).unwrap(), own);
+    assert_eq!(Open::decode(&own_bytes, Suite::Bn254).unwrap(), own);
     f.vector(
         "open/own-setup",
         section,
@@ -844,7 +845,7 @@ fn opens(f: &mut File) {
         ("own-setup-one-more", [own_bytes.as_slice(), &[0]].concat()),
     ];
     for (name, bytes) in refused {
-        assert!(Open::decode(&bytes).is_err(), "{name}");
+        assert!(Open::decode(&bytes, Suite::Bn254).is_err(), "{name}");
         f.vector(
             &format!("open/read-{name}"),
             section,
@@ -941,7 +942,7 @@ fn setups(f: &mut File) {
     ];
     for (name, bytes) in refused {
         assert!(
-            lichen_babe::sp1::Key::from_verified_setup(&bytes).is_err(),
+            lichen_babe::sp1::Key::from_verified_setup(Suite::Bn254, &bytes).is_err(),
             "{name}"
         );
         f.vector(

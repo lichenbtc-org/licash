@@ -5,6 +5,7 @@
 use super::*;
 use crate::keys::DERIVATION;
 use crate::wire::{Reader, Writer};
+use lichen_babe::Suite;
 use lichen_btc::bitcoin::hashes::sha256;
 
 const MAGIC: [u8; 4] = *b"LCOS";
@@ -33,6 +34,11 @@ const DENOMINATIONS: std::ops::RangeInclusive<u16> = 8..=9;
 /// A snapshot is of 11 exactly when its Open carries a key: one of SP1's is
 /// of 10.
 pub const OWN_KEY: u16 = 11;
+/// 13: as 10, of a contract on BLS12-381 ([`crate::BLS12_381_GRAPH`]).
+/// 12 is no format.
+pub const BLS12_381: u16 = 13;
+/// 14: as 11, of a contract on BLS12-381.
+pub const BLS12_381_OWN_KEY: u16 = 14;
 
 /// Whether `state` (its first bytes are enough) is a snapshot of a contract
 /// proven with RISC Zero in millisatoshis: one this release refuses, for
@@ -40,6 +46,22 @@ pub const OWN_KEY: u16 = 11;
 /// and 6) is refused as the release before refuses it.
 pub fn risc_zero(state: &[u8]) -> bool {
     state.len() >= 6 && state[..4] == MAGIC && u16::from_be_bytes([state[4], state[5]]) == RISC_ZERO
+}
+
+/// The format of the snapshot `state` (its first bytes are enough), of
+/// either side: none of bytes that are no snapshot, an error of one cut
+/// short or of a format this build writes none of.
+pub fn snapshot_format(state: &[u8]) -> Result<Option<u16>> {
+    if !state.starts_with(&MAGIC) && !state.starts_with(&COMPACT) {
+        return Ok(None);
+    }
+    let bytes = state.get(4..6).context("a snapshot cut short")?;
+    let format = u16::from_be_bytes([bytes[0], bytes[1]]);
+    ensure!(
+        [FORMAT, OWN_KEY, BLS12_381, BLS12_381_OWN_KEY].contains(&format),
+        "opening state format {format}, unknown"
+    );
+    Ok(Some(format))
 }
 
 #[derive(Clone, Debug)]
@@ -59,19 +81,36 @@ pub struct Deadlines {
     /// it may reclaim her claim's slot.
     pub publication_window: u16,
 }
-/// The format of a snapshot whose Open is `open`.
-fn format_of(open: Option<&wire::Open>) -> u16 {
-    match open.is_some_and(|o| o.setup.is_some()) {
-        true => OWN_KEY,
-        false => FORMAT,
+/// The format of a snapshot of a contract on `suite` whose Open is `open`.
+fn format_of(suite: Suite, open: Option<&wire::Open>) -> u16 {
+    match (suite, open.is_some_and(|o| o.setup.is_some())) {
+        (Suite::Bn254, false) => FORMAT,
+        (Suite::Bn254, true) => OWN_KEY,
+        (Suite::Bls12_381, false) => BLS12_381,
+        (Suite::Bls12_381, true) => BLS12_381_OWN_KEY,
     }
 }
-/// Refused unless a snapshot of `format` has an Open as that format says.
-fn keyed(format: u16, open: Option<&wire::Open>) -> Result<()> {
+/// The curve of the graph of a quote a machine holds, which its
+/// constructor checked.
+fn held(quote: &Quote) -> Suite {
+    crate::suite(quote.graph.id).expect("a machine of a graph of a known curve")
+}
+/// The curve of graph `graph`, refused unless a snapshot of `format` is of
+/// a contract on it.
+fn curve(format: u16, graph: u32) -> Result<Suite> {
+    let suite = crate::suite(graph)?;
     ensure!(
-        format_of(open) == format,
-        "opening state format {format} of an Open that says {}",
-        format_of(open)
+        matches!(format, BLS12_381 | BLS12_381_OWN_KEY) == (suite == Suite::Bls12_381),
+        "opening state format {format} of a graph of id {graph}, on another curve"
+    );
+    Ok(suite)
+}
+/// Refused unless a snapshot of `format` has an Open as that format says.
+fn keyed(format: u16, suite: Suite, open: Option<&wire::Open>) -> Result<()> {
+    let says = format_of(suite, open);
+    ensure!(
+        says == format,
+        "opening state format {format} of an Open that says {says}"
     );
     Ok(())
 }
@@ -117,12 +156,8 @@ fn read_as(magic: [u8; 4], bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8, u1
         "opening state format {format}, of notes in denominations: the release before value notes plays it until the contract closes"
     );
     ensure!(
-        format <= OWN_KEY,
+        [FORMAT, OWN_KEY, BLS12_381, BLS12_381_OWN_KEY].contains(&format),
         "opening state format {format}, of a later release: update"
-    );
-    ensure!(
-        format == FORMAT || format == OWN_KEY,
-        "unsupported opening state format"
     );
     ensure!(r.u8()? == DERIVATION, "another key derivation");
     ensure!(r.u8()? == side, "another opening side");
@@ -227,9 +262,27 @@ impl Holder {
     /// does not read is refused, as [`Holder::load`] refuses it. The graph
     /// she signs keeps the quote's reserve ([`Holder::load`] checks it).
     pub fn reserve(bytes: &[u8]) -> Result<u64> {
-        let (mut r, _, _) = read(bytes, 0)?;
+        let (mut r, _, format) = read(bytes, 0)?;
         r.take(32)?;
-        Ok(r.quote()?.graph.reserve_alice)
+        let graph = r.quote()?.graph;
+        curve(format, graph.id)?;
+        Ok(graph.reserve_alice)
+    }
+
+    /// The graph of the contract stored in `bytes`, whole or compact, read
+    /// from its header and quote alone: what a caller's own rule on graphs
+    /// is applied to before loading it. A graph of another curve than the
+    /// snapshot's format is refused.
+    pub fn graph_of(bytes: &[u8]) -> Result<u32> {
+        let magic = match bytes.starts_with(&COMPACT) {
+            true => COMPACT,
+            false => MAGIC,
+        };
+        let (mut r, _, format) = read_as(magic, bytes, 0)?;
+        r.take(32)?;
+        let graph = r.quote()?.graph.id;
+        curve(format, graph)?;
+        Ok(graph)
     }
 
     /// The deadlines of her contract, as the opening stored in `bytes` has
@@ -244,14 +297,16 @@ impl Holder {
     /// ([`Holder::load`] refuses terms that differ from what her quote and
     /// Open make of them).
     pub fn deadlines(bytes: &[u8]) -> Result<Deadlines> {
-        let (mut r, _, _) = read(bytes, 0)?;
+        let (mut r, _, format) = read(bytes, 0)?;
         r.take(32)?;
-        let publication_window = r.quote()?.graph.publication_window;
+        let graph = r.quote()?.graph;
+        let suite = curve(format, graph.id)?;
         r.blob()?;
-        let open = wire::Open::decode(r.blob()?)?;
+        let open = wire::Open::decode(r.blob()?, suite)?;
+        keyed(format, suite, Some(&open))?;
         Ok(Deadlines {
             request_height: open.wanted.request_height,
-            publication_window,
+            publication_window: graph.publication_window,
         })
     }
 
@@ -275,7 +330,8 @@ impl Holder {
         self.write(COMPACT, commit_without_dealing)
     }
     fn write(&self, magic: [u8; 4], commit: impl FnOnce(&wire::Commit) -> Vec<u8>) -> Vec<u8> {
-        let mut w = begin(magic, 0, self.phase() as u8, format_of(Some(&self.open)));
+        let format = format_of(held(&self.quote), Some(&self.open));
+        let mut w = begin(magic, 0, self.phase() as u8, format);
         w.bytes(&self.id);
         w.quote(&self.quote);
         w.blob(&self.checkpoint.to_bytes());
@@ -313,16 +369,17 @@ impl Holder {
         let id = r.array()?;
         let quote = r.quote()?;
         let checkpoint = Checkpoint::from_bytes(r.blob()?)?;
-        let open = wire::Open::decode(r.blob()?)?;
-        keyed(format, Some(&open))?;
+        let suite = curve(format, quote.graph.id)?;
+        let open = wire::Open::decode(r.blob()?, suite)?;
+        keyed(format, suite, Some(&open))?;
         let terms = get(&mut r, wire::Terms::decode)?;
         let commit = match compact {
             true => get(&mut r, commit_missing_dealing)?,
-            false => get(&mut r, wire::Commit::decode)?,
+            false => get(&mut r, |b| wire::Commit::decode(b, suite))?,
         };
         let hmsg = r.hashes()?;
         let kept = get(&mut r, |b| Ok(wire::Choose::decode(b)?.kept))?;
-        let offer = get(&mut r, wire::Offer::decode)?;
+        let offer = get(&mut r, |b| wire::Offer::decode(b, suite))?;
         let consent = get(&mut r, wire::Consent::decode)?;
         let signed = get(&mut r, tx)?;
         let funded = get(&mut r, tx)?;
@@ -467,7 +524,8 @@ impl Holder {
 
 impl Hub {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut w = begin(MAGIC, 1, self.phase() as u8, format_of(self.open.as_ref()));
+        let format = format_of(held(&self.quote), self.open.as_ref());
+        let mut w = begin(MAGIC, 1, self.phase() as u8, format);
         w.bytes(&self.secret);
         w.quote(&self.quote);
         put(&mut w, self.id.as_ref(), |id| id.to_vec());
@@ -510,12 +568,13 @@ impl Hub {
             .context("unknown hub phase")?;
         let secret = r.array()?;
         let quote = r.quote()?;
+        let suite = curve(format, quote.graph.id)?;
         let mut h = Self::with(&secret, quote, None);
         h.id = get(&mut r, |b| Ok(b.try_into()?))?;
-        h.open = get(&mut r, wire::Open::decode)?;
-        keyed(format, h.open.as_ref())?;
+        h.open = get(&mut r, |b| wire::Open::decode(b, suite))?;
+        keyed(format, suite, h.open.as_ref())?;
         h.base = get(&mut r, |b| Ok(Base::from_bytes(b)?))?;
-        h.commit = get(&mut r, wire::Commit::decode)?;
+        h.commit = get(&mut r, |b| wire::Commit::decode(b, suite))?;
         h.kept = get(&mut r, |b| Ok(wire::Choose::decode(b)?.kept))?;
         h.draft = get(&mut r, |b| {
             let mut r = Reader(b);
@@ -523,7 +582,7 @@ impl Hub {
             r.end()?;
             Ok(out)
         })?;
-        h.opened = get(&mut r, wire::Opened::decode)?;
+        h.opened = get(&mut r, |b| wire::Opened::decode(b, suite))?;
         let n = r.count(36)?;
         for _ in 0..n {
             let i = r.u32()?;
@@ -541,7 +600,7 @@ impl Hub {
             r.end()?;
             Ok((tx, prevouts))
         })?;
-        h.offer = get(&mut r, wire::Offer::decode)?;
+        h.offer = get(&mut r, |b| wire::Offer::decode(b, suite))?;
         h.consent = get(&mut r, wire::Consent::decode)?;
         h.signed = get(&mut r, tx)?;
         h.funded = get(&mut r, tx)?;
@@ -707,11 +766,16 @@ impl Hub {
             .get(phase as usize)
             .context("unknown hub phase")?;
         r.take(32)?;
-        r.quote()?;
+        let graph = r.quote()?.graph.id;
+        let suite = curve(format, graph)?;
         let id = get(&mut r, |b| Ok(b.try_into()?))?.context("no opening ID")?;
-        let open = get(&mut r, wire::Open::decode)?.context("no Open")?;
-        keyed(format, Some(&open))?;
+        let open = get(&mut r, |b| wire::Open::decode(b, suite))?.context("no Open")?;
+        keyed(format, suite, Some(&open))?;
         let base = get(&mut r, |b| Ok(Base::from_bytes(b)?))?.context("no Base")?;
+        ensure!(
+            base.parts().graph.id == graph,
+            "a snapshot's Base of another graph than its quote's"
+        );
         // Commit, Choose, the draft and Opened.
         for _ in 0..4 {
             skip(&mut r)?;

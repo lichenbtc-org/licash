@@ -473,6 +473,7 @@ mod tests {
                 ppm_year_funded: 0,
                 year_blocks: 52_560,
                 own_setup_fee: None,
+                own_setup_bls12_381: false,
             },
             funds,
             full,
