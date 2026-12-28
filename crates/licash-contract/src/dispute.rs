@@ -2,14 +2,12 @@
 //! dispute. Chain observation, durable intent, fee selection and broadcast
 //! remain the driver's responsibility.
 use anyhow::{ensure, Context, Result};
-use ark_bn254::Bn254;
-use ark_groth16::Proof;
 use licash_statement::Carrier;
 use lichen_babe::{
-    gadget,
     opening::{self, Garbler},
     reveal,
-    setup::{Instance, Secret, DIGITS},
+    setup::{Instance, Secret},
+    statement::Proof,
     vsss::{deal, Dealing},
 };
 use lichen_btc::{
@@ -36,8 +34,8 @@ use crate::{
 
 /// The digits of π1 of `proof` the hub's assertion signs with its
 /// one-time key: two proofs of the same digits sign the same.
-pub fn asserted_digits(proof: &Proof<Bn254>) -> Vec<u8> {
-    lichen_babe::setup::digits(&gadget::input(&proof.a))
+pub fn asserted_digits(proof: &Proof) -> Vec<u8> {
+    lichen_babe::setup::digits(&proof.pi1_bits())
 }
 
 pub fn presign<'a>(set: &'a [Presign], name: &str) -> Result<&'a Presign> {
@@ -333,7 +331,7 @@ impl Opening {
         let a = self.assertion(tx)?;
         Ok(a.proof_with(pair).is_some_and(|p| self.verifies(&p)))
     }
-    fn verifies(&self, proof: &Proof<Bn254>) -> bool {
+    fn verifies(&self, proof: &Proof) -> bool {
         graph::kind(&self.base, self.mock, self.setup.as_ref())
             .is_ok_and(|k| k.verify(&graph::journal(&self.base), proof))
     }
@@ -374,7 +372,7 @@ impl Opening {
             return Ok(garbler.reveal(digits));
         }
         let (dealer, dealing) = deal(
-            DIGITS,
+            crate::suite(self.base.parts().graph.id)?.digits(),
             (n - m) as usize,
             &mut ChaCha20Rng::from_seed(keys.garbler.derive_bytes("dealing")),
         );
@@ -452,7 +450,7 @@ impl HubOpening {
             outputs,
         )
     }
-    pub fn assert(&self, keys: &HubKeys, proof: &Proof<Bn254>) -> Result<Transaction> {
+    pub fn assert(&self, keys: &HubKeys, proof: &Proof) -> Result<Transaction> {
         ensure!(keys.public() == self.hub, "another hub's keys");
         let digits = asserted_digits(proof);
         let signed = keys.pi1.sign(&digits);
@@ -466,7 +464,7 @@ impl HubOpening {
     pub fn answer(
         &self,
         asserted: &Transaction,
-        own: Option<Proof<Bn254>>,
+        own: Option<Proof>,
         challenge: &Transaction,
         i: u32,
         bytes: &[u8],
@@ -476,10 +474,11 @@ impl HubOpening {
             .iter()
             .position(|n| *n == i)
             .context("instance not kept")?;
-        let Some(inst) = Instance::from_bytes(bytes) else {
+        let suite = crate::suite(self.base.parts().graph.id)?;
+        let Some(inst) = Instance::from_bytes(suite, bytes) else {
             return Ok(None);
         };
-        if inst.hmsg != self.babe.hmsg()[k] {
+        if inst.hmsg() != self.babe.hmsg()[k] {
             return Ok(None);
         }
         check_link(&self.set, "assert", asserted)?;

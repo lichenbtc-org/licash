@@ -95,6 +95,15 @@ struct Cli {
     /// defaults to warn.
     #[arg(long, global = true, env = "LICASH_WALLET_LOG", value_enum)]
     log: Option<Log>,
+    /// Experimental, on regtest only: contracts on BLS12-381.
+    ///
+    /// Under the genuine programs in place of the mock ones, and your own
+    /// setup on that curve (`contract open --setup`), at a hub given the same
+    /// option. Refused on a wallet of another network. Not for production.
+    #[arg(long = "contracts-experimental-bls12-381", global = true,
+          env = "LICASH_WALLET_CONTRACTS_EXPERIMENTAL_BLS12_381",
+          value_parser = clap::builder::BoolishValueParser::new())]
+    contracts_experimental_bls12_381: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -952,6 +961,12 @@ fn transport_at(
     Ok((http, tor))
 }
 
+/// Turn the experiment on for a wallet of `network`
+/// ([`licash_contracts::experiment_bls12_381`]).
+fn experiment_bls12_381(network: ChainProfile) -> anyhow::Result<()> {
+    licash_contracts::experiment_bls12_381(network).context("--contracts-experimental-bls12-381")
+}
+
 async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyhow::Result<()> {
     let path = match cli.wallet.as_ref() {
         Some(path) => path.clone(),
@@ -979,6 +994,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             hubs: asked,
             discover,
         } => {
+            if cli.contracts_experimental_bls12_381 {
+                experiment_bls12_381(network)?;
+            }
             if restore {
                 let route = route(tor, cli.proxy.as_deref())?;
                 return restore::init(&path, network, transport, (route, asked, discover), json)
@@ -1039,6 +1057,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         );
     }
     let wallet = Wallet::open(&path, transport)?;
+    if cli.contracts_experimental_bls12_381 {
+        experiment_bls12_381(wallet.network())?;
+    }
     if !cli.no_collect {
         let background = background::Collection::new(path.clone(), &cli);
         background.report();
@@ -1677,7 +1698,12 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     chain,
                 },
         } => {
-            let setup = setup.as_deref().map(setup::key_of).transpose()?;
+            let suite = match cli.contracts_experimental_bls12_381 {
+                true => lichen_babe::Suite::Bls12_381,
+                false => lichen_babe::Suite::Bn254,
+            };
+            let key = |dir| setup::key_of(dir, suite);
+            let setup = setup.as_deref().map(key).transpose()?;
             let ask = contract::Asked {
                 blocks,
                 max_price,

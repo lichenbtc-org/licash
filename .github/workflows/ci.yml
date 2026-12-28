@@ -554,6 +554,29 @@ jobs:
       - name: The patched ceremony's own tests
         working-directory: sp1/setup/gnark
         run: go test ./backend/groth16/bn254/mpcsetup/
+  # The same on BLS12-381, for SP1's unreleased wrapper on that curve.
+  setup-bls12-381:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: sp1/setup-bls12-381
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: sp1/setup-bls12-381/go.mod
+          cache-dependency-path: sp1/setup-bls12-381/go.sum
+      - name: The gnark SP1 links for BLS12-381, at its pinned hash, with our patch
+        run: ./prepare.sh
+      - run: test -z "$(gofmt -l main.go setup_test.go)"
+      - run: go vet ./...
+      - run: go test ./...
+      - name: The patched ceremony's own tests
+        working-directory: sp1/setup-bls12-381/gnark
+        run: go test ./backend/groth16/bls12-381/mpcsetup/
   chain:
     runs-on: ubuntu-latest
     timeout-minutes: 20

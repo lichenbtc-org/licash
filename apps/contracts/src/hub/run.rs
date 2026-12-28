@@ -8,6 +8,7 @@ use bitcoin::{OutPoint, TxOut};
 use licash::base::Base;
 use licash_contract::opening::{Context, Hub, HubPhase, Input, Out, Quote};
 use licash_contract::wire::{self, Envelope, Kind, Writer};
+use lichen_babe::Suite;
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
@@ -61,6 +62,12 @@ fn not_found() -> Refused {
 impl Openings {
     /// A holder's [`Opening`]: refused unless on the hub's terms, at a
     /// recent block of its chain, of a deposit confirmed as she says.
+    ///
+    /// One naming a setup of hers on BLS12-381 is refused here, new or sent
+    /// again, whatever the hub's trust quotes, but in the experiment on
+    /// regtest ([`crate::experiment_bls12_381`]): the gate to lift once
+    /// contracts open on that curve (docs/sp1.md, "From experimental to
+    /// usable").
     pub async fn open(self: &Arc<Self>, body: &[u8]) -> Result<Answer, Refused> {
         let opening = Opening::decode(body).map_err(Refused::bad)?;
         // Of its graph's version: a 3 for a graph of the Winternitz key, or a
@@ -70,7 +77,8 @@ impl Openings {
         if !matches!(envelope.kind, Kind::Open) {
             return Err(Refused::bad("an opening starts with an Open"));
         }
-        let open = wire::Open::decode(&envelope.body).map_err(Refused::bad)?;
+        let suite = licash_contract::suite(graph).map_err(Refused::bad)?;
+        let open = wire::Open::decode(&envelope.body, suite).map_err(Refused::bad)?;
         // Only the owner of the coin she deposits opens on it: anyone else
         // would bind the hub's deposit for her reserve, and a place among
         // the openings under way, to a coin not theirs. Her coin is checked
@@ -83,10 +91,17 @@ impl Openings {
         }
         // Under her own setup, one the hub holds checked and ready, of
         // the very key she names: proven only under it.
-        let own = open.setup.as_ref().map(|key| key.digest());
-        if let (Some(key), Some(digest)) = (&open.setup, &own) {
+        let own = open.setup.as_ref().map(|key| (suite, key.digest()));
+        if matches!(own, Some((Suite::Bls12_381, _)))
+            && !crate::experimental(self.timing().profile, &self.trust)
+        {
+            return Err(Refused::bad(
+                "no contract opens under a setup on BLS12-381 yet",
+            ));
+        }
+        if let (Some(key), Some((_, digest))) = (&open.setup, &own) {
             self.terms_for(own)?;
-            if self.own_key(digest).as_ref() != Some(key.as_ref()) {
+            if self.own_key(suite, digest).as_ref() != Some(key.as_ref()) {
                 return Err(Refused::bad("her setup here is of another key"));
             }
         }
@@ -119,7 +134,7 @@ impl Openings {
             .map_err(Refused::bad)?;
         self.terms_of(&opening.quote, steps, own, new).await?;
         // Before she garbles for it; again, held, as it is funded.
-        self.room_for(&envelope.id, quote_cycles(&opening.quote))?;
+        self.room_for(&envelope.id, suite, quote_cycles(&opening.quote))?;
         let confirmed = self.confirmed(open.deposit, &open.coin).await;
         if !confirmed.map_err(Refused::unavailable)? {
             return Err(Refused::bad(
@@ -245,8 +260,9 @@ impl Openings {
 
     /// Refused, as stepping it would refuse it, unless opening `id` waits
     /// for her kept instances, or took them already (one sent again): told
-    /// before an upload's body, 25 MB, is read.
-    pub fn awaits_instances(&self, id: &[u8; 32]) -> Result<(), Refused> {
+    /// before an upload's body, 25 MB on BN254 and 66 MB on BLS12-381, is
+    /// read. The curve it is on.
+    pub fn awaits_instances(&self, id: &[u8; 32]) -> Result<Suite, Refused> {
         let row = self.store().row(id).map_err(Refused::unavailable)?;
         let row = row.ok_or_else(not_found)?;
         if row.abandoned {
@@ -254,23 +270,29 @@ impl Openings {
         }
         let peek = Hub::peek(&row.state).map_err(Refused::unavailable)?;
         match peek.phase {
-            HubPhase::Chosen | HubPhase::Offered => Ok(()),
+            HubPhase::Chosen | HubPhase::Offered => {
+                licash_contract::suite(peek.base.parts().graph.id).map_err(Refused::unavailable)
+            }
             phase => Err(Refused::bad(format!("no instance awaited at {phase:?}"))),
         }
     }
 
     /// Refused unless `quote` is the hub's: its terms surcharged at one of
-    /// `steps`, of a contract under her own setup `own` (its digest) if
-    /// named, checkpointed at a block of its best chain buried as a new
+    /// `steps`, of a contract under her own setup `own` (its curve and
+    /// digest) if named, checkpointed at a block of its best chain buried as a new
     /// quote's, at most [`MAX_AGE`] deeper, and kept as a lock checkpoint.
     async fn terms_of(
         &self,
         quote: &Quote,
         steps: std::ops::RangeInclusive<u32>,
-        own: Option<[u8; 32]>,
+        own: Option<super::setups::Id>,
         new: bool,
     ) -> Result<(), Refused> {
         let mut terms = self.terms_for(own)?;
+        if !new {
+            let begun = quote.graph.id == licash_contract::BLS12_381_GRAPH;
+            terms = terms.with_bls12_381_quotes(begun);
+        }
         if !new && quote.graph.id == licash::recovery::POINT_LOCKS_FROM {
             terms = terms.with_signature_quotes(false);
         }
@@ -400,7 +422,7 @@ impl Openings {
                     .opening_payout_script()
                     .await
                     .map_err(Refused::unavailable)?;
-                let hub = Hub::new(*quote, bounds, payout);
+                let hub = Hub::new(*quote, bounds, payout).map_err(Refused::bad)?;
                 let (hub, out) = stepped(&self.heavy, hub, Input::Message(message), ctx).await?;
                 self.reads(&hub).await?;
                 let out = self.keep(&id, out)?;
@@ -474,8 +496,9 @@ impl Openings {
                     let base = hub
                         .base()
                         .ok_or_else(|| Refused::unavailable("F before Base"))?;
-                    self.room_for(&id, base_cycles(base))?;
                     let p = base.parts();
+                    let suite = licash_contract::suite(p.graph.id).map_err(Refused::unavailable)?;
+                    self.room_for(&id, suite, base_cycles(base))?;
                     let hers = u64::from(p.graph.deposit_units) * p.graph.unit_sats;
                     let lent = u64::from(p.cap).saturating_sub(hers);
                     self.lends(&id, u32::try_from(lent).unwrap_or(u32::MAX))?;
@@ -564,39 +587,45 @@ impl Openings {
 
     /// Refused 503 unless the hub's prover makes, in an assert window (the
     /// shortest of theirs), the largest proof of an exit of each contract
-    /// it committed to and one of `cycles` for opening `id`, one after
-    /// another: their holders may all exit at once, and a claim it does not
-    /// prove in time is paid all it asks. Without a prover (the mock
+    /// it committed to and one of `cycles` on `suite` for opening `id`, one
+    /// after another: their holders may all exit at once, and a claim it
+    /// does not prove in time is paid all it asks. Without a prover (the mock
     /// authority's proofs), room for any.
-    pub(super) fn room_for(&self, id: &[u8; 32], cycles: u64) -> Result<(), Refused> {
+    pub(super) fn room_for(&self, id: &[u8; 32], suite: Suite, cycles: u64) -> Result<(), Refused> {
         let Some(prover) = &self.prover else {
             return Ok(());
         };
         let states = self.store().committed(id).map_err(Refused::unavailable)?;
-        let mut all = vec![cycles];
+        let mut beside = Vec::new();
         // The shortest window any of them is proven in: a contract opened
         // before the hub's terms changed keeps its own.
         let mut blocks = self.timing().proof_blocks();
         // The header chain's batch a dispute may wait for, made once for all
         // of them: the blocks since the last receipt are at most a day's.
         if let Some(chain) = &self.chain {
-            all.push(prover::chain_batch_cycles(chain.batch_blocks()));
+            let batch = prover::chain_batch_cycles(chain.batch_blocks());
+            beside.push((Suite::Bn254, batch));
         }
         for state in states {
             let peek = Hub::peek(&state).map_err(|e| {
                 Refused::unavailable(format!("a contract the hub committed to is unread: {e:#}"))
             })?;
-            all.push(base_cycles(&peek.base));
+            let theirs = licash_contract::suite(peek.base.parts().graph.id).map_err(|e| {
+                Refused::unavailable(format!("a contract the hub committed to is unread: {e:#}"))
+            })?;
+            beside.push((theirs, base_cycles(&peek.base)));
             blocks = blocks.min(terms::proof_blocks_of(&peek.base));
         }
-        let (need, have) = prover.room(&all, blocks).map_err(|why| {
-            Refused::unavailable(format!("the hub's prover is not ready ({why}): later"))
-        })?;
+        let (need, have) = prover
+            .room((suite, cycles), &beside, blocks)
+            .map_err(|why| {
+                Refused::unavailable(format!("the hub's prover is not ready ({why}): later"))
+            })?;
         if need > have {
             return Err(Refused::unavailable(format!(
                 "no room for another contract: the hub proves an exit of each of {} at once in \
                  about {need:.0} s, and has {have:.0} s ({blocks} blocks): later",
-                all.len()
+                beside.len() + 1
             )));
         }
         Ok(())
@@ -701,8 +730,8 @@ async fn heavy<T: Send + 'static>(
 }
 
 /// The fewest bytes left free on the hub's disk for it to take a new
-/// opening: each keeps the instances she uploaded, 25 MB each on signet,
-/// for as long as its contract lives.
+/// opening: each keeps the instances she uploaded, 25 MB each on BN254 and
+/// 66 MB on BLS12-381, for as long as its contract lives.
 pub(super) const MIN_FREE: u64 = 5 << 30;
 
 /// The least share of its disk left free, in percent, for the hub to take
@@ -826,6 +855,226 @@ mod tests {
         }
         assert_eq!(most.load(Ordering::SeqCst), 1);
         assert_eq!(running.load(Ordering::SeqCst), 0);
+    }
+
+    /// A node whose chain is regtest's first block alone.
+    async fn a_node() -> licash_chain_client::Source {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let header = bitcoin::constants::genesis_block(bitcoin::Network::Regtest).header;
+        let app = axum::Router::new().fallback(move |body: String| async move {
+            let call: serde_json::Value = serde_json::from_str(&body).unwrap();
+            let hash = header.block_hash().to_string();
+            let result = match call["method"].as_str().unwrap() {
+                "getblockchaininfo" => serde_json::json!({"blocks": 0, "bestblockhash": hash}),
+                "getblockhash" => serde_json::json!(hash),
+                "getblockheader" => {
+                    serde_json::json!(bitcoin::consensus::encode::serialize_hex(&header))
+                }
+                other => panic!("asked {other}"),
+            };
+            axum::Json(serde_json::json!({"result": result, "error": null, "id": call["id"]}))
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        format!("http://{at}").parse().unwrap()
+    }
+
+    /// An opening begun with the BLS12-381 opt-in on or off is sent again
+    /// with it the other way and taken on its own graph, where a new one is
+    /// refused.
+    #[tokio::test]
+    async fn an_opening_begun_is_sent_again_on_its_graph_whatever_the_opt_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut openings = crate::hub::tests::test_openings(dir.path());
+        openings.source = a_node().await;
+        let checkpoint = openings.source.checkpoint(0).await.unwrap();
+        let without = openings.timing();
+        let with = without.with_bls12_381().unwrap();
+        let range = without.range();
+        for (begun, now, graph) in [
+            (with, without, licash_contract::BLS12_381_GRAPH),
+            (without, with, licash::recovery::SIGNED_INPUTS_FROM),
+        ] {
+            let keyset = openings.keyset.clone();
+            let (cap, blocks) = (range.min_cap, range.min_blocks);
+            let quote = begun.quote_for(keyset, checkpoint.clone(), cap, blocks, 0);
+            assert_eq!(quote.graph.id, graph);
+            *openings.timing.write().unwrap() = now;
+            let steps = 0..=terms::MAX_STEP;
+            let again = openings.terms_of(&quote, steps.clone(), None, false).await;
+            again.unwrap_or_else(|e| panic!("{graph}: {}", e.reason));
+            let new = openings.terms_of(&quote, steps, None, true).await;
+            let refused = new.unwrap_err().reason;
+            assert!(refused.contains("not the hub's quote"), "{refused}");
+        }
+    }
+
+    /// No contract opens under a setup on BLS12-381 yet, a ready one of
+    /// hers or not: her Open naming it is refused for that, new or sent
+    /// again, under the mock program, which quotes the graph, and under a
+    /// genuine one. Nothing is stored or changed. In the experiment on
+    /// regtest, past that refusal: her quote, its fee a sat off, is then
+    /// refused as not the hub's.
+    #[tokio::test]
+    async fn an_open_under_a_ready_setup_on_bls12_381_is_refused() {
+        use licash::spend::ChainProfile;
+        use licash_contract::wire;
+        const DEV_KEY: &[u8] = include_bytes!(
+            "../../../../crates/licash-contract/tests/data/sp1-bls12-381-dev/sp1_bls12_381_dev_groth16_vk.bin"
+        );
+        let suite = Suite::Bls12_381;
+        let graph = licash_contract::BLS12_381_GRAPH;
+        let key = lichen_babe::sp1::Key::from_verified_setup(suite, DEV_KEY).unwrap();
+        let state = crate::testing::build_for(graph, [7; 32]).hub;
+        let gated = "no contract opens under a setup on BLS12-381 yet";
+        for (profile, experiment, reason) in [
+            (ChainProfile::Core30DefaultRegtest, false, gated),
+            (ChainProfile::Core30Signet, false, gated),
+            (ChainProfile::Core30Signet, true, gated),
+            (ChainProfile::Mutinynet, true, gated),
+            (
+                ChainProfile::Core30DefaultRegtest,
+                true,
+                "not the hub's quote: ask again",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut openings = crate::hub::tests::test_openings(dir.path());
+            openings.source = a_node().await;
+            openings.trust = crate::trust_in(profile, experiment).unwrap();
+            let timing = terms::Timing::of(profile, terms::RANGE).unwrap();
+            *openings.timing.write().unwrap() = timing.with_own_setup_fee(Some(40_000));
+            if openings.trust.mock {
+                openings.quote_bls12_381().unwrap();
+            }
+            let limits = super::super::setups::Limits {
+                memory: 1 << 30,
+                time: Duration::from_secs(60),
+            };
+            let none = || "false".to_owned();
+            let mut setups = super::super::setups::Setups::with(
+                dir.path(),
+                none(),
+                none(),
+                dir.path().into(),
+                limits,
+            )
+            .unwrap();
+            Arc::get_mut(&mut setups)
+                .unwrap()
+                .take_bls12_381(super::super::setups::Bls12381 {
+                    verifier: none(),
+                    installer: none(),
+                    circuit: dir.path().into(),
+                })
+                .unwrap();
+            let installed = setups.installed(suite, &key.digest()).join("v6.1.0");
+            std::fs::create_dir_all(&installed).unwrap();
+            std::fs::write(installed.join("groth16_vk.bin"), DEV_KEY).unwrap();
+            std::fs::write(setups.dir_of(suite, &key.digest()).join("ready"), b"").unwrap();
+            assert!(setups.ready(suite, &key.digest()).is_some());
+            assert!(openings.setups.set(setups).is_ok());
+
+            let secp = bitcoin::secp256k1::Secp256k1::new();
+            let owner = bitcoin::key::Keypair::from_seckey_slice(&secp, &[5; 32]).unwrap();
+            let deposit = crate::hub::tests::deposit(0);
+            let body = crate::hub::tests::opening_signed(&owner, Some(&owner), deposit);
+            let mut opening = crate::Opening::decode(&body).unwrap();
+            let envelope = Envelope::from_bytes_for(&opening.open, opening.quote.graph.id).unwrap();
+            let id = envelope.id;
+            let mut open = wire::Open::decode(&envelope.body, Suite::Bn254).unwrap();
+            open.setup = Some(Arc::new(key.clone()));
+            let checkpoint = openings.source.checkpoint(0).await.unwrap();
+            let own = openings.timing().own_setup().unwrap();
+            let range = own.range();
+            opening.quote = own.quote_for(
+                openings.keyset.clone(),
+                checkpoint,
+                range.min_cap,
+                range.min_blocks,
+                0,
+            );
+            opening.quote.graph.id = graph;
+            opening.quote.fees.opening_fee_quote += u64::from(experiment);
+            opening.open = Envelope {
+                body: open.encode(),
+                ..envelope
+            }
+            .to_bytes_for(graph);
+            let message = bitcoin::secp256k1::Message::from_digest(crate::Opening::digest(
+                &opening.quote,
+                &opening.open,
+            ));
+            opening.signature = *secp.sign_schnorr(&message, &owner).as_ref();
+            let openings = Arc::new(openings);
+            let refused = || async {
+                let refused = openings.open(&opening.encode()).await.unwrap_err();
+                assert_eq!(refused.reason, reason, "{profile} {experiment}");
+                if reason == gated {
+                    assert_eq!(refused.status, axum::http::StatusCode::BAD_REQUEST);
+                }
+                assert!(openings.reserved().is_empty());
+            };
+            refused().await;
+            assert!(openings.store().row(&id).unwrap().is_none());
+
+            // Sent again: an opening of its id is stored.
+            (openings.store())
+                .insert(&id, 0, true, false, &deposit, &[0; 32], &state)
+                .unwrap();
+            refused().await;
+            let row = openings.store().row(&id).unwrap().unwrap();
+            assert_eq!((row.state, row.last), (state.clone(), [0; 32]));
+            assert!(!row.abandoned);
+        }
+    }
+
+    /// An Open reusing the id of a stored opening, of a graph on the other
+    /// curve, is refused and the stored opening left as it was.
+    #[tokio::test]
+    async fn an_openings_id_takes_no_open_on_the_other_curve() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut openings = crate::hub::tests::test_openings(dir.path());
+        openings.source = a_node().await;
+        let openings = Arc::new(openings);
+        let graphs = [
+            licash::recovery::SIGNED_INPUTS_FROM,
+            licash_contract::BLS12_381_GRAPH,
+        ];
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let owner = bitcoin::key::Keypair::from_seckey_slice(&secp, &[5; 32]).unwrap();
+        let deposit = crate::hub::tests::deposit(0);
+        let body = crate::hub::tests::opening_signed(&owner, Some(&owner), deposit);
+        let opening = crate::Opening::decode(&body).unwrap();
+        let envelope = Envelope::from_bytes_for(&opening.open, opening.quote.graph.id).unwrap();
+        for (at, (stored, sent)) in [(graphs[0], graphs[1]), (graphs[1], graphs[0])]
+            .into_iter()
+            .enumerate()
+        {
+            let id = [at as u8 + 1; 32];
+            let state = crate::testing::build_for(stored, [7; 32]).hub;
+            let held = crate::hub::tests::deposit(at as u32 + 1);
+            (openings.store())
+                .insert(&id, 0, true, false, &held, &[0; 32], &state)
+                .unwrap();
+            let open = Envelope {
+                id,
+                ..envelope.clone()
+            }
+            .to_bytes_for(sent);
+            let mut quote = opening.quote.clone();
+            quote.graph.id = sent;
+            let start = Start::New {
+                quote: Box::new(quote),
+                deposit: held,
+            };
+            let refused = openings.take(id, open, start, true, None).await;
+            let refused = refused.unwrap_err().reason;
+            assert!(refused.contains("opening version"), "{refused}");
+            let row = openings.store().row(&id).unwrap().unwrap();
+            assert_eq!((row.state, row.last), (state, [0; 32]));
+            assert!(!row.abandoned);
+        }
     }
 
     /// A new opening answered 202 and refused only later still gives up

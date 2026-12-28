@@ -54,4 +54,4 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # must name another source than the one it patches, which Cargo takes
 # www.github.com's spelling of the same repository for.
 [patch."https://github.com/lichenbtc-org/lichen"]
-lichen-payout = { git = "https://www.github.com/lichenbtc-org/lichen", rev = "78b6fb07dff3e1b2e2531742fc0e38571c0cd965" }
+lichen-payout = { git = "https://www.github.com/lichenbtc-org/lichen", rev = "baebfdf70f783e2768eb7bc4a11c3542c2921be0" }

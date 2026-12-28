@@ -7,14 +7,32 @@ name = "licash-sp1"
 version = "0.0.1"
 edition = "2021"
 license = "MIT"
+default-run = "licash-sp1"
+
+# One source tree, one SP1 SDK to a build: each proves Groth16 on one curve.
+[[bin]]
+name = "licash-sp1"
+path = "src/main.rs"
+required-features = ["prove-bn254"]
+
+[[bin]]
+name = "licash-sp1-bls12-381"
+path = "src/main_bls12_381.rs"
+required-features = ["prove-bls12-381"]
 
 [workspace]
 resolver = "3"
 
 [features]
+default = ["prove-bn254"]
+# Exactly one of the two: SP1's release, which proves on BN254, or its
+# unmerged pull request, which proves on BLS12-381 (development only; build
+# with `--no-default-features`).
+prove-bn254 = ["dep:sp1-sdk"]
+prove-bls12-381 = ["dep:sp1-sdk-bls12-381"]
 # Proving on a GPU through the pinned `sp1-gpu-server` (docs/sp1.md); the
 # build runs on the CPU still where it finds none.
-cuda = ["sp1-sdk/cuda"]
+cuda = ["sp1-sdk?/cuda", "sp1-sdk-bls12-381?/cuda"]
 
 [dependencies]
 licash = { path = "../../crates/licash" }
@@ -23,9 +41,16 @@ licash-hp = { path = "../../crates/licash-hp" }
 licash-statement = { path = "../../crates/licash-statement" }
 # The Groth16 wrap in-process (gnark through Go's FFI, Go to build): no
 # docker, no download at proving time.
-sp1-sdk = { version = "=6.10.0", features = ["native-gnark"] }
+sp1-sdk = { version = "=6.10.0", features = ["native-gnark"], optional = true }
+# The same of SP1's unmerged pull request (succinctlabs/sp1#3086), whose
+# prover is on BLS12-381 alone: development only.
+sp1-sdk-bls12-381 = { package = "sp1-sdk", git = "https://github.com/succinctlabs/sp1", rev = "3549a2730dd752524bb56913891f15b0270cbad9", features = ["native-gnark"], optional = true }
 sp1-verifier = { version = "=6.10.0", features = ["ark"] }
 ark-bn254 = "0.5"
+# SP1's BLS12-381 verifier, of an unmerged pull request (succinctlabs/sp1#3086):
+# development only. Both builds check and seal proofs on both curves.
+sp1-verifier-bls12-381 = { package = "sp1-verifier", git = "https://github.com/succinctlabs/sp1", rev = "3549a2730dd752524bb56913891f15b0270cbad9", features = ["ark"] }
+ark-bls12-381 = "0.5"
 ark-groth16 = "0.5"
 anyhow = "1"
 hex = "0.4"

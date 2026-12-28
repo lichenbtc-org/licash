@@ -789,7 +789,7 @@ fn setups(f: &mut File) {
         );
     }
     for part in Part::ALL {
-        let sizes = part.sizes();
+        let sizes = part.sizes(lichen_babe::Suite::Bn254);
         f.vector(
             &format!("part/{}", part.name()),
             "Parts",

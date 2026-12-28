@@ -12,6 +12,7 @@ use anyhow::{bail, ensure, Context, Result};
 use bitcoin::consensus::{deserialize, serialize};
 use bitcoin::{OutPoint, Transaction, TxOut};
 use licash_api::Fees;
+use licash_contract::opening::snapshot_format;
 use licash_store::Kind;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -26,6 +27,60 @@ pub(super) const FORMAT: i64 = 5;
 /// inserted: one a release before refuses to start on, rather than leave
 /// it undefended.
 pub(super) const OWN_KEY: i64 = 6;
+/// As [`FORMAT`], of contracts on BLS12-381, which a release before neither
+/// reads nor defends: it refuses to start on a live one.
+pub(super) const BLS12_381: i64 = 7;
+/// As [`OWN_KEY`], of contracts on BLS12-381.
+pub(super) const BLS12_381_OWN_KEY: i64 = 8;
+/// The formats this build reads.
+pub(super) const READ: [i64; 4] = [FORMAT, OWN_KEY, BLS12_381, BLS12_381_OWN_KEY];
+/// The snapshot formats on BLS12-381, of the rows [`BLS12_381`] and
+/// [`BLS12_381_OWN_KEY`].
+const SNAPSHOTS_BLS12_381: [u16; 2] = [13, 14];
+
+/// The format of a new opening's row holding `state`, under her own key or
+/// not: of a snapshot on BLS12-381, the one of its format, else of her key.
+fn format_of(state: &[u8], own_key: bool) -> Result<i64> {
+    let format = match (snapshot_format(state)?, own_key) {
+        (Some(13), false) => BLS12_381,
+        (Some(14), true) => BLS12_381_OWN_KEY,
+        (Some(13 | 14), _) => bail!("a snapshot of another key than her Open's"),
+        (_, false) => FORMAT,
+        (_, true) => OWN_KEY,
+    };
+    Ok(format)
+}
+
+/// Whether a row of `format` may hold `state` (its first bytes are enough):
+/// one on BLS12-381 a snapshot of its own format alone, any other anything
+/// but a snapshot on BLS12-381.
+pub(super) fn agrees(format: i64, state: &[u8]) -> bool {
+    let [plain, own] = SNAPSHOTS_BLS12_381;
+    let snapshot = snapshot_format(state).ok().flatten();
+    match format {
+        BLS12_381 => snapshot == Some(plain),
+        BLS12_381_OWN_KEY => snapshot == Some(own),
+        _ => !snapshot.is_some_and(|s| SNAPSHOTS_BLS12_381.contains(&s)),
+    }
+}
+
+/// The state of a row of `format`, refused unless that row may hold it.
+fn agreed(format: i64, state: Vec<u8>) -> Result<Vec<u8>> {
+    ensure!(
+        agrees(format, &state),
+        "an opening stored in format {format} with a state of another curve's"
+    );
+    Ok(state)
+}
+
+/// The states of `rows` of a format and a state, each agreeing.
+fn states(rows: impl Iterator<Item = rusqlite::Result<(i64, Vec<u8>)>>) -> Result<Vec<Vec<u8>>> {
+    rows.map(|row| {
+        let (format, state) = row?;
+        agreed(format, state)
+    })
+    .collect()
+}
 
 /// The component the openings' tables are, and its version.
 const COMPONENT: &str = "openings";
@@ -318,10 +373,22 @@ impl Store {
     pub fn signed_ids(&self) -> Result<Vec<[u8; 32]>> {
         let mut stmt = self.0.prepare(
             "SELECT id FROM openings WHERE irrevocable = 1 AND abandoned = 0
-             AND format IN (?1, ?2)
+             AND format IN (?1, ?2, ?3, ?4)
              AND id NOT IN (SELECT id FROM opening_ended) ORDER BY created_at, rowid",
         )?;
-        let rows = stmt.query_map([FORMAT, OWN_KEY], |r| r.get(0))?;
+        let rows = stmt.query_map(READ, |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// [`Store::signed_ids`], each with whether it is of the mock
+    /// authority.
+    pub fn signed_modes(&self) -> Result<Vec<([u8; 32], bool)>> {
+        let mut stmt = self.0.prepare(
+            "SELECT id, mock FROM openings WHERE irrevocable = 1 AND abandoned = 0
+             AND format IN (?1, ?2, ?3, ?4)
+             AND id NOT IN (SELECT id FROM opening_ended) ORDER BY created_at, rowid",
+        )?;
+        let rows = stmt.query_map(READ, |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -330,13 +397,16 @@ impl Store {
     /// not the mock authority's, not given up nor ended.
     pub fn committed(&self, except: &[u8; 32]) -> Result<Vec<Vec<u8>>> {
         let mut stmt = self.0.prepare(
-            "SELECT state FROM openings
+            "SELECT format, state FROM openings
              WHERE (irrevocable = 1 OR length(coins) > 0) AND abandoned = 0 AND mock = 0
-               AND format IN (?1, ?3) AND id != ?2
+               AND format IN (?1, ?3, ?4, ?5) AND id != ?2
                AND id NOT IN (SELECT id FROM opening_ended)",
         )?;
-        let rows = stmt.query_map(params![FORMAT, except, OWN_KEY], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows = stmt.query_map(
+            params![FORMAT, except, OWN_KEY, BLS12_381, BLS12_381_OWN_KEY],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        states(rows)
     }
 
     /// The states of the openings but `except` the hub may have locked
@@ -345,13 +415,16 @@ impl Store {
     /// against what it lends ([`super::terms::Lending`]).
     pub fn lent_to(&self, except: &[u8; 32]) -> Result<Vec<Vec<u8>>> {
         let mut stmt = self.0.prepare(
-            "SELECT state FROM openings
+            "SELECT format, state FROM openings
              WHERE (irrevocable = 1 OR length(coins) > 0) AND abandoned = 0
-               AND format IN (?1, ?3) AND id != ?2
+               AND format IN (?1, ?3, ?4, ?5) AND id != ?2
                AND id NOT IN (SELECT id FROM opening_ended)",
         )?;
-        let rows = stmt.query_map(params![FORMAT, except, OWN_KEY], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows = stmt.query_map(
+            params![FORMAT, except, OWN_KEY, BLS12_381, BLS12_381_OWN_KEY],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        states(rows)
     }
 
     /// Opening `id`'s contract ended at block `height`: nothing of the
@@ -621,42 +694,57 @@ impl Store {
     /// defended by the release that stored them alone.
     pub fn unreadable_signed(&self) -> Result<Vec<([u8; 32], i64)>> {
         let mut stmt = self.0.prepare(
-            "SELECT id, format FROM openings WHERE irrevocable = 1 AND abandoned = 0
-               AND format NOT IN (?1, ?2) AND id NOT IN (SELECT id FROM opening_ended)
+            "SELECT id, format, substr(state, 1, 6) FROM openings
+             WHERE irrevocable = 1 AND abandoned = 0
+               AND id NOT IN (SELECT id FROM opening_ended)
              ORDER BY created_at, rowid",
         )?;
-        let rows = stmt.query_map([FORMAT, OWN_KEY], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Vec<u8>>(2)?)))?;
+        let mut unreadable = Vec::new();
+        for row in rows {
+            let (id, format, state) = row?;
+            if !READ.contains(&format) || !agrees(format, &state) {
+                unreadable.push((id, format));
+            }
+        }
+        Ok(unreadable)
     }
 
     /// The states of the openings the hub signed F of, not given up nor
     /// ended, of the formats this build reads, the mock authority's too.
     pub fn signed_live(&self) -> Result<Vec<Vec<u8>>> {
         let mut stmt = self.0.prepare(
-            "SELECT state FROM openings WHERE irrevocable = 1 AND abandoned = 0
-               AND format IN (?1, ?2) AND id NOT IN (SELECT id FROM opening_ended)
+            "SELECT format, state FROM openings WHERE irrevocable = 1 AND abandoned = 0
+               AND format IN (?1, ?2, ?3, ?4) AND id NOT IN (SELECT id FROM opening_ended)
              ORDER BY created_at, rowid",
         )?;
-        let rows = stmt.query_map([FORMAT, OWN_KEY], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows = stmt.query_map(READ, |r| Ok((r.get(0)?, r.get(1)?)))?;
+        states(rows)
     }
 
     /// The signed openings not given up nor ended under their holders' own
-    /// keys ([`OWN_KEY`]), with their state.
+    /// keys ([`OWN_KEY`] or [`BLS12_381_OWN_KEY`]), with their state.
     pub fn live_own_key(&self) -> Result<Vec<([u8; 32], Vec<u8>)>> {
         let mut stmt = self.0.prepare(
-            "SELECT id, state FROM openings WHERE irrevocable = 1 AND abandoned = 0
-               AND format = ?1 AND id NOT IN (SELECT id FROM opening_ended)
+            "SELECT id, format, state FROM openings WHERE irrevocable = 1 AND abandoned = 0
+               AND format IN (?1, ?2) AND id NOT IN (SELECT id FROM opening_ended)
              ORDER BY created_at, rowid",
         )?;
-        let rows = stmt.query_map([OWN_KEY], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows = stmt.query_map([OWN_KEY, BLS12_381_OWN_KEY], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        rows.map(|row| {
+            let (id, format, state) = row?;
+            Ok((id, agreed(format, state)?))
+        })
+        .collect()
     }
 
     /// A new opening, of the holder's deposit `deposit`: false if another
     /// opening not given up spends it. What the hub charges, if told, is
     /// kept with it. Its row is of [`OWN_KEY`] if its proofs verify under
-    /// her own key (`own_key`), else of [`FORMAT`].
+    /// her own key (`own_key`), else of [`FORMAT`]; of a `state` on
+    /// BLS12-381, [`BLS12_381_OWN_KEY`] or [`BLS12_381`].
     #[allow(clippy::too_many_arguments)]
     pub fn insert(
         &self,
@@ -677,7 +765,7 @@ impl Store {
              ON CONFLICT DO NOTHING",
             params![
                 id,
-                if own_key { OWN_KEY } else { FORMAT },
+                format_of(state, own_key)?,
                 phase,
                 mock,
                 serialize(deposit),
@@ -700,6 +788,17 @@ impl Store {
         last: &[u8; 32],
         state: &[u8],
     ) -> Result<()> {
+        snapshot_format(state)?;
+        let format: Option<i64> = self
+            .0
+            .query_row("SELECT format FROM openings WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        ensure!(
+            format.is_none_or(|f| agrees(f, state)),
+            "a state of another curve's than its row's"
+        );
         self.0.execute(
             "UPDATE openings SET phase = ?2, irrevocable = ?3, last = ?4, state = ?5,
                                  updated_at = ?6
@@ -825,7 +924,10 @@ fn row(c: &Connection, id: &[u8; 32]) -> Result<Option<Row>> {
         )
         .optional()?;
     match row {
-        Some((FORMAT | OWN_KEY, row)) => Ok(Some(row)),
+        Some((format, row)) if READ.contains(&format) => {
+            agreed(format, row.state.clone())?;
+            Ok(Some(row))
+        }
         Some((format, _)) => bail!("an opening stored in format {format}, unknown"),
         None => Ok(None),
     }
@@ -1146,6 +1248,179 @@ mod tests {
             assert_eq!(slim, n == 1);
             assert_eq!(matches!(hub.keys().pi1, Pi1Key::Wots(_)), slim);
         }
+        Ok(())
+    }
+
+    /// Snapshot `state` under the header format `format`: as one of her own
+    /// key is told, without the key to load it.
+    fn under(state: &[u8], format: u16) -> Vec<u8> {
+        let mut body = state[..state.len() - 32].to_vec();
+        body[4..6].copy_from_slice(&format.to_be_bytes());
+        licash_contract::opening::testing::rehashed(body)
+    }
+
+    fn mixed() -> [(Vec<u8>, bool, i64); 4] {
+        let bn254 = crate::testing::build_for(licash::recovery::SIGNED_INPUTS_FROM, [7; 32]);
+        let bls = crate::testing::build_for(licash_contract::BLS12_381_GRAPH, [7; 32]);
+        [
+            (bn254.hub.clone(), false, FORMAT),
+            (under(&bn254.hub, 11), true, OWN_KEY),
+            (bls.hub.clone(), false, BLS12_381),
+            (under(&bls.hub, 14), true, BLS12_381_OWN_KEY),
+        ]
+    }
+
+    /// Opening `[n; 32]`, signed, of each of `rows`.
+    fn signed_rows(data: &Path, rows: &[(Vec<u8>, bool, i64)]) -> Result<Store> {
+        use bitcoin::hashes::Hash as _;
+        let store = Store::open(&crate::testing::hub_data(data))?;
+        for (n, (state, own, _)) in (1u8..).zip(rows) {
+            let deposit = OutPoint {
+                txid: bitcoin::Txid::from_byte_array([n; 32]),
+                vout: 0,
+            };
+            assert!(store.insert(&[n; 32], 0, true, *own, &deposit, &[0; 32], state)?);
+            store.save(&[n; 32], 0, true, &[0; 32], state)?;
+        }
+        Ok(store)
+    }
+
+    /// Contracts on BN254 and on BLS12-381 live in one store, each row of
+    /// its curve's format and read as itself; a format after them is a later
+    /// release's.
+    #[test]
+    fn contracts_of_both_curves_live_in_one_store() -> Result<()> {
+        let ctx = licash_contract::opening::Context {
+            tip: 1,
+            trust: licash_contract::opening::Trust::mock(),
+        };
+        let rows = mixed();
+        let data = tempfile::tempdir()?;
+        drop(signed_rows(data.path(), &rows)?);
+        let store = Store::open(&crate::testing::hub_data(data.path()))?;
+        for (n, (state, own, format)) in (1u8..).zip(&rows) {
+            let stored: i64 = store.0.query_row(
+                "SELECT format FROM openings WHERE id = ?1",
+                [[n; 32]],
+                |r| r.get(0),
+            )?;
+            assert_eq!(stored, *format);
+            let row = store.row(&[n; 32])?.context("its row")?;
+            assert_eq!(&row.state, state);
+            if !own {
+                let hub = licash_contract::opening::Hub::load(&row.state, &ctx)?;
+                assert_eq!(&hub.to_bytes(), state);
+            }
+        }
+        let all: Vec<_> = (1u8..=4).map(|n| [n; 32]).collect();
+        assert_eq!(store.signed_ids()?, all);
+        assert_eq!(store.signed_live()?.len(), 4);
+        assert_eq!(store.lent_to(&[0; 32])?.len(), 4);
+        let own: Vec<_> = store
+            .live_own_key()?
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(own, [[2; 32], [4; 32]]);
+        assert!(store.unreadable_signed()?.is_empty());
+        store.0.execute(
+            "UPDATE openings SET format = ?2 WHERE id = ?1",
+            params![[4u8; 32], BLS12_381_OWN_KEY + 1],
+        )?;
+        assert_eq!(
+            store.unreadable_signed()?,
+            vec![([4; 32], BLS12_381_OWN_KEY + 1)]
+        );
+        assert!(store.row(&[4; 32]).is_err());
+        Ok(())
+    }
+
+    /// A state is written under no row of another curve than its own, and a
+    /// header cut short or unknown under none.
+    #[test]
+    fn a_state_its_row_may_not_hold_is_not_written() -> Result<()> {
+        use bitcoin::hashes::Hash as _;
+        let rows = mixed();
+        let [bn254, _, bls, bls_own] = rows.clone().map(|(state, ..)| state);
+        let data = tempfile::tempdir()?;
+        let store = signed_rows(data.path(), &rows)?;
+        let before = crate::hub::tests::files(data.path());
+        let deposit = OutPoint {
+            txid: bitcoin::Txid::from_byte_array([9; 32]),
+            vout: 0,
+        };
+        let cut = b"LCOS\x00".to_vec();
+        let unknown = under(&bn254, 12);
+        for (own, state) in [
+            (true, &bls),
+            (false, &bls_own),
+            (false, &cut),
+            (false, &unknown),
+        ] {
+            assert!(store
+                .insert(&[9; 32], 0, true, own, &deposit, &[0; 32], state)
+                .is_err());
+        }
+        for (n, state) in [
+            (1, &bls),
+            (2, &bls_own),
+            (3, &bn254),
+            (3, &bls_own),
+            (4, &bls),
+        ] {
+            assert!(store.save(&[n; 32], 0, true, &[1; 32], state).is_err());
+        }
+        for state in [&cut, &unknown] {
+            assert!(store.save(&[1; 32], 0, true, &[1; 32], state).is_err());
+        }
+        assert_eq!(crate::hub::tests::files(data.path()), before);
+        Ok(())
+    }
+
+    /// A row whose state is of another curve than its format says is read
+    /// as an error by every reader of states, a signed one as unreadable.
+    #[test]
+    fn a_row_of_another_curve_than_its_state_is_read_by_none() -> Result<()> {
+        for (row, format) in [
+            (1, BLS12_381),
+            (2, BLS12_381_OWN_KEY),
+            (3, FORMAT),
+            (3, BLS12_381_OWN_KEY),
+            (4, OWN_KEY),
+        ] {
+            let data = tempfile::tempdir()?;
+            let store = signed_rows(data.path(), &mixed())?;
+            store.0.execute(
+                "UPDATE openings SET format = ?2 WHERE id = ?1",
+                params![[row; 32], format],
+            )?;
+            let before = crate::hub::tests::files(data.path());
+            assert!(store.row(&[row; 32]).is_err());
+            assert!(store.signed_live().is_err());
+            assert!(store.lent_to(&[0; 32]).is_err());
+            assert_eq!(store.unreadable_signed()?, vec![([row; 32], format)]);
+            assert_eq!(
+                store.live_own_key().is_err(),
+                [OWN_KEY, BLS12_381_OWN_KEY].contains(&format)
+            );
+            assert_eq!(crate::hub::tests::files(data.path()), before);
+        }
+        Ok(())
+    }
+
+    /// Rows before BLS12-381 hold a snapshot of either of its formats, as
+    /// the releases before read them.
+    #[test]
+    fn a_bn254_row_of_the_other_keys_snapshot_is_read_as_before() -> Result<()> {
+        let [(bn254, ..), (own, ..), ..] = mixed();
+        let data = tempfile::tempdir()?;
+        let rows = [(bn254, true, OWN_KEY), (own, false, FORMAT)];
+        let store = signed_rows(data.path(), &rows)?;
+        for n in [1, 2] {
+            assert!(store.row(&[n; 32])?.is_some());
+        }
+        assert_eq!(store.signed_live()?.len(), 2);
+        assert!(store.unreadable_signed()?.is_empty());
         Ok(())
     }
 

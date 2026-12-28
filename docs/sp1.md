@@ -189,7 +189,7 @@ LICASH_HP_INPUTS=$PWD/tmp/hp-inputs cargo test --release \
 ```
 
 Then execute (public values and gas) or prove, to `<work-dir>/proof.json`:
-the program's id (`image_id`), the journal and the 256-byte Groth16 seal,
+the program's id (`image_id`), the journal and the 256-byte Groth16 seal (384 bytes on [BLS12-381](#bls12-381)),
 verified before it is written. A proof stopped is made again whole:
 
 ```sh
@@ -230,6 +230,7 @@ A program is a path, or an id installed in `$LICASH_SP1_SHARE/programs/<id>.elf`
 - `.sp1/bin/sp1-gpu-server`: SP1 6.10.0's GPU server, which the CUDA build
   starts (any other is refused by its sha256, and none is downloaded). It
   links `libcudart.so.12` and needs an NVIDIA driver of CUDA 12.8 or newer.
+  SP1 has released none that proves on [BLS12-381](#bls12-381): that build, for development only, takes one built from the `sp1-gpu` sources of SP1's pull request, whose sha256 it is given when built (`LICASH_SP1_BLS12_381_GPU_SERVER_SHA256`, 64 lowercase hex characters, as `sha256sum` prints it) and refuses any other. Such a server reports the release's version, so only the hash tells them apart. `sp1/build-gpu-server-bls12-381.sh` builds one, with no GPU, and leaves beside it the `libcudart.so.12` it links; two builds of the same sources differ (in the kernels NVIDIA's compiler makes), so the hash is of one build. Built without the variable, the host takes no server (`LICASH_SP1_DEVICE=cpu` proves on the CPU).
 - `bench.bin`: the benchmark's input.
 
 The hub's image (apps/hub/Dockerfile) installs all of it: its prover proves
@@ -282,7 +283,8 @@ before it opens a contract under it: each part's exact size before reading
 it; the whole transcript verified, its points in their subgroups, by
 `licash-setup verify` in a process of its own, its memory and time bounded
 (`LICASH_SETUP_MEMORY_GB`, 64, three quarters of it its `GOMEMLIMIT`;
-`LICASH_SETUP_HOURS`, 12); its verifying key read as Lichen reads it and
+`LICASH_SETUP_HOURS`, 12; a value that is not a whole number is the
+default, warned of); its verifying key read as Lichen reads it and
 the one she names; then a proof of the benchmark's statement by its own
 prover under the installed keys, verified under her key. Only then is it
 ready.
@@ -324,9 +326,157 @@ The hub takes a setup only once it is paid for: a spend of her notes to herself 
 its proofs are checked under it, never under SP1's public key. Contracts
 paid for with notes open under SP1's public setup only.
 
+All of this section is of BN254. For a setup on BLS12-381, which no contract opens under yet, see [A setup of one's own on BLS12-381](#a-setup-of-ones-own-on-bls12-381).
+
 Residual risk: the gnark fork is unaudited. A check of a transcript takes
 the hub over an hour of a large machine, which every check is paid for in
 advance: the fee, not a coin held, bounds it.
+
+## BLS12-381
+
+BLS12-381 contracts are experimental and not for production: SP1's Groth16 wrapper on BLS12-381 is an open pull request (succinctlabs/sp1#3086, pinned by commit in `sp1/host`), there is no public trusted setup for it yet, hubs accept graph 26 only with mock proofs (but in an experiment on regtest alone, `--contracts-experimental-bls12-381` given to both hub and holder, under the genuine programs and her own setup), and the modified garbling has had no external audit. BN254 contracts are unchanged.
+
+A contract of graph id 26 is one of graph 24 on BLS12-381 ([the specification](spec/07-contract.md)): the same guest programs, under the same ids, wrapped in Groth16 over BLS12-381 ([proof and setup](spec/11-statement.md#proof-and-setup)). Executing and the chain's compressed proofs are the same on both curves.
+
+### Two builds
+
+The host is built once for each curve, each build with one SDK (`--features cuda` for the GPU, as above):
+
+```sh
+cargo build --release --manifest-path sp1/host/Cargo.toml    # licash-sp1: SP1 6.10.0, BN254
+cargo build --release --manifest-path sp1/host/Cargo.toml \
+  --no-default-features --features prove-bls12-381           # licash-sp1-bls12-381
+```
+
+Each proves Groth16 on its curve alone and refuses the other by name; both install, check and seal setups of both. `setup-install`, `hp-prove`, `setup-test`, `probe` and `bench` take `--suite bn254` or `--suite bls12-381`, BN254 without it in either build. `chain-prove` and `chain-verify` are the same in both: a compressed proof has no curve, and either SDK takes the other's (`sp1/host/tests/chain.rs`, on the receipts in `sp1/host/fixtures`). On BLS12-381 only a setup of one's own (`--setup`) proves: `probe --suite bls12-381` reports that there is no public setup, and `bench`, which proves under the public one, is refused. The hub's image holds `licash-sp1` alone.
+
+For tests and experiments alone, `LICASH_SP1_BLS12_381_BENCH_SETUP` names a setup installed by `setup-install` that `probe --suite bls12-381` and `bench --suite bls12-381` take in place of the public one, so that a hub's prover of BLS12-381 can be ready ([hub.md](hub.md#her-own-setup-on-bls12-381)). `probe` checks it as `setup-install` laid it out and names it in its report's `bench_setup`; `hp-prove` and `setup-test` never take it, a contract's proof being made under its own setup alone, and the BN254 build ignores it. Set to a setup not yet installed, `probe` reports it missing until it is.
+
+### A setup of one's own on BLS12-381
+
+`licash-setup-bls12-381` (`sp1/setup-bls12-381`, Go, on the gnark the pull request's FFI links, patched as `gnark.patch` says) is [`licash-setup`](#a-setup-of-her-own) on this curve. It takes the circuit whose SHA-256 it pins, which is the development circuit the pull request's SDK builds, not a released one:
+
+```sh
+cd sp1/setup-bls12-381 && ./prepare.sh && go build -o licash-setup-bls12-381 .
+./licash-setup-bls12-381 make <groth16_circuit.bin> mine
+./licash-setup-bls12-381 verify <groth16_circuit.bin> mine checked
+licash-sp1-bls12-381 setup-install checked setup <circuit-dir> --suite bls12-381
+licash-sp1-bls12-381 setup-test <work-dir> --setup setup --suite bls12-381
+```
+
+A hub configured for it takes such a setup at routes of its own ([hub.md](hub.md#her-own-setup-on-bls12-381)), checks it, installs its keys and proves a test statement under them, but no contract opens under it. `licash-wallet contract setup upload <hub> <dir> --suite bls12-381` pays for its check and uploads it ([wallet-cli.md](wallet-cli.md)), to a hub whose info says it takes them.
+
+Measured at full size in December 2026, on a rented machine of 128 threads (EPYC 7B12, 125 GiB, no GPU), each step alone under `time -v`, with the binaries of commit `c43cde61` (`sp1/setup-bls12-381` tree `b40fe75e`, `sp1/host` tree `b8a231e5`) on the development circuit (15 973 406 constraints, domain 2^24). Go's collector was left lazy (`GOMEMLIMIT` at the machine's free memory less 8 GiB), so `make` and `verify` took what a large machine gives, not the least they need:
+
+| | Time | Peak RSS | Disk |
+|---|---|---|---|
+| `make` (holder) | 53 min 36 s | 60.4 GiB | 6.4 GB: `phase1.bin` 4.83 GB, `phase2.bin` 1.56 GB |
+| `make`, `GOMEMLIMIT=12GiB` | 2 h 27 min 55 s | 33.9 GiB | |
+| `verify` (hub), reading Phase 1 on one core, as it did | 2 h 40 min 55 s | 69.1 GiB | 15.2 GB with the transcript: the proving key is 8.78 GB |
+| `verify`, reading Phase 1 on all cores, as it does | 52 min 9 s | 70.7 GiB | |
+| `verify`, as a hub bounds it by default (`LICASH_SETUP_MEMORY_GB` 64) | out of memory after 41 min 31 s | 47.9 GiB | |
+| `verify`, as a hub bounds it with `LICASH_SETUP_MEMORY_GB=96` | 52 min 5 s | 67.2 GiB | |
+| test proof, CPU, one worker of each of SP1's kinds | 12 min 6 s | 46.2 GiB | |
+| test proof, CPU, SP1's default workers | 7 min 40 s | 106.7 GiB | |
+
+Of `make`, Phase 2's initialization is 43 min 20 s and Phase 1 under 8 min (contributed in 3 min 45 s, sealed in 3 min 44 s). Of `verify`, Phase 2's verification is 44 min 35 s and Phase 1's 4 min 19 s. Reading `phase1.bin` was 1 h 50 min 37 s of one core, gnark decoding its 83.9 million points one at a time: it is 2 min 13 s since `gnark.patch` reads them in chunks decoded on all cores, each point by the same call with the same checks (commit `c855a389`; `sp1/setup`, of BN254, still reads them one at a time). Both derive the same keys from that transcript, and the verifying key is `make`'s byte for byte. The test proof is of `bench.bin` by program `00f6c4be…` under the installed keys; each 384-byte seal verifies under that key with Lichen's verifier, as a contract's statement checks it (`Kind::Sp1Own`), besides the prover's own check. The same statement under the same keys on a GPU is in [Measured on BLS12-381](#measured-on-bls12-381).
+
+A hub bounds the address space of its check and tells Go three quarters of it ([A setup of her own](#a-setup-of-her-own)). Bounded as by the default `LICASH_SETUP_MEMORY_GB` of 64 (`ulimit -v`, `GOMEMLIMIT=49152MiB`), `verify` died in Phase 2's verification, Go out of memory with 61.8 GiB mapped: a hub so configured cuts the check short twice, then refuses the setup and deletes its transcript. Bounded as by 96 it passed, no slower than unbounded, and derived the same keys. So a hub that takes setups on BLS12-381 bounds each check, of either curve, by 96 unless told, and does not start told less, or a value that is not a whole number ([hub.md](hub.md#her-own-setup-on-bls12-381)): it needs a machine with that much memory to spare. Nothing between 64 and 96 was tried, nor a machine of fewer threads: 96 is the least bound known to pass, not the least that does.
+
+A holder's `make` needs less than it took. Told `GOMEMLIMIT=12GiB` on the same machine, it held 33.9 GiB all the same, a limit Go exceeds rather than fail, and took 2.8 times as long, Go collecting throughout (Phase 2's initialization 1 h 56 min 28 s, Phase 1 unchanged). So a holder with less than 64 GiB sets `GOMEMLIMIT` (12GiB as measured) on a machine of 48 GiB at least: one of 32 GiB has less than `make` holds. No other limit was tried, nor a machine of fewer threads, and that transcript was not checked.
+
+Those keys are one party's, made on a rented machine: never for production.
+
+### Measured on BLS12-381
+
+Proving, December 2026: the benchmark's statement (`setup-test`: `bench.bin` by program `00f6c4be…`, 12 shards) end to end through `licash-sp1-bls12-381`, on a rented machine with an RTX 3090 (24 576 MiB; Ryzen 9 5950X, 32 threads, 62.7 GiB; NVIDIA driver 580.126.09; in the hub's prover image, for its Debian alone). The host is of commit `57910d51` (`sp1/host` tree `ccfa2a52`), built with `--features prove-bls12-381,cuda`; the GPU server is the one `sp1/build-gpu-server-bls12-381.sh` builds from SP1's pull request, unpatched (sha256 `a5c0ffbf…d77b`); nothing was downloaded. Each proof ran alone under `time -v`, the GPU's memory sampled twice a second with `nvidia-smi`. BN254 beside it is that image's own installation (SP1 6.10.0, its released GPU server, the public setup) proving the same statement on the same machine. The setup of one's own is the full-size one [made and checked above](#a-setup-of-ones-own-on-bls12-381); the development keys are those the pull request's SDK makes. Neither is for production.
+
+| | BLS12-381, a setup of one's own | BLS12-381, development keys | BN254, the public setup |
+|---|---|---|---|
+| GPU, the whole command (three runs) | 17.8 s | 17.9 to 18.0 s | 63.9 to 71.2 s |
+| GPU, the proof as the host times it | 15.2 s | 15.2 to 15.4 s | 53.7 to 60.8 s |
+| GPU memory, peak | 20 800 MiB | 20 768 MiB | 20 974 MiB |
+| the machine's memory while on the GPU, peak | 10.7 GiB | 10.4 GiB | 31.9 GiB |
+| CPU (`LICASH_SP1_DEVICE=cpu`), one worker of each kind | 10 min 42 s, 40.9 GiB | 11 min 9 s, 41.4 GiB | 12 min 4 s, 41.9 GiB |
+
+When each stage ended on the GPU, in seconds from the request, by the server's log of one run:
+
+| | BLS12-381 | BN254 |
+|---|---|---|
+| the core proofs of the 12 shards | 6.7 | 11.9 |
+| one compressed proof | 7.0 | 12.4 |
+| shrunk and wrapped | 8.9 | 18.6 |
+| Groth16 proven, verified and exported | 15.0 | 58.0 |
+
+The pull request's server proves Groth16 on the GPU (6 s), where SP1 6.10.0's proves it on the CPU (39 s, of which gnark's proving is 14 s and reading the circuit 17 s). That, not the curve, is the difference: on the CPU the two curves take about as long. A 24 GB card suffices for this statement, the only one measured, with 3.7 GiB to spare (the server refuses a card of under 20 GiB); longer statements make more shards of the same size, so should need no more, which was not measured.
+
+Every GPU run of the tables, of both curves, preloaded a library that waits longer for the server's socket than SP1's client does (a second): it waited 0.15 to 0.25 s each time. Run again without it on the same machine, under the setup of one's own, the host proved in 17.7 to 17.9 s (three runs), and so did a host pinned to a server `sp1/build-gpu-server-bls12-381.sh` built from scratch (sha256 `92fbf664…5c1f`, three runs). All sixteen BLS12-381 proofs of that machine, and the two of the machine without a GPU, verify under their keys with Lichen's verifier as a contract's statement checks them, and none does under the other key or with a bit of its seal, journal or program id changed.
+
+Not measured on BLS12-381: the statements of [Measured](#measured) other than the benchmark's and the claims [through a hub](#through-a-hub-on-regtest) (on the CPU alone), the header chain on a GPU, and a card other than the RTX 3090. A batch of the header chain took 1.5 to 2.7 min on the CPU of a 30 GiB machine under a 14 GiB cap with swap, an upper bound.
+
+On Bitcoin and between the parties, on regtest with mainnet's counts (78 instances made, 10 kept, 68 opened). Transaction sizes vary by a few vB from run to run, and the hub's answer by the leaf it takes:
+
+| | BN254 | BLS12-381 |
+|---|---|---|
+| SP1's proof, bytes | 356 | 484 |
+| Groth16 seal, bytes | 256 | 384 |
+| verifying key, bytes | 492 | 732 |
+| π2 and π3, off chain, bytes | 96 | 144 |
+| π1 signed, bits a coordinate | 254 | 381 |
+| π1's Winternitz chains | 131 | 195 |
+| `assert`, vB | 3 368 | 4 941 |
+| `challenge_assert`, vB (WU) | 17 037 (68 146) | 25 418 (101 671) |
+| `respond`, vB | 491 | 491 |
+| the hub's answer to a challenge, vB | 615 | 623 |
+| a garbled instance, bytes | 25 024 328 | 65 644 392 |
+| an instance upload as sent, bytes (the hub takes 67 108 864) | 25 024 379 | 65 644 443 |
+| the ten kept instances of a contract on the hub's disk | 250 MB | 656 MB |
+| garbling 78 instances (12 cores, release build, light other load) | 20 to 21 s | 18 s |
+
+Both `challenge_assert`s are standard: Bitcoin Core 32.1 relays them with `-acceptnonstdtxn=0`.
+
+Constants that follow the curve: the coin of the fee child of `challenge_assert` is sized for 21 000 vB and 20 000 sat on BN254, 26 000 vB and 25 000 sat on BLS12-381 (`apps/contracts/src/holder/recovery.rs`); the hub gives an instance upload 30 minutes on BN254 and 45 on BLS12-381 (`instance_time`, `apps/contracts/src/hub.rs`), and the holder's transport allows 2 123 s for 65.6 MB. The least hub reserve of the slim graph is 25 533 sat on graph 24 and 35 487 on graph 26; the 60 000 sat a mainnet quote reserves covers both.
+
+#### Through a hub, on regtest
+
+December 2026, the experiment on regtest ([hub.md](hub.md#her-own-setup-on-bls12-381)) end to end with genuine proofs: `apps/hub/tests/experimental_bls12_381.rs` with `LICASH_TEST_GENUINE=1`, its hub in the test's process, on a rented machine of 128 threads (EPYC 7B12, 125 GiB, no GPU; in the hub's prover image, for its Debian and BN254's public setup), with the binaries of commit `fd8ad002` (`sp1/host` tree `9d702b92`, `sp1/setup-bls12-381` tree `47780442`, Lichen `466eb1c8`), on the development circuit. Her setup was made there, uploaded to the hub through its routes, checked, installed and tested by it; the hub's prover of BLS12-381 was benchmarked under it (`LICASH_SP1_BLS12_381_BENCH_SETUP`, [Two builds](#two-builds)), and two contracts of graph 26 opened under it were each claimed stale, for 131 071 sat where she held 98 304, and disputed to their ends. Every proof was made on the CPU, by one worker of each of SP1's kinds. Each step's time is the hub's log's or the host's; memory is the largest process's resident set, sampled every 10 s (so at least that), or `time -v`'s where it says.
+
+| | Time | Memory |
+|---|---|---|
+| her `make` | 53 min 22 s | 60.8 GiB (`time -v`) |
+| her upload, 6.39 GB to the hub on the same machine | 8.7 s | |
+| the hub's check (`verify`, bounded by `LICASH_SETUP_MEMORY_GB=96`): Phase 1 read in 2 min 11 s and verified in 4 min 15 s, Phase 2 verified in 44 min 22 s | 52 min 7 s | 66.8 GiB |
+| installed | 1 min | 8.78 GB of proving key on disk |
+| its test proof (`setup-test`) | 11 min 57 s | 46.9 GiB |
+| her upload to ready, all told | 66 min 19 s | |
+| the benchmark of the hub's prover of BLS12-381, under her setup: Groth16 716.7 s, compressed 637.8 s; 65.8 s a unit of 2^22 gas, 78.9 s the rest | 22 min 46 s | 74.5 GiB |
+| the same of BN254's (SP1 6.10.0, the public setup), before the hub started: Groth16 752.6 s, compressed 634.7 s; 65.5 s a unit, 117.9 s the rest | 23 min 24 s | 64.7 GiB (71.8 GiB `time -v`) |
+| a claim's proof on BLS12-381 under her setup (`hp-prove`, program `00f6c4be…`, an input of 21 kB): two, one a dispute | 323.8 s, 322.2 s | 40.8 GiB, 40.7 GiB |
+| of which gnark's Groth16, after reading the circuit in 25 to 27 s | 13.3 s, 13.2 s | |
+| a batch of the header chain, by BN254's build, which those proofs take (three) | 115 to 116 s | 14.2 to 14.5 GiB |
+| a dispute, her request to her sweep, blocks mined only while the hub proved nothing | 589 s (A), 556 s (B) | |
+
+The hub derived the verifying key her `make` did, byte for byte (SHA-256 `cfaea11b…`). In dispute A the hub responded to her claim, proved it and asserted the proof, which verified under her key with Lichen's verifier (`Kind::Sp1Own`) as a contract's statement checks it; she challenged it all the same, and the hub's answer paid her the 98 304 sat she held (her sweep received 99 262). In dispute B the hub asserted a false proof beside its genuine one, her challenge of it stood, and her timeout paid her all she claimed (her sweep received 125 314). The machine's memory in use peaked at 81.1 GiB, during the benchmark: on either curve a benchmark held more than any proof of the flow. Before the hub started, a batch of the chain proven by BN254's build (112 s, 20.8 GiB `time -v`) was verified by BLS12-381's, which proved the next batch on top of it (104 s, 18.8 GiB) for BN254's to verify, as the hub's prover takes the chain's receipts across its two builds.
+
+On Bitcoin, `assert`, `challenge_assert` and `respond` are those of the table above to a vB (4 940 and 4 941, 25 417 and 25 418, 491), the hub's answer to her challenge 607 vB by the leaf it took, her timeout's payout 625 vB, and her sweeps 787 and 2 367 vB. A contract's two kept instances took 131 288 720 bytes on the hub's disk, before instances took their salt (32 bytes more each since).
+
+On the CPU the hub plans each exit's proof at hours, as it warns, and admits a contract only if it could prove an exit of each it holds at once within an assert window: at regtest's 10 minutes a block it refused the first opening, the worst exit of a contract of graph 26 and a batch of the chain planned at 12 802 s against the 4 800 s of 8 blocks (`no room for another contract`). The test plans its proofs at a tenth of their benchmark (`--contracts-proof-scale 0.1`, `LICASH_TEST_PROOF_SCALE`), which is sound only because it mines no block while the hub proves. A hub of either curve on the CPU is not one to take contracts: see the GPU above.
+
+What this shows, and what it doesn't: one run, on a rented machine nobody vouches for, on the development circuit, with keys made on that machine, none of it for production; regtest's counts (4 instances, 2 kept), not mainnet's; deadlines that waited for every proof; and the two disputes' turns made by the test's hooks (`recovery::doubt_assertions` for her challenge of a true assertion, `Openings::assert_false_proofs` for the hub's false one), not by a party's own choice. Two attempts before it on the same machine stopped in the test, not in Licash: at the hub's telling that its prover of BLS12-381 was not ready before her setup was installed, and at the refusal above. The stand-in run of the same test (`cargo test --release -p licash-hub-service --test experimental_bls12_381 -- --ignored`, with a `bitcoind` and proofs forged from a known trapdoor) passes in about 5 min, with transactions of the same sizes.
+
+### From experimental to usable
+
+What has to happen, in order, once SP1 releases BLS12-381 support and its ceremony's keys.
+
+1. **Publish Lichen's revision.** `crates/licash-contract/Cargo.toml`, `apps/contracts/Cargo.toml` and `apps/wallet-cli/Cargo.toml` take `lichen` from a `file://` source: move them to the published repository at a tagged commit, update every lockfile that builds them (`scripts/check lock`) and the revision in [the specification](spec/07-contract.md#what-is-lichens). In `.github/workflows/ci.yml`, add the host's BLS12-381 tests (`cargo test` of `sp1/host` with `--no-default-features --features prove-bls12-381`). Done when CI is green from a clean checkout, those tests among it.
+2. **Move to SP1's release.** Replace the pull request's commit (`3549a2730`) in `sp1/host/Cargo.toml` (`sp1-sdk-bls12-381`, `sp1-verifier-bls12-381`) and in Lichen's `Cargo.toml` (`sp1-verifier-bls12-381`), and the gnark of `sp1/setup-bls12-381` (`prepare.sh`, `go.mod`, `gnark.patch`) with the one the release links. Whether one SDK then serves both curves, so that one build does (`sp1/host`'s features and `src/suite.rs`), or two remain, is to be decided by what is released. Moving BN254 off 6.10.0 to serve both from one release would change its setup, and may mean new guest programs, a new chain ([The header chain](#the-header-chain)) and a new graph id: to be decided. Done when no `Cargo.toml` takes SP1 from git and the host's tests pass in every build, `tests/chain.rs` among them.
+3. **Embed the ceremony's verifying key.** In Lichen's `crates/babe/src/sp1.rs`, `verifying_key` and `setup_digest` are BN254's alone, and `statement::Kind::Sp1` verifies under them: give BLS12-381 its key, digest and recursion root, after verifying the ceremony's transcripts ([Setup trust](#setup-trust)). In Licash, `Trust::setup` (`crates/licash-contract/src/opening.rs`, set in `apps/contracts/src/lib.rs`) is one digest, BN254's: a contract on BLS12-381 needs its own. `kind` in `crates/licash-contract/src/graph.rs` refuses the public setup on BLS12-381. Replace the development fixtures (`crates/licash-contract/tests/data/sp1-bls12-381-dev`, `sp1/host/fixtures`). Done when a proof under the public setup verifies against the embedded key in a test that pins its digest.
+4. **Let the host prove under the public setup.** `sp1/host/src/suite.rs` (`check_prover` refuses BLS12-381 without `--setup`), `src/lib.rs` (`bench`, `setup-install`'s circuit directory) and `src/probe.rs`: `curve_problems` says where the check goes, comparing the installed `groth16_vk.bin` with the embedded key as `groth16_problem` does on BN254. In `apps/hub/Dockerfile`, add the prover, its public setup and programs, and the GPU server the release takes. Once SP1 publishes a GPU server that proves on BLS12-381, its hash replaces the build-time pin (`LICASH_SP1_BLS12_381_GPU_SERVER_SHA256`, `src/probe.rs`). The hub's prover runs it as its second command (`LICASH_HP_PROVER_BLS12_381`, `apps/contracts/src/hub/prover.rs`), which is ready once that probe reports no problem and its benchmark is kept (`sp1-proofs/bench-bls12-381.json`). The one change to the hub expected is to the test of a holder's setup, which now runs once that probe answers with the program installed, whatever problems it reports (there is always one without a public setup): make it wait for the second prover to be ready, with no problem, in `next_test` (`apps/contracts/src/hub/prover.rs`, which reads `Second::tests`). Done when `probe --suite bls12-381` reports no problem in the hub's image and `bench --suite bls12-381` proves.
+5. **Run a setup of one's own at full size on the released circuit, and through a hub.** One has been run by hand on the development circuit ([above](#a-setup-of-ones-own-on-bls12-381)). Pin the released circuit in `circuitSHA256` (`sp1/setup-bls12-381/main.go`), then `make`, `verify`, `setup-install` and `setup-test` again. Hubs take holders' setups on BLS12-381 only where configured ([hub.md](hub.md#her-own-setup-on-bls12-381)): one has been run through a hub at full size on the development circuit, uploaded by the experiment's test ([Through a hub](#through-a-hub-on-regtest)), none yet with `licash-wallet contract setup upload --suite bls12-381` or on the released circuit. Done when a hub says such a setup is ready and the figures above are of the released circuit.
+6. **Measure again on production hardware.** Every figure of [Measured on BLS12-381](#measured-on-bls12-381), with the released circuit, the GPU server SP1 releases and the ceremony's keys, on the statements of [Measured](#measured) and through a hub. Done when no figure above is from the development circuit, a server built from the pull request, one statement or a loaded machine.
+7. **Decide fees, deadlines and capacity from those figures.** The hub's fee and windows (`apps/contracts/src/hub/terms.rs`), the plan of its proofs' time (`apps/contracts/src/hub/prover.rs`), the fee coin (`CHALLENGE_BLS12_381`), `instance_time`, `MAX_BODY` (`apps/contracts/src/lib.rs`; 1 464 453 bytes spare), and the disk for 656 MB a contract. Done when each is kept or changed in a commit saying why. Done of the memory a setup's check is bounded by: the default `LICASH_SETUP_MEMORY_GB` of 64 was too little on this curve ([above](#a-setup-of-ones-own-on-bls12-381)), so a hub that takes its setups bounds every check, of either curve, by 96 unless told and refuses to start under less (`Limits::from_env`, `apps/contracts/src/hub/setups.rs`), rather than give the curve a bound of its own: checks run one at a time, so the machine keeps that memory for one check whichever curve's it is, and Go told three quarters of 96 collects a BN254 check less eagerly, within it. Measure it again on the released circuit, and between 64 and 96.
+8. **External audit**, of Lichen's `crates/babe/src/bls12_381` and of the choice of curve by graph. Open questions for it: a hiding argument for tables seen before the input is chosen, with masks of the whole curve; the addition formula when the input equals a mask; where native code and gates disagree, on (0, 0) and on non-canonical coordinates (the tests of `bls12_381/garble.rs`); arkworks' multiplication in G1 of points outside G1; the pull request's key loader, which does not check subgroups (Lichen checks them after it); and the derivation of keys (`crates/licash-contract/src/keys.rs`), whose roots do not bind the curve: the opening requires instead that no root be of two openings, of one curve or of two, which is to be confirmed (her id and the hub's secret are drawn fresh for each opening and stored with its quote, and a snapshot or a message of the other curve is refused, as the module's documentation says). Done when its findings are fixed or accepted in writing.
+9. **Lift the mock-only gates on graph 26**, only after the audit. `on_a_trusted_curve` (`apps/contracts/src/holder.rs`, on opening and on resuming), `Timing::with_bls12_381` and the graph a quote names (`apps/contracts/src/hub/terms.rs`), and the holder's check in `crates/licash-contract/src/opening.rs`; for holders' own setups, also the hub's refusal of an Open that names one on this curve (`Openings::open`, `apps/contracts/src/hub/run.rs`). Review before it: what a hub with live contracts of both curves installs, proves and reserves, how an operator turns graph 26 on (no option does today), and how a claim is admitted while a proof runs: `Prover::admit` (`apps/contracts/src/hub/prover.rs`) plans a running proof as if it could be set aside for one of an earlier deadline, which the hub's prover never does, and with proofs of two curves on the one prover that is likelier to matter. Freeze the fixture of `base8-graph26` in `crates/licash-contract/tests/generations`, and roll out as [Changing a generation](releases.md#changing-a-generation) says. Done when a contract opened with a genuine proof is disputed to its end on a test network. The experiment on regtest (`--contracts-experimental-bls12-381`, [hub.md](hub.md#her-own-setup-on-bls12-381)), which lifts them there alone, under a holder's own setup, to prove the path before the audit, is not this production gate; it has disputed two contracts to their ends with genuine proofs ([Through a hub](#through-a-hub-on-regtest)).
 
 ## Measured
 

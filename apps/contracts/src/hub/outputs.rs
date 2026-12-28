@@ -78,7 +78,7 @@ pub(super) fn allowed(data: &std::path::Path, quoting: u32) -> Result<Reads> {
     let mut points = point_locks(quoting);
     let signatures = signature_locks(quoting);
     for (format, state) in Store::live(data)? {
-        if ![store::FORMAT, store::OWN_KEY].contains(&format) {
+        if !store::READ.contains(&format) || !store::agrees(format, &state) {
             return Ok(legacy);
         }
         match Hub::peek(&state) {

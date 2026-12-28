@@ -12,12 +12,25 @@
 //! derives them again (her instances too, from her garbler's seed), so the
 //! derivation is a stored format: a known-answer test pins it.
 //!
+//! Neither root takes the opening's curve: the opening requires instead
+//! that no root be of two openings, of one curve or of two. Her id is
+//! drawn fresh by [`Holder::start`](crate::opening::Holder::start) and the
+//! hub's secret by [`Hub::new`](crate::opening::Hub::new), each from the
+//! system's randomness, and each is stored with its quote, whose graph is
+//! of one curve ([`crate::suite`]): a snapshot of another curve than its
+//! format says, or a message of the other curve's version, is refused, so
+//! a resumed opening derives its keys on the curve it began on. A caller
+//! deriving keys itself owes the same: a curve in the root would guard
+//! only a root used twice, which on one curve already can compromise the
+//! one-time keys and her garbler's kept secrets. Of the keys made here,
+//! only the hub's for π1 and its adaptor keys take the curve, by its
+//! digits.
+//!
 //! No key here is any wallet root's: her claim key is the contract's own,
 //! so a claim names no note owner beyond the contract.
 
 use licash::crypto::tagged_hash;
 use lichen_babe::reveal::{AdaptorKeys, LamportKey, WotsKey};
-use lichen_babe::setup::DIGITS;
 use lichen_btc::bitcoin::key::Keypair;
 use lichen_btc::bitcoin::secp256k1::XOnlyPublicKey;
 use lichen_btc::keys::{xonly, Seed};
@@ -137,15 +150,16 @@ impl HubKeys {
     pub fn for_graph(secret: &[u8; 32], graph: u32) -> Self {
         let root = Seed::new(tagged_hash("licash/contract/hub", &[&[DERIVATION], secret]));
         let prover = root.child("prover");
+        let suite = crate::suite(graph).expect("keys of a graph whose curve its caller checked");
         let pi1 = match licash::recovery::pi1_wots(graph) {
-            true => Pi1Key::Wots(WotsKey::new(&prover.child("pi1-wots"))),
-            false => Pi1Key::Lamport(LamportKey::new(&prover, DIGITS)),
+            true => Pi1Key::Wots(WotsKey::new(suite, &prover.child("pi1-wots"))),
+            false => Pi1Key::Lamport(LamportKey::new(&prover, suite.digits())),
         };
         Self {
             party: PartyKeys::from_seed(Role::Hub, root.child("party")),
             b: WotsSecret::from_entropy(WotsParams::for_bytes(4), root.derive_bytes("b")),
             pi1,
-            adaptor: AdaptorKeys::new(&prover, DIGITS),
+            adaptor: AdaptorKeys::new(&prover, suite.digits()),
         }
     }
 
@@ -221,6 +235,30 @@ mod tests {
             hex(&w.0),
             "6dac67fd767290340efec532abfacc70cac519ddbeee81c597b09e89ae18e528",
             "derivation {DERIVATION} of graph 18 changed"
+        );
+    }
+
+    /// The graph on BLS12-381 derives the hub's keys under the root of
+    /// every graph: the party and `b′` are graph 18's, the key for π1 and
+    /// the adaptor keys are of its curve's digits. Pinned, as a resumed
+    /// opening of it derives them again.
+    #[test]
+    fn the_graph_on_bls12_381_derives_its_keys_under_the_same_root() {
+        use licash::recovery::SLIM_FROM;
+        let slim = HubKeys::for_graph(&[4; 32], SLIM_FROM);
+        let bls = HubKeys::for_graph(&[4; 32], crate::BLS12_381_GRAPH);
+        assert!(matches!(bls.pi1, Pi1Key::Wots(_)));
+        assert_eq!(slim.party.public(), bls.party.public());
+        assert_eq!(slim.b.public(), bls.b.public());
+        assert_ne!(slim.public().pi1, bls.public().pi1);
+        assert_ne!(slim.adaptor.public(), bls.adaptor.public());
+        let mut w = Writer::default();
+        w.hub_pub(&bls.public());
+        assert_eq!(
+            hex(&w.0),
+            "b8e7f63f5a5ca5416f378e41bf0e56185a008b9893af117a94748d3f289a2d9d",
+            "derivation {DERIVATION} of graph {} changed",
+            crate::BLS12_381_GRAPH
         );
     }
 

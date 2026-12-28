@@ -101,7 +101,9 @@ pub fn guard_locks<T: Transport>(wallet: &Wallet<T>, wallet_file: &Path) {
 /// `wallet_file` to claim its refund: the latest of those her exit plans ([`drive`],
 /// a close takes only the refunds owed as it starts). Planned with her
 /// consent's margin, or none without it: she forces it herself then, as
-/// late as she may. None if no contract protects notes there.
+/// late as she may. None if no contract protects notes there. One of the
+/// other mode is left out, and alone there refuses the lock: it cannot be
+/// read.
 fn lock_horizon(
     seed: &[u8; 32],
     network: ChainProfile,
@@ -113,10 +115,15 @@ fn lock_horizon(
         return Ok(None);
     };
     let recovering: HashSet<[u8; 32]> = store.recoveries()?.iter().map(|r| r.id).collect();
-    let mut horizon = None;
+    let (mut horizon, mut left) = (None, None);
     for c in
         (store.list()?.iter()).filter(|c| c.at(urls) && c.live(tip) && !recovering.contains(&c.id))
     {
+        if crate::trust(network).is_ok_and(|t| super::other_mode(network, c.mock, &t)) {
+            super::left_for_its_mode(&c.id, c.mock);
+            left = Some((c.id, c.mock));
+            continue;
+        }
         horizon = horizon.max(Some(planned_force_at(
             seed,
             network,
@@ -124,6 +131,13 @@ fn lock_horizon(
             &c.id,
             tip,
         )?));
+    }
+    if let (None, Some((id, mock))) = (horizon, left) {
+        anyhow::bail!(
+            "contract {} is of the other mode on regtest: carried on by a process of {}",
+            crate::hex_id(&id),
+            super::mode_of(mock)
+        );
     }
     Ok(horizon)
 }
@@ -306,9 +320,17 @@ pub async fn drive<T: Transport, C: Chain>(
     let consent = consent(wallet_file)?;
     let margin = consent.as_ref().map_or(exit_margin, |c| c.exit_margin);
     let recovering: HashSet<[u8; 32]> = store.recoveries()?.iter().map(|r| r.id).collect();
-    let live: Vec<Contract> = (store.list()?.into_iter())
+    let mut live: Vec<Contract> = (store.list()?.into_iter())
         .filter(|c| c.live(tip) && !recovering.contains(&c.id))
         .collect();
+    let network = wallet.network();
+    live.retain(|c| {
+        let other = crate::trust(network).is_ok_and(|t| super::other_mode(network, c.mock, &t));
+        if other {
+            super::left_for_its_mode(&c.id, c.mock);
+        }
+        !other
+    });
     let mut due = HashMap::new();
     for c in &live {
         let s = safety::of(wallet, wallet_file, &c.id, tip, margin, TIMEOUT_SLACK)?;
@@ -464,6 +486,44 @@ mod tests {
             paying: false,
             cashed: false,
         }
+    }
+
+    #[tokio::test]
+    async fn a_contract_of_the_other_mode_stops_neither_the_exit_nor_the_lock_guard() {
+        use super::super::tests::{keep_other_mode, Tip};
+
+        struct Unasked;
+        impl CashOut for Unasked {
+            async fn quote_all(&self, _: &str, _: &str) -> Result<PayoutQuote> {
+                panic!("no payout quoted")
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("wallet.sqlite");
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let wallet = Wallet::create(&file, &[7; 32], regtest, crate::testing::Offline).unwrap();
+        let store = Store::open(&file).unwrap();
+        let theirs = keep_other_mode(&store, "http://hub.example");
+        let seed = wallet.contract_secrets().seed;
+        let urls = ["http://hub.example".to_owned()];
+        let horizon = || lock_horizon(&seed, regtest, &file, &urls, 250);
+        let refused = format!("{:#}", horizon().unwrap_err());
+        assert!(
+            refused.contains(&crate::hex_id(&theirs))
+                && refused.contains("--contracts-experimental-bls12-381"),
+            "{refused}"
+        );
+
+        let saved = crate::testing::opened_slim();
+        let mine = super::super::keep_funded(&store, saved, "http://hub.example", 0).unwrap();
+        let force_at = planned_force_at(&seed, regtest, &file, &mine, 250).unwrap();
+        assert_eq!(horizon().unwrap(), Some(force_at));
+        let rate = FeeRate::from_sat_per_vb_u32(2);
+        let exits = drive(&wallet, &Tip, &file, &Unasked, 144, rate)
+            .await
+            .unwrap();
+        assert_eq!(exits.iter().map(|e| e.id).collect::<Vec<_>>(), [mine]);
     }
 
     #[test]

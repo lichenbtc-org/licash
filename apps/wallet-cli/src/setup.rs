@@ -9,15 +9,35 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Context as _};
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use licash::Msat;
-use licash_contracts::setup::{Part, Status, SETUP, SETUP_PAID, SETUP_PART, SPEND, SPEND_USED};
+use licash_contracts::setup::{routes, Part, Status, SPEND, SPEND_USED};
 use licash_transport::Http;
 use licash_wallet::{State, Wallet};
 use lichen_babe::sp1::Key;
+use lichen_babe::Suite;
 use serde_json::json;
 
 use crate::show;
+
+/// The curve a setup is on, as `--suite` names it.
+#[derive(Clone, Copy, Default, ValueEnum)]
+pub enum Curve {
+    #[default]
+    #[value(name = "bn254")]
+    Bn254,
+    #[value(name = "bls12-381")]
+    Bls12381,
+}
+
+impl From<Curve> for Suite {
+    fn from(curve: Curve) -> Self {
+        match curve {
+            Curve::Bn254 => Suite::Bn254,
+            Curve::Bls12381 => Suite::Bls12_381,
+        }
+    }
+}
 
 #[derive(Subcommand)]
 pub enum SetupCommand {
@@ -30,19 +50,79 @@ pub enum SetupCommand {
     /// the parts the hub holds already are not sent again. The hub then
     /// checks it (hours) and tests it: `contract setup status` says how far
     /// it got.
-    Upload { hub: String, dir: PathBuf },
+    Upload {
+        hub: String,
+        dir: PathBuf,
+        /// The curve of the setup: bls12-381 for `licash-setup-bls12-381
+        /// make`'s output, to a hub that says it takes them. No contract
+        /// opens under one yet: the fee buys its check alone.
+        #[arg(long, value_enum, default_value_t)]
+        suite: Curve,
+    },
     /// How far the setup at DIR got at HUB: unpaid, absent (paid for),
     /// uploading, queued, verifying, testing, ready (contracts open under
     /// it) or failed.
-    Status { hub: String, dir: PathBuf },
+    Status {
+        hub: String,
+        dir: PathBuf,
+        /// The curve of the setup.
+        #[arg(long, value_enum, default_value_t)]
+        suite: Curve,
+    },
 }
 
-/// The key of the setup at `dir` (its `groth16_vk.bin`).
-pub fn key_of(dir: &Path) -> anyhow::Result<Arc<Key>> {
+/// The key of the setup at `dir` (its `groth16_vk.bin`), read on `suite`.
+pub fn key_of(dir: &Path, suite: Suite) -> anyhow::Result<Arc<Key>> {
     let path = dir.join("groth16_vk.bin");
     let bytes = std::fs::read(&path).with_context(|| format!("{}: not read", path.display()))?;
-    let key = Key::from_verified_setup(&bytes).with_context(|| format!("{}", path.display()))?;
+    let key = licash_contracts::setup::key(suite, &bytes).with_context(|| match suite {
+        Suite::Bn254 => format!("{}", path.display()),
+        Suite::Bls12_381 => format!("{}: no verifying key on BLS12-381", path.display()),
+    })?;
     Ok(Arc::new(key))
+}
+
+/// Refused if `part`'s file in `dir` is of a size no such part on `suite`
+/// can be ([`Part::can_be`]). A hub takes any size in [`Part::sizes`], and
+/// a transcript it checks and refuses uses up its payment: of Phase 2 the
+/// curves' sizes overlap, and a file cut short is within them. A file not
+/// found is left to its sending: the hub may hold it.
+fn check_size(dir: &Path, part: Part, suite: Suite) -> anyhow::Result<()> {
+    let path = dir.join(part.file());
+    let length = match std::fs::metadata(&path) {
+        Ok(metadata) => metadata.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("{}", path.display())),
+    };
+    if part.can_be(suite, length) {
+        return Ok(());
+    }
+    let (asked, other, named) = match suite {
+        Suite::Bn254 => ("BN254", Suite::Bls12_381, "BLS12-381 (--suite bls12-381)"),
+        Suite::Bls12_381 => ("BLS12-381", Suite::Bn254, "BN254 (--suite bn254)"),
+    };
+    let why = if Part::Phase1.sizes(other).contains(&length) {
+        format!(": the size of a Phase 1 on {named}")
+    } else if part.sizes(suite).contains(&length) {
+        ": not a whole number of points past its least (cut short?)".into()
+    } else {
+        String::new()
+    };
+    bail!(
+        "{}: {length} bytes, no {} on {asked}{why}: nothing is paid or sent",
+        path.display(),
+        part.name()
+    )
+}
+
+/// Whether a hub saying `status` of a setup holds its `part`, or takes it
+/// no more.
+fn held(status: &Status, part: Part) -> bool {
+    match status {
+        Status::Absent | Status::Unpaid => false,
+        Status::Uploading { parts } => parts.contains(&part),
+        _ => true,
+    }
 }
 
 fn url(hub: &str, route: &str, digest: &[u8; 32], part: Option<Part>) -> String {
@@ -68,8 +148,13 @@ fn client(proxy: Option<&str>, timeout: Duration) -> anyhow::Result<reqwest::Cli
     Ok(client.build()?)
 }
 
-async fn status(hub: &str, digest: &[u8; 32], proxy: Option<&str>) -> anyhow::Result<Status> {
-    let url = url(hub, SETUP, digest, None);
+async fn status(
+    hub: &str,
+    suite: Suite,
+    digest: &[u8; 32],
+    proxy: Option<&str>,
+) -> anyhow::Result<Status> {
+    let url = url(hub, routes(suite).status, digest, None);
     let answer = client(proxy, Duration::from_secs(90))?
         .get(&url)
         .send()
@@ -156,12 +241,13 @@ enum Posted {
 /// to ask or to read one is an error).
 async fn post(
     hub: &str,
+    suite: Suite,
     digest: &[u8; 32],
     release: &licash_api::Release,
     proxy: Option<&str>,
 ) -> anyhow::Result<Posted> {
     let answer = client(proxy, Duration::from_secs(90))?
-        .post(url(hub, SETUP_PAID, digest, None))
+        .post(url(hub, routes(suite).paid, digest, None))
         .json(release)
         .send()
         .await?;
@@ -184,9 +270,24 @@ async fn post(
 /// the one it was made at.
 const ATTEMPTS: u8 = 2;
 
-/// The key a payment for setup `digest` is made under, `attempt` of them.
-fn payment_key(digest: &[u8; 32], attempt: u8) -> [u8; 32] {
-    licash::crypto::tagged_hash("licash/setup/payment", &[digest, &[attempt]])
+/// The key a payment for setup `digest` on `suite` is made under,
+/// `attempt` of them.
+fn payment_key(suite: Suite, digest: &[u8; 32], attempt: u8) -> [u8; 32] {
+    let tag = match suite {
+        Suite::Bn254 => "licash/setup/payment",
+        Suite::Bls12_381 => "licash/setup/payment/bls12-381",
+    };
+    licash::crypto::tagged_hash(tag, &[digest, &[attempt]])
+}
+
+/// Refused unless `contracts`, as `hub` says it offers them, takes setups
+/// on BLS12-381.
+fn takes_bls12_381(hub: &str, contracts: Option<&licash_api::Contracts>) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        contracts.is_some_and(|c| c.range.own_setup_bls12_381),
+        "{hub} takes no setup on BLS12-381: nothing is paid"
+    );
+    Ok(())
 }
 
 /// Pay `hub` for the check of setup `digest`: its fee for it as the public
@@ -202,11 +303,17 @@ fn payment_key(digest: &[u8; 32], attempt: u8) -> [u8; 32] {
 async fn pay(
     wallet: &Wallet<Http>,
     hub: &str,
+    suite: Suite,
     digest: &[u8; 32],
     proxy: Option<&str>,
     json: bool,
 ) -> anyhow::Result<Status> {
     let info = wallet.hub_info(hub).await?;
+    // Of the answer the fee is taken from: the hub may have stopped since
+    // it was last asked.
+    if suite == Suite::Bls12_381 {
+        takes_bls12_381(hub, info.contracts.as_ref())?;
+    }
     let fee = (info.contracts.as_ref()).and_then(|c| c.range.own_setup_fee);
     let fee = fee.with_context(|| format!("{hub} opens no contract under a setup of hers"))?;
     let price = Msat::sats(fee);
@@ -217,9 +324,14 @@ async fn pay(
         anyhow::ensure!(!here.is_empty(), "{hub} is no hub of this wallet");
         Ok(here.contains(&sent.hub))
     };
+    if suite == Suite::Bls12_381 {
+        eprintln!(
+            "{hub} opens no contract under a setup on BLS12-381 yet: the fee buys its check alone"
+        );
+    }
     let mut refused_unmarked = None;
     for attempt in 0..ATTEMPTS {
-        let key = payment_key(digest, attempt);
+        let key = payment_key(suite, digest, attempt);
         let (id, before) = match wallet.sent_by_key(&key)? {
             Some(sent) => match sent.state {
                 State::Abandoned(_) => continue,
@@ -247,7 +359,7 @@ async fn pay(
             crate::refresh(wallet).await;
         }
         let release = wallet.payment_release(&id)?;
-        let posted = post(hub, digest, &release, proxy).await;
+        let posted = post(hub, suite, digest, &release, proxy).await;
         match posted.with_context(|| format!("payment {id} made, not posted: upload again"))? {
             Posted::Taken(status) => return Ok(status),
             Posted::Used(_) if before => continue,
@@ -267,8 +379,14 @@ async fn pay(
         .unwrap_or_else(|| anyhow::anyhow!("{hub}: no payment for the check was accepted")))
 }
 
-fn said(status: &Status) -> String {
+fn said(status: &Status, suite: Suite) -> String {
     match status {
+        Status::Unpaid if suite == Suite::Bls12_381 => {
+            "not paid for: `setup upload --suite bls12-381` pays the hub, then uploads it".into()
+        }
+        Status::Ready if suite == Suite::Bls12_381 => {
+            "ready: checked and tested; no contract opens under a setup on BLS12-381 yet".into()
+        }
         Status::Unpaid => "not paid for: `setup upload` pays the hub, then uploads it".into(),
         Status::Absent => "paid for, not uploaded: upload it".into(),
         Status::Uploading { parts } => {
@@ -296,29 +414,37 @@ pub async fn run(
     json: bool,
 ) -> anyhow::Result<()> {
     match command {
-        SetupCommand::Status { hub, dir } => {
-            let digest = key_of(&dir)?.digest();
-            let status = status(&hub, &digest, proxy).await?;
-            let text = format!("setup {}: {}", hex::encode(digest), said(&status));
+        SetupCommand::Status { hub, dir, suite } => {
+            let suite = Suite::from(suite);
+            let digest = key_of(&dir, suite)?.digest();
+            let status = status(&hub, suite, &digest, proxy).await?;
+            let text = format!("setup {}: {}", hex::encode(digest), said(&status, suite));
             show(
                 json,
                 json!({ "setup": hex::encode(digest), "status": status }),
                 text,
             );
         }
-        SetupCommand::Upload { hub, dir } => {
-            let digest = key_of(&dir)?.digest();
-            let mut now = status(&hub, &digest, proxy).await?;
+        SetupCommand::Upload { hub, dir, suite } => {
+            let suite = Suite::from(suite);
+            // Before the key is read: of a whole transcript of the other
+            // curve, this names the flag to give.
+            check_size(&dir, Part::Phase1, suite)?;
+            let digest = key_of(&dir, suite)?.digest();
+            // Before the status: a hub that takes none answers 404 there.
+            if suite == Suite::Bls12_381 {
+                let info = wallet.hub_info(&hub).await?;
+                takes_bls12_381(&hub, info.contracts.as_ref())?;
+            }
+            let mut now = status(&hub, suite, &digest, proxy).await?;
+            if !held(&now, Part::Phase2) {
+                check_size(&dir, Part::Phase2, suite)?;
+            }
             if now == Status::Unpaid {
-                now = pay(wallet, &hub, &digest, proxy, json).await?;
+                now = pay(wallet, &hub, suite, &digest, proxy, json).await?;
             }
             for part in Part::ALL {
-                let held = match &now {
-                    Status::Absent | Status::Unpaid => false,
-                    Status::Uploading { parts } => parts.contains(&part),
-                    _ => true,
-                };
-                if held {
+                if held(&now, part) {
                     continue;
                 }
                 let path = dir.join(part.file());
@@ -329,7 +455,7 @@ pub async fn run(
                     eprintln!("uploading {} ({length} bytes)", part.name());
                 }
                 let answer = client(proxy, Duration::from_secs(24 * 3600))?
-                    .put(url(&hub, SETUP_PART, &digest, Some(part)))
+                    .put(url(&hub, routes(suite).part, &digest, Some(part)))
                     .header(reqwest::header::CONTENT_LENGTH, length)
                     .body(body(&path)?)
                     .send()
@@ -341,7 +467,7 @@ pub async fn run(
                 }
                 now = serde_json::from_str(&text)?;
             }
-            let text = format!("setup {}: {}", hex::encode(digest), said(&now));
+            let text = format!("setup {}: {}", hex::encode(digest), said(&now, suite));
             show(
                 json,
                 json!({ "setup": hex::encode(digest), "status": now }),
@@ -355,6 +481,27 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BN254's payment keys are those of the release before, by which a
+    /// payment it made is found; BLS12-381's are others.
+    #[test]
+    fn a_payments_key_is_of_its_curve_and_its_setups_digest() {
+        let key = |suite, attempt| hex::encode(payment_key(suite, &[7; 32], attempt));
+        assert_eq!(
+            [0, 1].map(|attempt| key(Suite::Bn254, attempt)),
+            [
+                "0b796bdcd1f826ebb5bc5cdb5186f1cc2fe9528d51bf1af4374297a1e117500c",
+                "e3a3dc49d698e3c220667c5dd6ba169bef9c619f8cc649a33029df5c6e98f5d3"
+            ]
+        );
+        assert_eq!(
+            [0, 1].map(|attempt| key(Suite::Bls12_381, attempt)),
+            [
+                "c45ca24f256b8d71d90256f2376f62cb125490303290af256f81cd6aa96f1649",
+                "ca7124dafe5fc9da6582456b2ad677b65b5293f0c49e3fb54d5326d9ec5d4d34"
+            ]
+        );
+    }
 
     /// A hub answering every request with `head`, then, if `endless`,
     /// chunks without end.
@@ -394,7 +541,9 @@ mod tests {
         .await;
         let why = format!(
             "{:#}",
-            status(&redirecting, &[0; 32], None).await.unwrap_err()
+            status(&redirecting, Suite::Bn254, &[0; 32], None)
+                .await
+                .unwrap_err()
         );
         assert!(why.contains("307"), "{why}");
         let endless = answering(
@@ -402,7 +551,8 @@ mod tests {
             true,
         )
         .await;
-        let why = format!("{:#}", status(&endless, &[0; 32], None).await.unwrap_err());
+        let why = status(&endless, Suite::Bn254, &[0; 32], None).await;
+        let why = format!("{:#}", why.unwrap_err());
         assert!(why.contains("more than 65536 bytes"), "{why}");
     }
 
@@ -420,7 +570,7 @@ mod tests {
         let release = r#"{"keyset":"01","signed":"00","witness":"00"}"#;
         let release: licash_api::Release = serde_json::from_str(release).unwrap();
         let hub = answering(head, endless).await;
-        post(&hub, &[0; 32], &release, None).await
+        post(&hub, Suite::Bn254, &[0; 32], &release, None).await
     }
 
     /// A payment is read as used up only of a 409 whose one `licash-spend`

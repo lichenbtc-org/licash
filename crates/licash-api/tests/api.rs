@@ -1842,6 +1842,7 @@ fn a_hubs_contract_range_is_required_and_prices_the_hubs_part_by_the_year() {
         ppm_year_funded: 0,
         year_blocks: licash_api::YEAR_BLOCKS,
         own_setup_fee: None,
+        own_setup_bls12_381: false,
     };
     let offered = Contracts {
         mock: false,
@@ -2073,6 +2074,7 @@ fn a_contracts_interest_counts_the_year_its_hub_says() {
         ppm_year_funded: 0,
         year_blocks: licash_api::YEAR_BLOCKS,
         own_setup_fee: None,
+        own_setup_bls12_381: false,
     };
     let sent = serde_json::to_value(bitcoin).unwrap();
     assert!(sent.get("year_blocks").is_none(), "{sent}");
@@ -2118,6 +2120,7 @@ fn a_contract_lasts_half_a_year_unless_the_hub_range_says_otherwise() {
         ppm_year_funded: 0,
         year_blocks: licash_api::YEAR_BLOCKS,
         own_setup_fee: None,
+        own_setup_bls12_381: false,
     };
     assert_eq!(bitcoin.suggested_blocks(), 26_280);
     // Half a year of a quicker network's blocks.
@@ -2154,6 +2157,7 @@ fn a_contract_under_her_own_setup_costs_the_fee_its_hub_says_more() {
         ppm_year_funded: 0,
         year_blocks: licash_api::YEAR_BLOCKS,
         own_setup_fee: None,
+        own_setup_bls12_381: false,
     };
     // A hub that opens none says none, as hubs before it did.
     let sent = serde_json::to_value(range).unwrap();
@@ -2543,4 +2547,26 @@ fn a_provider_release_names_its_lock_and_reads_its_answer_or_refuses() {
         release: Hex(vec![0; 40]),
     };
     assert_eq!(garbled.decode().unwrap_err().code, Code::Invalid);
+}
+
+/// A hub's info says it takes setups on BLS12-381 only if it does: that of
+/// a hub which does not is as before it could, and parses as one that does
+/// not.
+#[test]
+fn a_range_says_bls12_381_only_if_its_hub_takes_it() {
+    let before = serde_json::json!({
+        "min_cap": 1, "max_cap": 2, "min_blocks": 3, "max_blocks": 4,
+        "per_coin": 5, "reserve": 6, "fee": 7, "ppm_year": 8,
+        "ppm_year_funded": 9, "own_setup_fee": 10,
+    });
+    let range: ContractRange = serde_json::from_value(before.clone()).unwrap();
+    assert!(!range.own_setup_bls12_381);
+    assert_eq!(serde_json::to_value(range).unwrap(), before);
+    let taking = ContractRange {
+        own_setup_bls12_381: true,
+        ..range
+    };
+    let said = serde_json::to_value(taking).unwrap();
+    assert_eq!(said["own_setup_bls12_381"], true);
+    assert!(!taking.own_setup().unwrap().own_setup_bls12_381);
 }

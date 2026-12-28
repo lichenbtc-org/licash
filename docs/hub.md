@@ -499,7 +499,7 @@ in all.
 Admission lasts through response delivery, with a five-minute deadline for
 request handling. An opening's first request takes at most 1 MiB, and
 each next message (her commitment and openings, about 2.3 MB each at 78
-instances) at most 16 MiB. Requests about a contract opened (folds, evidence,
+instances, 3.5 MB on BLS12-381) at most 16 MiB. Requests about a contract opened (folds, evidence,
 proofs) take bodies of at most 256 KiB, which must arrive within 30
 seconds. Each such route reads up to 32 bodies at once, and answers two
 requests at a time only once their bodies have arrived, so clients
@@ -509,7 +509,7 @@ await instances: of an opening unknown or past them, it is refused unread.
 A holder turned away as unavailable asks again after a
 jittered wait that doubles from about 2 seconds to 30, for up to 3 minutes:
 in place for an opening under way (an instance upload cut short too, which
-a 25 MB body learns of as its connection closed rather than as the 503,
+a 25 MB body (66 MB on BLS12-381) learns of as its connection closed rather than as the 503,
 and a 503 whose body that close broke off still counts as the 503;
 not one whose answer alone was lost, which the opening's resumption sends
 again only if the hub did not answer it),
@@ -720,6 +720,8 @@ the holder's wallet, kept in `<data>/opening-instances/`. The hub takes one open
 builds one instance, at a time, the others waiting their turn: each opening
 takes about 30 CPU seconds over a few threads, and the hub holds about
 700 MB once it has opened a few: allow it 2 GB of memory.
+
+A contract keeps ten instances: 250 MB on BN254, 656 MB on BLS12-381 ([Contracts on BLS12-381](#contracts-on-bls12-381)).
 
 The hub never removes an instance itself. It quotes and opens no new
 contract (503, logged as an error) while the filesystem of `<data>` has
@@ -987,7 +989,7 @@ over the assertion's txid, 96 bytes back) and leaves the assertion alone if
 they prove it with the chain's π1; if the hub shows none that do by halfway
 through her challenge window, she challenges as ever. On regtest the proof is the
 mock authority's; on signet the hub proves with `licash-sp1` (docs/sp1.md,
-`LICASH_HP_PROVER` names another), as described below. It sweeps its outputs of each payout to its
+`LICASH_HP_PROVER` names another; a contract on BLS12-381 is proven by a second command alone, which `LICASH_HP_PROVER_BLS12_381` names, such as `licash-sp1-bls12-381`: on the hub's own machine, one proof at a time with the others, and only while the first is ready too; unset, its claims get no response), as described below. It sweeps its outputs of each payout to its
 wallet, leaving any worth less than the fee its own input adds at the
 current rate (each spends with a one-time signature, a few hundred vB)
 until a lower rate (the equivocation sweep too), and gives up on those
@@ -1072,6 +1074,12 @@ is alerted, and her timeout pays her what she claims, with the hub's reserve
 once a response is in a block: restoring the newer `hub.sqlite` is the only
 way back without witnesses.
 
+#### Contracts on BLS12-381
+
+BLS12-381 contracts are experimental and not for production: SP1's Groth16 wrapper on BLS12-381 is an open pull request (succinctlabs/sp1#3086, pinned by commit in `sp1/host`), there is no public trusted setup for it yet, hubs accept graph 26 only with mock proofs (but in an experiment on regtest alone, `--contracts-experimental-bls12-381` given to both hub and holder, under the genuine programs and her own setup), and the modified garbling has had no external audit. BN254 contracts are unchanged.
+
+No option makes a hub quote graph 26 but the experiment on regtest [below](#her-own-setup-on-bls12-381): otherwise its tests alone do, under the mock authority. A hub may also be configured to take holders' own setups on BLS12-381 ([below](#her-own-setup-on-bls12-381)), under which no contract opens yet outside that experiment. The hub's image holds the BN254 prover and setup checker alone. Sizes and what is left to do are in [sp1.md](sp1.md#bls12-381). Upgrading to a release that knows graph 26 changes nothing for a hub's contracts; going back over an active graph 26 opening is not supported ([releases.md](releases.md#contract-generations)).
+
 #### Her own setup
 
 With `--contracts-own-setup-fee SAT` the hub also opens contracts under a
@@ -1150,6 +1158,20 @@ that were whole, being checked, installed or ready are untouched, an upload
 still short of its parts is told `unpaid` and waits to be paid for (or is
 dropped as idle), and `setups/coins/` stays, unused, to be deleted at the
 operator's leisure.
+
+##### Her own setup on BLS12-381
+
+Off by default, experimental and not for production ([sp1.md](sp1.md#bls12-381)): the hub takes, checks and tests such a setup, but no contract opens under it outside the experiment below: the hub refuses an Open that names one. A holder who pays for its check gets a verdict and nothing else, so turn it on only to try the path. It is on with `--contracts-own-setup-fee` and `LICASH_SETUP_BLS12_381`, which names `licash-setup-bls12-381`; the hub then also needs `LICASH_HP_PROVER_BLS12_381` and `LICASH_SETUP_BLS12_381_CIRCUIT`, a directory holding SP1's BLS12-381 wrap circuit as SP1 built it (`groth16_circuit.bin`, `constraints.json` and `groth16_vk.bin`, a key of BLS12-381), and does not start without them, naming what is missing or wrong. That the two commands exist is found only when they run. The image holds none of the three. Unless the fee and `LICASH_SETUP_BLS12_381` are both set, the routes below answer 404 and nothing of BLS12-381 setups is read or written.
+
+The one exception is an experiment on regtest, to prove the path before the external audit: started with `--contracts-experimental-bls12-381` (`LICASH_HUB_CONTRACTS_EXPERIMENTAL_BLS12_381`), with the setups above configured, the hub quotes every new contract on BLS12-381 (graph 26) under the genuine programs in place of the mock ones, none on BN254, and opens it under its holder's own setup, for a holder given the same option ([wallet-cli.md](wallet-cli.md)). The hub refuses to start with it on any other network, and without it, on either side, nothing changes. Its keys and circuits are not for production. Give it a data directory and wallets of its own: contracts opened under the mock programs are not carried on with it, nor its contracts without it. A hub whose live signed contracts are all of the other mode refuses to start, naming them and how to start it; one holding both, as only an earlier build of the experiment could leave it, starts and tells its operator of the others, which it does not play: their claims get no response, and each is paid all it asks. Its prover of BLS12-381 answers claims only once ready, its probe free of problems and its benchmark kept (`sp1-proofs/bench-bls12-381.json`), and with no public setup on this curve neither is, unless `LICASH_SP1_BLS12_381_BENCH_SETUP` names a setup to probe and benchmark under in its place ([sp1.md](sp1.md#two-builds)): the holder's, as the hub installs it, `setups-bls12-381/<digest>/sp1` of the data directory. Until it is installed, the hub tells its operator that its prover of BLS12-381 is not ready, and probes it again every 15 minutes. On the CPU it admits no contract of graph 26 at regtest's planned 10 minutes a block, the worst exit of one planned at hours, unless its proofs are scaled (`--contracts-proof-scale`), which is sound only where no block is mined while it proves.
+
+Its routes are those of a BN254 setup under `/v1/contracts/setups-bls12-381/`, the fee and the payment the same, and the hub's info says `own_setup_bls12_381: true` in `contracts.range`. Its setups are kept in `setups-bls12-381/` of the data directory, laid out as `setups/` is (their `paid/` there too); the records of the spends that paid are those of `setups/payments/`, for both curves, one of BLS12-381 written `bls12-381:<digest>`, so a spend still pays one setup. Both curves share the two places of the setups pending, the disk's room (a hub taking BLS12-381 keeps 12 GiB spare at every admission, of either curve, where another keeps 8) and the one check at a time, under the same `LICASH_SETUP_MEMORY_GB` and `LICASH_SETUP_HOURS`. Phase 1 is 4.83 GB and Phase 2 at most 3 GiB: a reverse proxy must let a body of 4.9 GB through. Such a hub bounds each check, of either curve, by 96 GiB unless told (`LICASH_SETUP_MEMORY_GB`, 64 elsewhere), and does not start told less, or a value that is not a whole number, naming why: at full size the check ran out of memory as the default 64 bounds it, which a hub answers by cutting it short twice and refusing the setup, and took 52 min as 96 bounds it, on 128 threads with a peak of 67.2 GiB ([sp1.md](sp1.md#a-setup-of-ones-own-on-bls12-381)). Give it a machine with that much memory to spare. One full-size setup has been run through a hub, in the experiment above on regtest: checked in 52 min, ready 66 min after its upload, and two contracts under it disputed to their ends with genuine proofs ([sp1.md](sp1.md#through-a-hub-on-regtest)).
+
+Phase 1's exact size tells the curves apart, Phase 2's does not (their ranges overlap): a transcript sent to the other curve's route that passes the sizes is checked, refused and uses up its payment. The wallet checks the key, and the sizes of the parts it is about to send (Phase 1's whenever it has it), against the curve named before it pays.
+
+Its test proof is made by the second prover, once that prover's `probe --suite bls12-381` answers with the program installed, whatever problems it reports: until SP1 publishes a setup of this curve it always reports one. Until then the setup stays `testing`, no attempt is counted, and the operator is told why. So a prover with another problem can fail a setup's test three times: the setup is then refused with its installed keys kept, its payment is not used up, and the operator tries it again by deleting its `failed` and `tests`, as on BN254. A test of either curve that fails puts off the next test of both for a while.
+
+Turning it off again, or running a release from before it, leaves `setups-bls12-381/` as it is. A release from before it answers a spend recorded `bls12-381:…` with 503 and logs it, taking it for no setup.
 
 
 A witness (`licash-witness`, a service of its own) keeps each one-time

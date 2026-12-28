@@ -41,7 +41,7 @@ impl ClaimTerms {
 /// or read from their state as stored at `tip` (no hub asked), then kept.
 /// None of one whose state cannot be read, nor of one opened under a
 /// program this build does not play ([`crate::plays`]): its recovery
-/// claims nothing.
+/// claims nothing. None either of one of the other mode, kept or not.
 pub(super) fn terms<T: Transport>(
     wallet: &Wallet<T>,
     store: &Store,
@@ -49,10 +49,14 @@ pub(super) fn terms<T: Transport>(
     tip: u32,
 ) -> Result<HashMap<[u8; 32], ClaimTerms>> {
     // Contracts are opened on this network, or none claims.
-    crate::trust(wallet.network())?;
+    let trust = crate::trust(wallet.network())?;
     let kept = store.claim_terms()?;
     let mut terms = HashMap::with_capacity(contracts.len());
     for c in contracts {
+        if super::other_mode(wallet.network(), c.mock, &trust) {
+            super::left_for_its_mode(&c.id, c.mock);
+            continue;
+        }
         let id = crate::hex_id(&c.id);
         let read = match kept.get(&c.id) {
             Some(kept) => *kept,
@@ -253,6 +257,33 @@ mod tests {
         let held = notes("https://hub.example", &[8_192]);
         assert_eq!(shares(&held), [None, Some(4_096), None, None]);
         assert_eq!(shares(&[]), [None; 4]);
+    }
+
+    #[test]
+    fn a_contract_of_the_other_mode_has_no_terms_kept_or_not() {
+        use licash::spend::ChainProfile;
+
+        use super::super::tests::keep_other_mode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet.sqlite");
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let wallet = Wallet::create(&path, &[7; 32], regtest, crate::testing::Offline).unwrap();
+        let store = Store::open(&path).unwrap();
+        let theirs = keep_other_mode(&store, "http://hub.example");
+        let saved = crate::testing::opened_slim();
+        let mine = super::super::keep_funded(&store, saved, "http://hub.example", 0).unwrap();
+        let all = store.list().unwrap();
+        let all: Vec<&Contract> = all.iter().collect();
+        let claiming = || {
+            let terms = terms(&wallet, &store, &all, 250).unwrap();
+            terms.keys().copied().collect::<Vec<_>>()
+        };
+        assert_eq!(claiming(), [mine]);
+        assert!(!store.claim_terms().unwrap().contains_key(&theirs));
+        let kept = store.claim_terms().unwrap()[&mine];
+        store.keep_claim_terms(&theirs, &kept).unwrap();
+        assert_eq!(claiming(), [mine]);
     }
 
     #[test]

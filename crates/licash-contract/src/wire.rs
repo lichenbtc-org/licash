@@ -9,10 +9,7 @@ use licash::{
     note::Keyset,
 };
 use lichen_babe::{
-    opening::Opened as ShareOpening,
-    reveal::LamportPub,
-    setup::{DIGITS, VALUES},
-    vsss::Dealing,
+    opening::Opened as ShareOpening, reveal::LamportPub, setup::VALUES, vsss::Dealing, Suite,
 };
 use lichen_btc::{
     adaptor::AdaptorSig,
@@ -43,12 +40,20 @@ pub const VERSION: u16 = 3;
 /// version, and of no other graph: a build that reads 3 alone refuses it as
 /// another opening version.
 pub const VERSION_WOTS: u16 = 4;
+/// 6: as 4, of the graph on BLS12-381 ([`crate::BLS12_381_GRAPH`]), whose
+/// keys, dealing, instances and own key are of that curve's sizes. Of that
+/// graph's openings and no other's. 5 is no version.
+pub const VERSION_BLS12_381: u16 = 6;
 
 /// The version of the messages of an opening of graph `graph`.
 pub fn version_of(graph: u32) -> u16 {
-    match licash::recovery::pi1_wots(graph) {
-        true => VERSION_WOTS,
-        false => VERSION,
+    match (
+        graph == crate::BLS12_381_GRAPH,
+        licash::recovery::pi1_wots(graph),
+    ) {
+        (true, _) => VERSION_BLS12_381,
+        (false, true) => VERSION_WOTS,
+        (false, false) => VERSION,
     }
 }
 
@@ -85,7 +90,7 @@ impl Kind {
     }
 
     pub fn peek(bytes: &[u8]) -> Option<Self> {
-        let known = [VERSION, VERSION_WOTS].map(u16::to_be_bytes);
+        let known = [VERSION, VERSION_WOTS, VERSION_BLS12_381].map(u16::to_be_bytes);
         if bytes.len() < 7 || bytes[..4] != MAGIC || !known.iter().any(|v| bytes[4..6] == *v) {
             return None;
         }
@@ -123,8 +128,9 @@ impl Envelope {
         w.0
     }
 
-    /// The message of any version this build reads ([`VERSION`] or
-    /// [`VERSION_WOTS`]), as an opening of unknown graph sends it.
+    /// The message of any version this build reads ([`VERSION`],
+    /// [`VERSION_WOTS`] or [`VERSION_BLS12_381`]), as an opening of unknown
+    /// graph sends it.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         Self::read(bytes).map(|(_, envelope)| envelope)
     }
@@ -132,8 +138,10 @@ impl Envelope {
     /// The message of an opening of graph `graph`: refused if it is of
     /// another version than its graph's ([`version_of`]), a version 3 of a
     /// graph whose hub key is a Winternitz one as much as a version 4 of
-    /// one whose key is a Lamport one.
+    /// one whose key is a Lamport one. None is read of a graph of no curve
+    /// ([`crate::suite`]).
     pub fn from_bytes_for(bytes: &[u8], graph: u32) -> Result<Self> {
+        crate::suite(graph)?;
         let (version, envelope) = Self::read(bytes)?;
         ensure!(
             version == version_of(graph),
@@ -148,7 +156,7 @@ impl Envelope {
         ensure!(r.array::<4>()? == MAGIC, "not an opening message");
         let version = r.u16()?;
         ensure!(
-            version == VERSION || version == VERSION_WOTS,
+            [VERSION, VERSION_WOTS, VERSION_BLS12_381].contains(&version),
             "another opening version"
         );
         let kind = Kind::from_u8(r.u8()?).context("unknown message kind")?;
@@ -375,11 +383,12 @@ impl<'a> Reader<'a> {
     }
     pub fn digits<T>(
         &mut self,
+        suite: Suite,
         size: usize,
         mut each: impl FnMut(&mut Self) -> Result<T>,
     ) -> Result<Vec<[T; VALUES]>> {
         let n = self.count(size * VALUES)?;
-        ensure!(n == DIGITS, "wrong digit count");
+        ensure!(n == suite.digits(), "wrong digit count");
         (0..n)
             .map(|_| {
                 let v: Vec<_> = (0..VALUES).map(|_| each(self)).collect::<Result<_>>()?;
@@ -387,9 +396,9 @@ impl<'a> Reader<'a> {
             })
             .collect()
     }
-    pub fn dealing(&mut self) -> Result<Dealing> {
+    pub fn dealing(&mut self, suite: Suite) -> Result<Dealing> {
         let n = self.count(VALUES * 4)?;
-        ensure!(n == DIGITS, "wrong dealing digit count");
+        ensure!(n == suite.digits(), "wrong dealing digit count");
         let commitments = (0..n)
             .map(|_| {
                 let values: Vec<Vec<ProjectivePoint>> = (0..VALUES)
@@ -455,26 +464,27 @@ impl<'a> Reader<'a> {
     /// that graph asks.
     pub fn hub_pub(&mut self, graph: u32) -> Result<HubPub> {
         let b_key = self.wots()?;
+        let suite = crate::suite(graph)?;
         let pi1 = match licash::recovery::pi1_wots(graph) {
             true => HubPi1::Wots(self.wots()?),
-            false => HubPi1::Lamport(LamportPub(self.digits(20, |r| r.array())?)),
+            false => HubPi1::Lamport(LamportPub(self.digits(suite, 20, |r| r.array())?)),
         };
         let p = HubPub {
             b_key,
             pi1,
-            adaptor: self.digits(32, |r| r.xonly())?,
+            adaptor: self.digits(suite, 32, |r| r.xonly())?,
         };
         p.check(graph)?;
         Ok(p)
     }
-    pub fn opened(&mut self) -> Result<Vec<ShareOpening>> {
+    pub fn opened(&mut self, suite: Suite) -> Result<Vec<ShareOpening>> {
         let n = self.count(40)?;
         (0..n)
             .map(|_| {
                 Ok(ShareOpening {
                     i: self.u32()?,
                     seed: self.array()?,
-                    shares: self.digits(32, |r| r.array())?,
+                    shares: self.digits(suite, 32, |r| r.array())?,
                 })
             })
             .collect()
@@ -536,6 +546,15 @@ impl<'a> Reader<'a> {
 
 // The common framing stays here; each message lists its fields in wire order.
 macro_rules! message {
+    ($name:ident, $w:ident, $s:ident, $r:ident, $suite:ident, $encode:block, $decode:block) => {
+        impl $name {
+            pub fn encode(&$s) -> Vec<u8> { let mut $w = Writer::default(); $encode; $w.0 }
+            /// `suite` is the contract's.
+            pub fn decode(bytes: &[u8], $suite: Suite) -> Result<Self> {
+                let mut $r = Reader(bytes); let value = $decode; $r.end()?; Ok(value)
+            }
+        }
+    };
     ($name:ident, $w:ident, $s:ident, $r:ident, $encode:block, $decode:block) => {
         impl $name {
             pub fn encode(&$s) -> Vec<u8> { let mut $w = Writer::default(); $encode; $w.0 }
@@ -572,13 +591,23 @@ pub struct Open {
     /// The Groth16 key of her own setup of SP1's circuit the contract's
     /// proofs verify under, whose digest Base binds ([`Recipe::setup`]):
     /// none for SP1's public one. Last on the wire, and only there (its
-    /// [`OWN_KEY_BYTES`]), so that an Open of SP1's key is as it was.
+    /// [`own_key_bytes`]), so that an Open of SP1's key is as it was.
     pub setup: Option<Arc<lichen_babe::sp1::Key>>,
 }
 
-/// The size of [`Open::setup`] on the wire: gnark's encoding of a key of
-/// SP1's circuit, which has no commitments.
+/// The size of [`Open::setup`] on the wire on BN254: gnark's encoding of a
+/// key of SP1's circuit, which has no commitments.
 pub const OWN_KEY_BYTES: usize = 492;
+/// The same on BLS12-381.
+pub const OWN_KEY_BYTES_BLS12_381: usize = 732;
+
+/// The size of [`Open::setup`] on the wire on `suite`.
+pub fn own_key_bytes(suite: Suite) -> usize {
+    match suite {
+        Suite::Bn254 => OWN_KEY_BYTES,
+        Suite::Bls12_381 => OWN_KEY_BYTES_BLS12_381,
+    }
+}
 
 /// The Hub's deposit that swaps her reserve for notes, as she names it: the
 /// script the default pays her reserve to, and the fee the Hub keeps of it
@@ -603,6 +632,7 @@ message!(
     w,
     self,
     r,
+    suite,
     {
         w.party(&self.party);
         w.bytes(&self.claim_key.serialize());
@@ -653,8 +683,8 @@ message!(
         // Her own key, or none: SP1's is named by its absence alone.
         let setup = match r.0.len() {
             0 => None,
-            OWN_KEY_BYTES => {
-                let key = lichen_babe::sp1::Key::from_verified_setup(r.take(OWN_KEY_BYTES)?)?;
+            n if n == own_key_bytes(suite) => {
+                let key = lichen_babe::sp1::Key::from_verified_setup(suite, r.take(n)?)?;
                 ensure!(mock == 0, "a key of her own under mock trust");
                 ensure!(
                     key.digest() != lichen_babe::sp1::setup_digest(),
@@ -711,6 +741,7 @@ message!(
     w,
     self,
     r,
+    suite,
     {
         w.holder_pub(&self.holder);
         w.hashes(&self.commitments);
@@ -720,7 +751,7 @@ message!(
         Self {
             holder: r.holder_pub()?,
             commitments: r.hashes()?,
-            dealing: r.dealing()?,
+            dealing: r.dealing(suite)?,
         }
     }
 );
@@ -757,12 +788,13 @@ message!(
     w,
     self,
     r,
+    suite,
     {
         w.opened(&self.opened);
     },
     {
         Self {
-            opened: r.opened()?,
+            opened: r.opened(suite)?,
         }
     }
 );
@@ -801,6 +833,7 @@ message!(
     w,
     self,
     r,
+    suite,
     {
         w.tx(&self.funding);
         w.count(self.prevouts.len());
@@ -818,7 +851,7 @@ message!(
             funding,
             prevouts,
             sigs: r.sigs()?,
-            presigs: r.digits(97, |r| r.adaptor_sig())?,
+            presigs: r.digits(suite, 97, |r| r.adaptor_sig())?,
         }
     }
 );
@@ -939,6 +972,23 @@ pub(crate) mod tests {
             bad[5] = version;
             assert!(Envelope::from_bytes(&bad).is_err());
             assert_eq!(Kind::peek(&bad), None);
+        }
+    }
+
+    /// No message is read for a graph of no curve, of whichever version it
+    /// is, its own version's too.
+    #[test]
+    fn a_message_of_a_graph_of_no_curve_is_refused() {
+        let e = Envelope {
+            kind: Kind::Choose,
+            id: [5; 32],
+            body: vec![1, 2, 3],
+        };
+        for graph in [25, 27] {
+            for bytes in [e.to_bytes(), e.to_bytes_for(graph)] {
+                let e = Envelope::from_bytes_for(&bytes, graph).unwrap_err();
+                assert!(e.to_string().contains("of a later release"), "{e}");
+            }
         }
     }
 
@@ -1068,20 +1118,20 @@ pub(crate) mod tests {
     fn an_open_carries_her_keys_her_funded_notes_and_her_close_and_reads_back_whole() {
         let open = fixed_open();
         let encoded = open.encode();
-        assert_eq!(Open::decode(&encoded).unwrap(), open);
+        assert_eq!(Open::decode(&encoded, Suite::Bn254).unwrap(), open);
         // Cut anywhere in the keys, the notes or the close, or extended:
         // no Open.
         for cut in [1, 8, 9, 20, 73, 150] {
             assert!(
-                Open::decode(&encoded[..encoded.len() - cut]).is_err(),
+                Open::decode(&encoded[..encoded.len() - cut], Suite::Bn254).is_err(),
                 "{cut}"
             );
         }
-        assert!(Open::decode(&[encoded.as_slice(), &[0]].concat()).is_err());
+        assert!(Open::decode(&[encoded.as_slice(), &[0]].concat(), Suite::Bn254).is_err());
         // No funded notes at all.
         let mut empty = open.clone();
         empty.funded.outputs.clear();
-        assert!(Open::decode(&empty.encode()).is_err());
+        assert!(Open::decode(&empty.encode(), Suite::Bn254).is_err());
     }
 
     /// The first two messages of an opening, her Open and the hub's
@@ -1135,7 +1185,7 @@ pub(crate) mod tests {
         let first: Vec<u8> = bytes[k0..k1].to_vec();
         bytes.copy_within(k1..k1 + 32, k0);
         bytes[k1..k1 + 32].copy_from_slice(&first);
-        Arc::new(lichen_babe::sp1::Key::from_verified_setup(&bytes).unwrap())
+        Arc::new(lichen_babe::sp1::Key::from_verified_setup(Suite::Bn254, &bytes).unwrap())
     }
 
     /// Her own key rides last on her Open, whole or not at all: SP1's own
@@ -1181,21 +1231,21 @@ pub(crate) mod tests {
         let encoded = own.encode();
         assert_eq!(encoded.len(), public.len() + OWN_KEY_BYTES);
         assert_eq!(encoded[..public.len()], public[..]);
-        assert_eq!(Open::decode(&encoded).unwrap(), own);
-        assert_ne!(Open::decode(&encoded).unwrap(), open);
+        assert_eq!(Open::decode(&encoded, Suite::Bn254).unwrap(), own);
+        assert_ne!(Open::decode(&encoded, Suite::Bn254).unwrap(), open);
         // A key cut short, or one byte more.
-        assert!(Open::decode(&encoded[..encoded.len() - 1]).is_err());
-        assert!(Open::decode(&[encoded.as_slice(), &[0]].concat()).is_err());
+        assert!(Open::decode(&encoded[..encoded.len() - 1], Suite::Bn254).is_err());
+        assert!(Open::decode(&[encoded.as_slice(), &[0]].concat(), Suite::Bn254).is_err());
         // SP1's own key, as hers.
         let sp1 = [public.as_slice(), &sp1_verifier::GROTH16_VK_BYTES[..]].concat();
-        let e = Open::decode(&sp1).unwrap_err();
+        let e = Open::decode(&sp1, Suite::Bn254).unwrap_err();
         assert!(e.to_string().contains("SP1's public key"), "{e}");
         // Under mock trust.
         let mock = Open {
             mock: true,
             ..own.clone()
         };
-        let e = Open::decode(&mock.encode()).unwrap_err();
+        let e = Open::decode(&mock.encode(), Suite::Bn254).unwrap_err();
         assert!(e.to_string().contains("mock"), "{e}");
     }
 }

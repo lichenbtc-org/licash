@@ -2,7 +2,8 @@
 //! setup of her own"), as SP1 proves with it: a directory laid out as SP1's
 //! public one (`<dir>/<circuit version>/`), its proving and verifying keys
 //! the contract's, the circuit's files SP1's. `--setup <dir>` points
-//! `hp-prove` and `setup-test` at it.
+//! `hp-prove` and `setup-test` at it. Its key is checked to be of the curve
+//! the caller names ([`Suite`]) before anything is moved, marked or proven.
 //!
 //! SP1 takes a version directory with `.complete` in it as installed, and
 //! downloads its public setup over one without: written last, once the
@@ -12,13 +13,20 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
 
+use crate::suite::Suite;
+
 /// The keys a setup's verification writes (`licash-setup verify`), the
 /// contract's: the rest of a setup is the circuit's, SP1's.
 const KEYS: [&str; 2] = ["groth16_pk.bin", "groth16_vk.bin"];
 
+const VK: &str = "groth16_vk.bin";
+
+/// The circuit's files SP1 proves with, beside the keys.
+const CIRCUIT: [&str; 2] = ["groth16_circuit.bin", "constraints.json"];
+
 /// The version directory of a setup at `dir`: as SP1 names it under
 /// `SP1_GROTH16_CIRCUIT_PATH`.
-fn version_dir(dir: &Path) -> PathBuf {
+pub fn version_dir(dir: &Path) -> PathBuf {
     dir.join(sp1_sdk::SP1_CIRCUIT_VERSION.trim())
 }
 
@@ -33,6 +41,43 @@ pub fn use_setup(dir: &Path) -> Result<()> {
     );
     std::env::set_var("SP1_GROTH16_CIRCUIT_PATH", dir);
     Ok(())
+}
+
+/// [`use_setup`] on `suite`: an installed setup's key checked first.
+pub fn use_setup_for(suite: Suite, dir: &Path) -> Result<()> {
+    let at = version_dir(dir);
+    if at.join(".complete").exists() {
+        suite.check_key_at(&at.join(VK))?;
+    }
+    use_setup(dir)
+}
+
+/// [`install`] on `suite`, the key it would install, or has, checked first.
+/// On BLS12-381 SP1 has no public setup: `circuit` is a directory of the
+/// wrap circuit's files as SP1 built them, its key of that curve.
+pub fn install_for(suite: Suite, keys: &Path, dir: &Path, circuit: &Path) -> Result<()> {
+    let to = version_dir(dir);
+    let installed = to.join(".complete").exists();
+    // Still to be moved, or moved by an install interrupted or done.
+    let own = match !installed && keys.join(VK).exists() {
+        true => keys.join(VK),
+        false => to.join(VK),
+    };
+    if installed || own.exists() || suite != Suite::Bn254 {
+        suite.check_key_at(&own)?;
+    }
+    if installed || suite == Suite::Bn254 {
+        return install(keys, dir, circuit);
+    }
+    for name in CIRCUIT {
+        ensure!(
+            circuit.join(name).exists(),
+            "no {name} of the wrap circuit at {}",
+            circuit.display()
+        );
+    }
+    suite.check_key_at(&circuit.join(VK))?;
+    lay_out(keys, dir, circuit)
 }
 
 /// Install the keys at `keys` (a verification's output) as a setup at
@@ -50,8 +95,15 @@ pub fn install(keys: &Path, dir: &Path, public: &Path) -> Result<()> {
         "no public setup at {} to take the circuit's files from",
         public.display()
     );
+    lay_out(keys, dir, public)
+}
+
+/// The circuit's files at `circuit` linked into the setup at `dir`, the keys
+/// moved there, then the setup marked complete.
+fn lay_out(keys: &Path, dir: &Path, circuit: &Path) -> Result<()> {
+    let to = version_dir(dir);
     std::fs::create_dir_all(&to)?;
-    for entry in std::fs::read_dir(public)? {
+    for entry in std::fs::read_dir(circuit)? {
         let entry = entry?;
         let name = entry.file_name();
         let link = to.join(&name);

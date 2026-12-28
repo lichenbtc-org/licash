@@ -530,7 +530,8 @@ pub async fn force_close_fees<T: Transport, C: holder::Chain>(
     let inspected = holder::inspect(wallet, file, &id, tip).map_err(failed)?;
     let bound = bitcoin::Amount::from_sat(u64::from(inspected.claim_limit) + inspected.hub_reserve);
     let rate = rate(chain).await;
-    let shortfall = recovery::challenge_shortfall(wallet, file, rate, Some(bound))
+    let suite = inspected.suite;
+    let shortfall = recovery::challenge_shortfall(wallet, file, suite, rate, Some(bound))
         .map_err(failed)?
         .map(|a| a.to_sat());
     let coins = holder::coins(wallet, file).map_err(failed)?;
@@ -538,7 +539,7 @@ pub async fn force_close_fees<T: Transport, C: holder::Chain>(
     Ok(ForceCloseFees::of(
         rates,
         publication_rate(inspected.holder_reserve, inspected.forced_close_rate, rate),
-        recovery::challenge_rate(largest, Some(bound)),
+        recovery::challenge_rate(suite, largest, Some(bound)),
         shortfall,
     ))
 }

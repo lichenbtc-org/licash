@@ -966,6 +966,7 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use licash_rent::{Error, Launch, Offer, Rental, State};
+    use lichen_babe::Suite;
     use std::process::Command;
 
     /// A market of one offer, its machine's SSH port at `port` here.
@@ -1260,7 +1261,17 @@ esac"#
         assert!(kept.contains("ghcr.io/x/prover:1"), "{kept}");
         // A dispute's proof: the machine benchmarked makes it.
         prover.freeze(&[1; 32], b"input", None).unwrap();
-        prover.commit(&[1; 32], [7; 32], 110, 100, 1_000_000, true, false, 100);
+        prover.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            1_000_000,
+            true,
+            false,
+            100,
+        );
         let p = prover.clone();
         tokio::task::spawn_blocking(move || {
             until("proved there", &|| {
@@ -1399,7 +1410,17 @@ esac"#
         assert_eq!(lock(&book).rentals.len(), 1);
         // Its statement, frozen with the receipt: proven there too.
         prover.freeze(&[1; 32], b"input", None).unwrap();
-        prover.commit(&[1; 32], [7; 32], 110, 100, 1_000_000, true, false, 100);
+        prover.commit(
+            &[1; 32],
+            [7; 32],
+            Suite::Bn254,
+            110,
+            100,
+            1_000_000,
+            true,
+            false,
+            100,
+        );
         let p = prover.clone();
         until(
             "the statement proven there",

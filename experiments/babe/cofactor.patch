@@ -1,0 +1,22 @@
+--- a/garble.rs
++++ b/garble.rs
+@@ -16 +16 @@
+-//!   field elements for equal widths, otherwise Fr bits × (8 × Fq bits + 3).
++//!   field elements for equal widths, here 319 × (8 × 381 + 3).
+@@ -25 +25 @@
+-use ark_ff::{AdditiveGroup, BigInteger, Field, PrimeField, UniformRand, Zero};
++use ark_ff::{AdditiveGroup, Field, PrimeField, UniformRand, Zero};
+@@ -33 +33 @@
+-const SCALARS: usize = Fr::MODULUS_BIT_SIZE as usize;
++use crate::cofactor::SCALARS;
+@@ -114 +114 @@
+-fn masks<R: Rng>(rng: &mut R) -> Vec<G1Affine> {
++pub(crate) fn masks<R: Rng>(rng: &mut R) -> Vec<G1Affine> {
+@@ -116 +116,3 @@
+-        let mut rho: Vec<G1Projective> = (0..SCALARS).map(|_| G1Projective::rand(rng)).collect();
++        let mut rho = Vec::with_capacity(SCALARS);
++        rho.push(G1Projective::zero());
++        rho.extend((1..SCALARS).map(|_| crate::cofactor::sample_point(rng)));
+@@ -147 +149 @@
+-    let r = r.into_bigint().to_bits_le();
++    let r = crate::cofactor::scalar_bits(r);

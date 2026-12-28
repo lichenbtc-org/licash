@@ -1379,6 +1379,42 @@ mod tests {
         );
     }
 
+    /// Contracts on BN254 and on BLS12-381 live in one store, each read as
+    /// itself, whole and from its compact backup.
+    #[test]
+    fn contracts_of_both_curves_are_stored_and_restored_together() {
+        use licash_contract::opening::{Context, Holder, Trust};
+        let ctx = Context {
+            tip: 1,
+            trust: Trust::mock(),
+        };
+        let graphs = [
+            licash::recovery::SIGNED_INPUTS_FROM,
+            licash_contract::BLS12_381_GRAPH,
+        ];
+        let opened = graphs.map(|graph| crate::testing::build_for(graph, [7; 32]));
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&crate::testing::wallet_file(dir.path())).unwrap();
+        let f = Txid::from_byte_array([5; 32]);
+        for (n, opened) in (1u8..).zip(&opened) {
+            store.insert(&new(n, coin(n.into()))).unwrap();
+            store
+                .save(&[n; 32], Phase::Funded, Some(f), &opened.holder)
+                .unwrap();
+        }
+        assert!(store.list().unwrap().iter().all(|c| !c.risc_zero));
+        for (n, opened) in (1u8..).zip(&opened) {
+            let (state, _) = store.state(&[n; 32]).unwrap();
+            let whole = Holder::load(&state, &opened.seed, &ctx).unwrap();
+            assert_eq!(whole.to_bytes(), opened.holder);
+            let compact = whole.to_compact_bytes();
+            let restored = Holder::load_compact(&compact, &opened.seed, &ctx).unwrap();
+            assert_eq!(restored.to_bytes(), opened.holder);
+            assert_eq!(restored.to_compact_bytes(), compact);
+            Holder::load_compact(&opened.started, &opened.seed, &ctx).unwrap();
+        }
+    }
+
     #[test]
     fn contracts_list_as_stored_the_newest_first() {
         let dir = tempfile::tempdir().unwrap();

@@ -35,7 +35,9 @@
 //! Esplora API as the holder's chain: a wallet bringing its own chain, as
 //! a phone's light client, goes without.
 
-use anyhow::{bail, Result};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::{bail, ensure, Result};
 use hex_literal::hex;
 use licash::spend::ChainProfile;
 use licash::value::PublicProof;
@@ -463,33 +465,74 @@ impl Frame {
 /// profile of the checkpoint it is given (Mutinynet's retargets every
 /// 40 320 blocks), which its proof binds, so that a proof for one network
 /// is none for the other.
+///
+/// Regtest's is the signets' genuine one in place of the mock's once
+/// [`experiment_bls12_381`] was called.
 pub fn trust(profile: ChainProfile) -> Result<Trust> {
+    trust_in(profile, EXPERIMENT_BLS12_381.load(Ordering::Relaxed))
+}
+
+static EXPERIMENT_BLS12_381: AtomicBool = AtomicBool::new(false);
+
+/// Experimental, on regtest alone: from now on in this process, never to
+/// be turned off, [`trust`] on regtest is the signets' genuine one in place
+/// of the mock's, and a party opens contracts on BLS12-381 there, proven
+/// under its holder's own setup. An error on every other network, which
+/// changes nothing.
+///
+/// Its keys and circuits are not for production: it exists to prove the
+/// path before the external audit (docs/sp1.md, "From experimental to
+/// usable"). Both the hub and the holder need it.
+pub fn experiment_bls12_381(profile: ChainProfile) -> Result<()> {
+    ensure!(
+        profile == ChainProfile::Core30DefaultRegtest,
+        "contracts on BLS12-381 with genuine proofs are an experiment on regtest alone, not on {profile}"
+    );
+    EXPERIMENT_BLS12_381.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+/// [`trust`] of `profile`, with or without the `experiment`
+/// ([`experiment_bls12_381`]), which changes regtest's alone.
+pub(crate) fn trust_in(profile: ChainProfile, experiment: bool) -> Result<Trust> {
     match profile {
+        ChainProfile::Core30DefaultRegtest if experiment => Ok(genuine()),
         ChainProfile::Core30DefaultRegtest => Ok(Trust::mock()),
-        ChainProfile::Core30Signet | ChainProfile::Mutinynet => Ok(Trust {
-            program: SIGNET,
-            setup: lichen_babe::sp1::setup_digest(),
-            mock: false,
-            compact: SIGNET_COMPACT,
-            lean: SIGNET_LEAN,
-            chained: SIGNET_CHAINED.then_some(CHAIN),
-            own_claims: SIGNET_OWN_CLAIMS,
-            leaf: SIGNET_LEAF,
-            two_claims: SIGNET_TWO_CLAIMS,
-            disclose_by: SIGNET_DISCLOSE_BY,
-            slim: SIGNET_SLIM,
-            tx_locks: SIGNET_TX_LOCKS,
-            point_locks: SIGNET_POINT_LOCKS,
-            signature_locks: SIGNET_SIGNATURE_LOCKS,
-            partial_own: SIGNET_PARTIAL_OWN,
-            signed_inputs: SIGNET_SIGNED_INPUTS,
-            before: Some(SIGNET_GRAPH_19),
-            before_points: Some(SIGNET_GRAPH_20),
-            before_signatures: Some(SIGNET_GRAPH_21),
-            before_partial: Some(SIGNET_GRAPH_22),
-            before_signed_inputs: Some(SIGNET_GRAPH_23),
-        }),
+        ChainProfile::Core30Signet | ChainProfile::Mutinynet => Ok(genuine()),
         _ => bail!("contracts are not opened on {profile} yet"),
+    }
+}
+
+/// Whether a party of `profile` under `trust` is in the experiment on
+/// BLS12-381: genuine trust on regtest is found under it alone.
+pub(crate) fn experimental(profile: ChainProfile, trust: &Trust) -> bool {
+    profile == ChainProfile::Core30DefaultRegtest && !trust.mock
+}
+
+/// The signets' trust.
+fn genuine() -> Trust {
+    Trust {
+        program: SIGNET,
+        setup: lichen_babe::sp1::setup_digest(),
+        mock: false,
+        compact: SIGNET_COMPACT,
+        lean: SIGNET_LEAN,
+        chained: SIGNET_CHAINED.then_some(CHAIN),
+        own_claims: SIGNET_OWN_CLAIMS,
+        leaf: SIGNET_LEAF,
+        two_claims: SIGNET_TWO_CLAIMS,
+        disclose_by: SIGNET_DISCLOSE_BY,
+        slim: SIGNET_SLIM,
+        tx_locks: SIGNET_TX_LOCKS,
+        point_locks: SIGNET_POINT_LOCKS,
+        signature_locks: SIGNET_SIGNATURE_LOCKS,
+        partial_own: SIGNET_PARTIAL_OWN,
+        signed_inputs: SIGNET_SIGNED_INPUTS,
+        before: Some(SIGNET_GRAPH_19),
+        before_points: Some(SIGNET_GRAPH_20),
+        before_signatures: Some(SIGNET_GRAPH_21),
+        before_partial: Some(SIGNET_GRAPH_22),
+        before_signed_inputs: Some(SIGNET_GRAPH_23),
     }
 }
 
@@ -989,6 +1032,49 @@ mod tests {
         );
     }
 
+    /// The experiment changes regtest's trust alone, to the signets'
+    /// genuine one. The pure functions are asked: the switch itself, turned
+    /// on, would stay so for every other test of this binary.
+    #[test]
+    fn the_bls12_381_experiment_changes_regtests_trust_alone() {
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        for profile in ChainProfile::ALL {
+            if profile == regtest {
+                continue;
+            }
+            match (trust_in(profile, true), trust_in(profile, false)) {
+                (Ok(with), Ok(without)) => {
+                    assert_eq!(with, without, "{profile}");
+                    assert!(!experimental(profile, &with), "{profile}");
+                }
+                (Err(with), Err(without)) => {
+                    assert_eq!(with.to_string(), without.to_string(), "{profile}")
+                }
+                _ => panic!("{profile}: the experiment changes whether it opens contracts"),
+            }
+        }
+        let without = trust_in(regtest, false).unwrap();
+        assert_eq!(without, Trust::mock());
+        assert!(!experimental(regtest, &without));
+        let with = trust_in(regtest, true).unwrap();
+        assert_eq!(with, trust(ChainProfile::Core30Signet).unwrap());
+        assert!(!with.mock);
+        assert_eq!((with.program, with.chained), (SIGNET, Some(CHAIN)));
+        assert!(experimental(regtest, &with));
+    }
+
+    #[test]
+    fn the_bls12_381_experiment_is_refused_on_every_network_but_regtest() {
+        for profile in ChainProfile::ALL {
+            if profile == ChainProfile::Core30DefaultRegtest {
+                continue;
+            }
+            let e = experiment_bls12_381(profile).unwrap_err();
+            assert!(e.to_string().contains("on regtest alone"), "{e}");
+        }
+        assert!(trust(ChainProfile::Core30DefaultRegtest).unwrap().mock);
+    }
+
     /// The statement verifies receipts of the chain program by the id kept
     /// in its guest's directory, compiled in: the hub proves the chain with
     /// the program of that id alone, kept as the statements are.
@@ -1029,22 +1115,21 @@ mod tests {
 
     #[test]
     fn signet_proofs_answer_sp1s_key_for_the_hub_statement() {
-        use lichen_babe::statement::Kind;
+        use lichen_babe::statement::{Kind, Statement};
+        use lichen_babe::Suite;
         let journal = [5; 68];
+        let of = |kind: &Kind| match kind.statement(&journal) {
+            Statement::Bn254(s) => (s.public, s.vk),
+            Statement::Bls12_381(_) => panic!("SP1's public key is a BN254 one"),
+        };
         let trusted = trust(ChainProfile::Core30Signet).unwrap();
         assert_eq!(trusted.setup, lichen_babe::sp1::setup_digest());
         let statement = Kind::Sp1(trusted.program);
         let pinned = Kind::Sp1(SIGNET);
-        assert_eq!(
-            statement.public_inputs(&journal),
-            pinned.public_inputs(&journal)
-        );
-        assert_eq!(statement.verifying_key(), pinned.verifying_key());
-        assert_ne!(statement.verifying_key(), Kind::Mock.verifying_key());
+        assert_eq!(of(&statement).0, of(&pinned).0);
+        assert_eq!(of(&statement).1, of(&pinned).1);
+        assert_ne!(of(&statement).1, of(&Kind::Mock(Suite::Bn254)).1);
         let another = Kind::Sp1([9; 32]);
-        assert_ne!(
-            statement.public_inputs(&journal),
-            another.public_inputs(&journal)
-        );
+        assert_ne!(of(&statement).0, of(&another).0);
     }
 }

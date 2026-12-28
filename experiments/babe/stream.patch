@@ -1,0 +1,59 @@
+--- a/garble.rs
++++ b/garble.rs
+@@ -129,2 +129,10 @@
+-    let mut zero: Vec<Label> = Vec::with_capacity(c.inputs + c.gates.len());
+-    zero.extend((0..c.inputs).map(|_| rng.gen::<Label>()));
++    let zero: Vec<Label> = (0..c.inputs).map(|_| rng.gen()).collect();
++    let (out, ands) = encode_block(c, 0, delta, &zero);
++    let ek = Encoding(zero.iter().map(|l| [*l, l ^ delta]).collect());
++    (encode_dre(r, rng, delta, &out, ands), ek)
++}
++
++pub fn encode_block(c: &crate::circuit::Circuit, offset: usize, delta: Label, input: &[Label]) -> (Vec<Label>, Vec<Label>) {
++    assert_eq!(input.len(), c.inputs);
++    let mut zero = Vec::with_capacity(c.inputs + c.gates.len());
++    zero.extend_from_slice(input);
+@@ -138,2 +146,2 @@
+-                let h0 = hash(a0, g);
+-                ands.push(h0 ^ hash(a0 ^ delta, g) ^ zero[b as usize]);
++                let h0 = hash(a0, offset + g);
++                ands.push(h0 ^ hash(a0 ^ delta, offset + g) ^ zero[b as usize]);
+@@ -145,0 +154,2 @@
++    (out, ands)
++}
+@@ -146,0 +157 @@
++pub fn encode_dre<R: Rng>(r: Fr, rng: &mut R, delta: Label, out: &[Label], ands: Vec<Label>) -> Garbled {
+@@ -178,2 +189 @@
+-    let ek = Encoding(zero[..c.inputs].iter().map(|l| [*l, l ^ delta]).collect());
+-    (Garbled { ands, dre, constant }, ek)
++    Garbled { ands, dre, constant }
+@@ -185 +195,6 @@
+-    let c = circuit();
++    let out = eval_block(circuit(), 0, &gc.ands, input, labels);
++    eval_dre(gc, &out)
++}
++
++pub fn eval_block(c: &crate::circuit::Circuit, offset: usize, ciphertexts: &[Label], input: &[bool], labels: &[Label]) -> Vec<(bool, Label)> {
++    assert_eq!(labels.len(), c.inputs);
+@@ -189 +204 @@
+-    let mut ands = gc.ands.iter();
++    let mut ands = ciphertexts.iter();
+@@ -196 +211 @@
+-                let h = hash(label[a as usize], g);
++                let h = hash(label[a as usize], offset + g);
+@@ -206,2 +221,3 @@
+-    let out: Vec<(bool, Label)> = c.outputs.iter().map(|w| (v[*w as usize], label[*w as usize])).collect();
+-    assert_eq!(out.len(), OUTPUTS);
++    assert!(ands.next().is_none());
++    c.outputs.iter().map(|w| (v[*w as usize], label[*w as usize])).collect()
++}
+@@ -208,0 +225,2 @@
++pub fn eval_dre(gc: &Garbled, out: &[(bool, Label)]) -> G1Projective {
++    assert_eq!(out.len(), OUTPUTS);
+--- a/setup.rs
++++ b/setup.rs
+@@ -72,0 +73,4 @@
++    instance_with(seed, secrets, vk, public, garble)
++}
++
++pub fn instance_with(seed: &[u8; 32], secrets: &[[Secret; VALUES]], vk: &VerifyingKey<Bls12_381>, public: &[Fr], garble: impl FnOnce(Fr, &mut ChaCha20Rng) -> (Garbled, crate::garble::Encoding)) -> (Instance, Msg) {

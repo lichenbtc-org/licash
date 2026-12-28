@@ -9,6 +9,11 @@ license.workspace = true
 name = "licash-hub"
 path = "src/main.rs"
 
+# Its own `main`: the binary also stands in for the commands the hub runs.
+[[test]]
+name = "experimental_bls12_381"
+harness = false
+
 [dependencies]
 licash.workspace = true
 licash-api.workspace = true
@@ -55,6 +60,15 @@ libc = "0.2"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+ark-bls12-381 = "0.5"
+ark-ec = "0.5"
+ark-ff = "0.5"
+ark-serialize = "0.5"
+licash-chain = { path = "../../crates/licash-chain" }
+licash-hp = { path = "../../crates/licash-hp" }
+lichen-babe = { git = "https://github.com/lichenbtc-org/lichen", rev = "baebfdf70f783e2768eb7bc4a11c3542c2921be0" }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [features]
 # Dispute, on test networks, the contracts' claims their holders ask
