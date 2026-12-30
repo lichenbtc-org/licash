@@ -167,6 +167,9 @@ describe("the meanings behind an (i) are Android's", () => {
     ["Backup.kt", "WORDS_COPIED", "secret-copy.ts"],
     ["Backup.kt", "WRITE_DOWN", "backup-says.ts"],
     ["Backup.kt", "ONE_COPY", "backup-says.ts"],
+    ["Backup.kt", "RESTORE_WORDS", "backup-says.ts"],
+    ["Setup.kt", "BACKUP_FIRST", "backup-says.ts"],
+    ["Setup.kt", "FOLDER_FIRST", "backup-says.ts"],
     ["Settings.kt", "DELETE_SAYS", "home-logic.ts"],
     ["Backup.kt", "HUB_BACKUPS_SAYS", "backup-says.ts"],
   ] as const) {

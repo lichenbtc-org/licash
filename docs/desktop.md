@@ -159,7 +159,7 @@ running at once can lose money.
 
 Settings, Backup offers the recovery words, an automatic backup to a folder, the backup as files to save by hand (Encrypted backup) and one file of everything (Backup file).
 
-After "Create wallet", the page says "Wallet created, Back up your wallet", as Android's: two short facts, each said once (the folder must be synced off the computer, and restoring takes it and the 24 words), then the recovery words behind an entry, the automatic backup, and Later.
+After "Create wallet", the page says "Wallet created, Back up your wallet", as Android's: the recovery words first, then the Hub backups switch with its price, then an optional Backup folder, and Later, which reads Continue once the words were shown.
 
 **Automatic backup** writes what Android's does (`licash_mobile`'s `prepare_backup`, the same format) into a folder the person chooses in the system's folder dialog (the app's `choose_folder` command; the view never names a path). The host writes the files; `start_backups`, `backup_again` and `stop_backups` are its calls, and the state's `backup` (folder, time of the last backup in ms, problem) is what the view shows.
 

@@ -48,26 +48,36 @@ describe("what closing the app would interrupt", () => {
 });
 
 describe("the page after a wallet is made (Setup.kt BackupFirst)", () => {
-  test("says two short facts, each once: sync the folder off the device, and restoring takes it and the words", async () => {
+  test("the folder says two short facts: sync it off the device, and restoring takes it and the words", async () => {
     // Android's, in Setup.kt, with its "phone".
-    expect(BACKUP_SYNC(true, "phone")).toBe("Save a backup to a folder that syncs off your phone (a cloud or another device).");
+    expect(BACKUP_SYNC("phone")).toBe("Save a backup to a folder that syncs off your phone (a cloud or another device).");
     expect(BACKUP_BOTH(true)).toBe("To restore you need the backup and your 24 words.");
     const kotlin = await Bun.file(`${ANDROID}/Setup.kt`).text();
     expect(kotlin).toContain('BACKUP_SYNC = "Save a backup to a folder that syncs off your phone (a cloud or another device)."');
     expect(kotlin).toContain('BACKUP_BOTH = "To restore you need the backup and your 24 words."');
   });
-  test("without a folder to back up to, names the backup file and not the automatic backup", () => {
-    expect(BACKUP_SYNC(false, "device")).toContain("Keep your backup file off your device");
+  test("without a folder to back up to, names the backup file", () => {
     expect(BACKUP_BOTH(false)).toBe("To restore you need the backup file and your 24 words.");
-    expect(BACKUP_SYNC(false, "device")).not.toContain("automatic backup");
   });
-  test("the sheet opened from that page says only what it saves, not the facts again, and has no Back up now", async () => {
+  test("leads with the words, then the hub backups with their switch, and a folder that is optional", async () => {
+    const page = (await Bun.file("src/setup.tsx").text()).split("function BackupFirst")[1]!.split("function WordsFirst")[0]!;
+    const kotlin = (await Bun.file(`${ANDROID}/Setup.kt`).text()).split("fun ColumnScope.BackupFirst")[1]!;
+    for (const [source, order] of [
+      [page, ["BACKUP_FIRST", '"Recovery words"', "hubBackups.view", '"Backup folder"']],
+      [kotlin, ["BACKUP_FIRST", '"Recovery words"', "SealedBackups(", '"Backup folder"']],
+    ] as const) {
+      const at = order.map((it) => source.indexOf(it));
+      expect(at).not.toContain(-1);
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+    }
+  });
+  test("the folder's sheet opened from that page says what it saves and where to keep it, and has no Back up now", async () => {
     const view = await Bun.file("src/auto-backup.tsx").text();
     expect(view).toContain("props.first ? null : <Button");
     expect(view).toContain("<Say text={BACKUP_SAVES} />");
-    expect(view).toContain("{props.first ? null : <Say text={BACKUP_SYNC(");
+    expect(view).toContain("<Say text={BACKUP_SYNC(");
     const kotlin = await Bun.file(`${ANDROID}/Backup.kt`).text();
-    expect(kotlin).toContain("Say(BACKUP_SAVES)\n        if (!first) Say(BACKUP_SYNC)");
+    expect(kotlin).toContain("Say(BACKUP_SAVES)\n        Say(BACKUP_SYNC)");
     expect(kotlin).toContain("if (!first) {\n            BigButton(if (busy)");
     expect(await Bun.file(`${ANDROID}/Setup.kt`).text()).toContain("AutoBackupSheet(engine, ui, first = true)");
   });

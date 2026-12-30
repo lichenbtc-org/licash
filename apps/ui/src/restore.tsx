@@ -5,7 +5,7 @@
 
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
-import { ONE_COPY, birthdayHint, birthdayOk, parsePhrase } from "./backup-says";
+import { ONE_COPY, RESTORE_WORDS, birthdayHint, birthdayOk, parsePhrase } from "./backup-says";
 import { NetworkChoices } from "./network-choices";
 import { PasswordFields, validPassword } from "./browser-controls";
 import { failureOf } from "./core";
@@ -109,7 +109,7 @@ export function Restore(
           <Group>
             {core.caps.backupFiles ? <Entry title={folderEntry} sub="Everything, as last backed up" onClick={() => open("folder")} testid="restore-folder" /> : null}
             {core.caps.backupFiles && core.caps.stateBundle ? <Entry title="Backup file" sub="Everything, as saved" onClick={() => open("file")} testid="restore-file" /> : null}
-            <Entry title="Recovery words" sub="Your keys only" onClick={() => open("words")} testid="restore-words" />
+            <Entry title="Recovery words" sub={RESTORE_WORDS} onClick={() => open("words")} testid="restore-words" />
           </Group>
         </>
       ) : null}
@@ -118,8 +118,8 @@ export function Restore(
           <p class="hint">{props.reset
             ? "Use this wallet's 24 words to set a new password."
             : core.kind === "web"
-              ? "The 24 words bring back the wallet's keys. Onchain coins received before come back only if you name a block to look from; with none, it looks from now. Balances at hubs come back from a backup only."
-              : "The 24 words bring back the wallet's coins onchain. Balances at hubs come back from a backup only."}</p>
+              ? "The 24 words bring back the wallet's keys. Onchain coins received before come back only if you name a block to look from; with none, it looks from now. Balances at hubs come back from a backup only: your hubs are asked for one next."
+              : "The 24 words bring back the wallet's coins onchain. Balances at hubs come back from a backup only: your hubs are asked for one next."}</p>
           {props.reset && !props.reset.network ? <NetworkChoices network={network} select={setNetwork} /> : null}
           {phraseField}
           {core.caps.onchain ? (

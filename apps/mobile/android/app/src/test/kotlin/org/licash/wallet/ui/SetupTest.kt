@@ -132,7 +132,16 @@ class SetupTest {
     }
 
     @Test
-    fun the_backup_says_two_short_facts() {
+    fun a_new_wallet_is_told_to_write_the_words_first_and_what_the_backups_add() {
+        assertTrue(BACKUP_FIRST.startsWith("Write down your 24 words."))
+        // Never that the words alone bring everything back.
+        assertTrue(BACKUP_FIRST.contains("the backups below, which hold your balance at hubs as last saved"))
+        assertTrue(FOLDER_FIRST.startsWith("Optional"))
+        assertTrue(HUB_BACKUPS_SAYS.contains("about 2 sats a day"))
+    }
+
+    @Test
+    fun the_backup_folder_says_two_short_facts() {
         assertEquals("Save a backup to a folder that syncs off your phone (a cloud or another device).", BACKUP_SYNC)
         assertEquals("To restore you need the backup and your 24 words.", BACKUP_BOTH)
     }

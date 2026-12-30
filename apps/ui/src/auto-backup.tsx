@@ -38,8 +38,7 @@ export function autoBackupState(backup: FolderBackup | null | undefined): string
 
 /**
  * Automatic backups: a folder chosen, written to whenever the wallet changes.
- * `first`, from the page a new wallet is backed up on (which says what a
- * backup needs): no words of its own, and no Back up now.
+ * `first`, from the page a new wallet is backed up on: no Back up now.
  */
 export function AutoBackupSheet(props: { close: () => void; first?: boolean }) {
   const core = useCore();
@@ -63,9 +62,9 @@ export function AutoBackupSheet(props: { close: () => void; first?: boolean }) {
     if (path) await run(() => core.call("start_backups", { path }));
   };
   return (
-    <Sheet title="Automatic backup" close={props.close} busy={working}>
+    <Sheet title={props.first ? "Backup folder" : "Automatic backup"} close={props.close} busy={working}>
       <Say text={BACKUP_SAVES} />
-      {props.first ? null : <Say text={BACKUP_SYNC(true, core.kind === "web" ? "device" : "computer")} />}
+      <Say text={BACKUP_SYNC(core.kind === "web" ? "device" : "computer")} />
       {core.kind === "web" && !props.first ? <Say text="Written while Licash is open in this tab, and the browser may ask you to allow the folder again: Back up now does." /> : null}
       {backup ? (
         <>

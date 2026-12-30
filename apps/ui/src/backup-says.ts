@@ -8,11 +8,17 @@ export const WORDS_NOT_VAULT = "The 24 words don't restore a contract. A backup 
 
 // ---- The page after a wallet is made (Setup.kt `BackupFirst`) ----
 
-/** The two facts of a backup, each said once, where it is made (Setup.kt `BACKUP_SYNC`): the folder must leave the device (`where`: phone, computer...); with no folder to back up to, a backup file must. */
-export const BACKUP_SYNC = (folder: boolean, where: string): string =>
-  folder
-    ? `Save a backup to a folder that syncs off your ${where} (a cloud or another device).`
-    : `Keep your backup file off your ${where} (a cloud or another device): Settings, Backup makes one.`;
+/** What the page says: the words first, and why the backups under them are needed too (Setup.kt `BACKUP_FIRST`). */
+export const BACKUP_FIRST = "Write down your 24 words. They bring back your keys and open the backups below, which hold your balance at hubs as last saved.";
+
+/** The row of the folder while none is chosen: for those who sync one, never needed to go on (Setup.kt `FOLDER_FIRST`). */
+export const FOLDER_FIRST = "Optional: a folder you sync elsewhere";
+
+/** What restoring from the words alone brings back: the backups are looked for, none promised (Backup.kt `RESTORE_WORDS`). */
+export const RESTORE_WORDS = "Your keys, and any sealed backup found";
+
+/** Two facts of a backup, each said once, where it is made (Setup.kt `BACKUP_SYNC`): the folder must leave the device (`where`: phone, computer...). */
+export const BACKUP_SYNC = (where: string): string => `Save a backup to a folder that syncs off your ${where} (a cloud or another device).`;
 
 /** ...and that restoring takes it and the words (Setup.kt `BACKUP_BOTH`). */
 export const BACKUP_BOTH = (folder: boolean): string =>

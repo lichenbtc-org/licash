@@ -58,6 +58,7 @@ import org.licash.wallet.Engine
 import org.licash.wallet.HUB_NO_ROOM
 import org.licash.wallet.Ui
 import org.licash.wallet.behind
+import org.licash.wallet.explain
 import org.licash.wallet.sat
 import org.licash.wallet.MSAT_PER_SAT
 
@@ -85,14 +86,17 @@ internal fun setupPage(ui: Ui, backup: Boolean, another: Boolean, choosing: Bool
     }
 }
 
-/** The two facts of a backup, each said once, where it is made: its folder must leave the phone... */
+/** What a new wallet's backup page says: the words first, and why the backups under them are needed too. */
+internal const val BACKUP_FIRST = "Write down your 24 words. They bring back your keys and open the backups below, which hold your balance at hubs as last saved."
+
+/** Two facts of a backup, each said once, where it is made: its folder must leave the phone... */
 internal const val BACKUP_SYNC = "Save a backup to a folder that syncs off your phone (a cloud or another device)."
 
 /** ...and restoring takes it and the words. */
 internal const val BACKUP_BOTH = "To restore you need the backup and your 24 words."
 
-/** ...and the phone's own backup keeps a sealed copy too, already on. */
-internal const val SYSTEM_BACKUP_FIRST = "Your phone's own backup also keeps a sealed copy, readable only with your 24 words."
+/** The row of the folder while none is chosen: for those who sync one, never needed to go on. */
+internal const val FOLDER_FIRST = "Optional: a folder you sync elsewhere"
 
 /** What the automatic backup sheet says it does: what is saved, when, and that the words are still needed. */
 internal const val BACKUP_SAVES = "Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your 24 words."
@@ -313,14 +317,18 @@ fun Setup(
 internal const val VAULT_MEANS = "Choose how much of your Licash balance to protect."
 
 /**
- * A wallet made here backed up before anything is in it: its words, and
- * the automatic backup, which what hubs hold needs. Put off with `next`,
- * which goes on once done too.
+ * A wallet made here backed up before anything is in it: its words first,
+ * then the sealed backups what hubs hold needs, already on, each with what
+ * it costs and where it goes, and a folder for who wants one. Put off with
+ * `next`, which goes on once the words are written down too.
  */
 @Composable
 private fun ColumnScope.BackupFirst(engine: Engine, ui: Ui, saved: Boolean, seen: () -> Unit, next: () -> Unit) {
     var words by remember { mutableStateOf(false) }
-    var auto by remember { mutableStateOf(false) }
+    var folder by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
         // A wallet just made: said, before what it needs.
         Row(Modifier.padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -333,22 +341,31 @@ private fun ColumnScope.BackupFirst(engine: Engine, ui: Ui, saved: Boolean, seen
             modifier = Modifier.padding(bottom = 12.dp).testTag("setup-backup"),
             style = MaterialTheme.typography.headlineSmall,
         )
-        Say(BACKUP_SYNC)
-        Say(BACKUP_BOTH)
-        if (ui.systemBackup) Say(SYSTEM_BACKUP_FIRST)
+        Say(BACKUP_FIRST)
         Group("") {
             Entry("Recovery words", sub = if (saved) "Written down" else "24 words, on paper", icon = Glyphs.key, tag = "setup-words") {
                 words = true
             }
-            Divider()
-            Entry("Automatic backup", sub = autoBackupSummary(ui), icon = Glyphs.shield, tag = "setup-auto") { auto = true }
         }
+        Group("") {
+            SealedBackups(engine, ui, busy) { step ->
+                busy = true
+                error = null
+                scope.launch {
+                    step().onFailure { error = explain(it) }
+                    busy = false
+                }
+            }
+            Divider()
+            Entry("Backup folder", sub = ui.backup?.let { autoBackupState(it) } ?: FOLDER_FIRST, tag = "setup-auto") { folder = true }
+        }
+        error?.let { Problem(it) }
     }
-    val done = saved && ui.backup?.let { it.at != null && it.problem == null } == true
     BigButton(
         if (saved || ui.backup != null) "Continue" else "Later",
         Modifier.fillMaxWidth().testTag("backup-later"),
-        quiet = !done,
+        quiet = !saved,
+        enabled = !busy,
         onClick = next,
     )
     Spacer(Modifier.height(24.dp))
@@ -358,7 +375,7 @@ private fun ColumnScope.BackupFirst(engine: Engine, ui: Ui, saved: Boolean, seen
             seen()
         }
     }
-    if (auto) AutoBackupSheet(engine, ui, first = true) { auto = false }
+    if (folder) AutoBackupSheet(engine, ui, first = true) { folder = false }
 }
 
 /**

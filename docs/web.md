@@ -196,7 +196,7 @@ A contract is watched only while the page is open. One not opened before its dea
 
 ## Backups, folders and sharing
 
-After "Create wallet" in a browser that keeps the wallet (OPFS), the page says "Wallet created, Back up your wallet", as Android's: two short facts, each said once (the folder, or with none the backup file, must be synced off the device, and restoring takes it and the 24 words), then the recovery words behind an entry, the automatic backup where there is one, and Later. Where the wallet is in the tab's memory only, nothing survives the tab, and the words come first and are required.
+After "Create wallet" in a browser that keeps the wallet (OPFS), the page says "Wallet created, Back up your wallet", as Android's: the recovery words first, then the Hub backups switch with its price, then an optional Backup folder where the browser can write to one, and Later, which reads Continue once the words were shown. Where the wallet is in the tab's memory only, nothing survives the tab: the words are required, with the same switch under them.
 
 The recovery words sheet is Android's: the words, the wallet birthday under them, and Copy words past a second warning; the copy is the words and a `birthday BLOCK` line, which Restore reads back into its birthday field. That sheet (`Phrase`) is the one view of the words: Backup, the first run's Back up your wallet and the vault pages all open it, and where the wallet is in a tab's memory the page before the hub asks only that it was shown.
 
@@ -236,9 +236,10 @@ Sending everything and a bridge's "Withdraw all" (the most its account can pay o
 
 ## What the 24 words bring back
 
-The wallet's keys. Not its balance at hubs (notes) or what is under way,
-which only its database holds: erasing the browser's site data loses
-them. Keep balances small.
+The wallet's keys. Its balance at hubs (notes) comes back only from a
+backup: the one the hubs keep (on for a new wallet), as last saved, or the
+encrypted backup or backup file saved by hand. What is under way is only in
+the browser's database: erasing its site data loses it. Keep balances small.
 
 ## Threat model
 

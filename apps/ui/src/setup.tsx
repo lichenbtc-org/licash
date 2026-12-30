@@ -9,9 +9,9 @@ import { host, shortHost } from "./format";
 import { called, pageStore, writeHubName } from "./prefs";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
-import { BACKUP_BOTH, BACKUP_SYNC } from "./backup-says";
+import { BACKUP_FIRST, FOLDER_FIRST } from "./backup-says";
 import { Cheer } from "./cheer";
-import { FindHubBackups } from "./hub-backups";
+import { FindHubBackups, useHubBackupsSwitch } from "./hub-backups";
 import { NetworkChoices } from "./network-choices";
 import { Restore } from "./restore";
 import { Phrase } from "./settings-backup";
@@ -189,9 +189,10 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
 
 /**
  * A wallet made where it stays, backed up before anything is in it, as Android's
- * (Setup.kt `BackupFirst`): its words, and the automatic backup where there is
- * one, which what hubs hold needs. Put off with Later, which says Continue once
- * either is done.
+ * (Setup.kt `BackupFirst`): its words first, then the backup at its hubs, which
+ * what they hold needs, already on, with its price; and a folder where there can
+ * be one, for who wants it. Put off with Later, which says Continue once the
+ * words were shown or a folder chosen.
  */
 function BackupFirst(props: { next: () => void }) {
   const core = useCore();
@@ -201,7 +202,7 @@ function BackupFirst(props: { next: () => void }) {
   const [saved, setSaved] = useState(false);
   const folder = core.caps.backupFolder;
   const backup = state?.backup ?? null;
-  const done = saved && (backup !== null || !folder);
+  const hubBackups = useHubBackupsSwitch();
   return (
     <main class="page backup-first" data-testid="backup-first">
       <header class="top home-top">
@@ -214,15 +215,17 @@ function BackupFirst(props: { next: () => void }) {
           <span>Wallet created</span>
         </div>
         <h1 data-testid="setup-backup">Back up your wallet</h1>
-        <p class="say">{BACKUP_SYNC(folder, core.kind === "web" ? "device" : "computer")}</p>
-        <p class="say">{BACKUP_BOTH(folder)}</p>
+        <p class="say">{BACKUP_FIRST}</p>
         <Group>
           <Entry title="Recovery words" sub={saved ? "Shown" : "24 words, on paper"} icon="key" onClick={() => setWords(true)} testid="setup-words" />
-          {folder ? <Entry title="Automatic backup" sub={autoBackupState(backup)} icon="shield" onClick={() => setAuto(true)} testid="setup-auto" /> : null}
+        </Group>
+        <Group>
+          {hubBackups.view}
+          {folder ? <Entry title="Backup folder" sub={backup ? autoBackupState(backup) : FOLDER_FIRST} onClick={() => setAuto(true)} testid="setup-auto" /> : null}
         </Group>
       </div>
       <Actions>
-        <Button label={saved || backup !== null ? "Continue" : "Later"} kind={done ? "primary" : "quiet"} onClick={props.next} testid="backup-later" />
+        <Button label={saved || backup !== null ? "Continue" : "Later"} kind={saved ? "primary" : "quiet"} onClick={props.next} testid="backup-later" />
       </Actions>
       {words ? (
         <Phrase
@@ -239,9 +242,11 @@ function BackupFirst(props: { next: () => void }) {
 
 /**
  * A wallet in a tab's memory, where nothing survives the tab: the words are
- * shown before anything else, and gone past only once shown.
+ * shown before anything else, and gone past only once shown. The backup at its
+ * hubs is all that keeps what they hold.
  */
 function WordsFirst(props: { onDone: () => void }) {
+  const hubBackups = useHubBackupsSwitch();
   const [sheet, setSheet] = useState(false);
   const [shown, setShown] = useState(false);
   return (
@@ -251,6 +256,7 @@ function WordsFirst(props: { onDone: () => void }) {
       <Group>
         <Entry title="Recovery words" sub={shown ? "Shown" : "24 words, on paper"} icon="key" onClick={() => setSheet(true)} testid="setup-words" />
       </Group>
+      <Group>{hubBackups.view}</Group>
       <Actions>
         <Button label="Continue" disabled={!shown} onClick={props.onDone} testid="words-continue" />
       </Actions>

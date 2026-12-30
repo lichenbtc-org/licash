@@ -92,8 +92,8 @@ internal fun autoBackupState(backup: AutoBackup?): String = when {
 }
 
 /** What the phone's own backup switch says it does, and when. */
-internal const val SYSTEM_BACKUP_SAYS = "Also saves the sealed backup to your phone's system backup (Google's or your " +
-    "phone maker's). It can be read only with your 24 words. The phone backs up about once a day."
+internal const val SYSTEM_BACKUP_SAYS = "Keeps a sealed copy in your phone's system backup (Google's or your phone " +
+    "maker's), about once a day. It can be read only with your 24 words."
 
 /** What the hub backups switch says it does. */
 internal const val HUB_BACKUPS_SAYS = "Keeps a sealed copy of your notes at your hubs, for about 2 sats a day for each. " +
@@ -166,9 +166,22 @@ internal fun HubRestoreSheet(engine: Engine, ui: Ui) {
 }
 
 /**
- * Automatic backups: a folder chosen, written to whenever the wallet changes.
- * `first`, from the page a new wallet is backed up on (which says what a
- * backup needs): no more words than what it saves, and no Back up now.
+ * The sealed backups that need nothing set up, each with its switch, what it
+ * costs and where it goes. `run` does what turning one takes; not turned
+ * while `busy`.
+ */
+@Composable
+internal fun SealedBackups(engine: Engine, ui: Ui, busy: Boolean, run: (suspend () -> Result<Unit>) -> Unit) {
+    Toggle("Hub backups", ui.hubBackups, sub = HUB_BACKUPS_SAYS, enabled = !busy) { run { engine.setHubBackups(it) } }
+    Divider()
+    Toggle("Phone's own backup", ui.systemBackup, sub = SYSTEM_BACKUP_SAYS, enabled = !busy) { run { engine.setSystemBackup(it) } }
+    if (ui.systemBackup) ui.systemBackupProblem?.let { Problem(it) }
+}
+
+/**
+ * Automatic backups: a folder chosen, written to whenever the wallet changes,
+ * and the [SealedBackups]. `first`, from the page a new wallet is backed up
+ * on, which has those: the folder alone, and no Back up now.
  */
 @Composable
 internal fun AutoBackupSheet(engine: Engine, ui: Ui, first: Boolean = false, dismiss: () -> Unit) {
@@ -187,21 +200,14 @@ internal fun AutoBackupSheet(engine: Engine, ui: Ui, first: Boolean = false, dis
         if (uri != null) run { engine.startBackups(uri) }
     }
     val backup = ui.backup
-    Sheet("Automatic backup", dismiss, dismissable = !busy) {
-        // First run: the page under says both facts; here, the only place.
+    Sheet(if (first) "Backup folder" else "Automatic backup", dismiss, dismissable = !busy) {
         Say(BACKUP_SAVES)
-        if (!first) Say(BACKUP_SYNC)
-        Toggle("Phone's own backup", ui.systemBackup, sub = SYSTEM_BACKUP_SAYS, enabled = !busy) {
-            run { engine.setSystemBackup(it) }
-        }
-        if (ui.systemBackup) ui.systemBackupProblem?.let { Problem(it) }
-        Toggle("Hub backups", ui.hubBackups, sub = HUB_BACKUPS_SAYS, enabled = !busy) {
-            run { engine.setHubBackups(it) }
-        }
-        if (ui.hubBackups) {
-            ui.hubBackupStatus.forEach { Line(it.hub.substringAfter("://"), hubBackupLine(it), tag = "hub-backup") }
-        }
+        Say(BACKUP_SYNC)
         if (!first) {
+            SealedBackups(engine, ui, busy, ::run)
+            if (ui.hubBackups) {
+                ui.hubBackupStatus.forEach { Line(it.hub.substringAfter("://"), hubBackupLine(it), tag = "hub-backup") }
+            }
             BigButton("Look for hub backups again", Modifier.fillMaxWidth().testTag("hub-restore"), quiet = true, enabled = !busy) {
                 dismiss()
                 scope.launch { engine.lookForHubBackups() }
@@ -411,6 +417,9 @@ private fun BackupFile(engine: Engine, ui: Ui, dismiss: () -> Unit) {
     }
 }
 
+/** What restoring from the words alone brings back: the backups are looked for, none promised. */
+internal const val RESTORE_WORDS = "Your keys, and any sealed backup found"
+
 /** No wallet yet: one brought back from a backup file, or from its 24 words. */
 @Composable
 internal fun Restore(engine: Engine, dismiss: () -> Unit) {
@@ -454,7 +463,7 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
                 if (!busy) opening.launch(arrayOf("*/*"))
             }
             Divider()
-            Entry("Recovery words", sub = "Your keys only", tag = "restore-words") { if (!busy) typing = true }
+            Entry("Recovery words", sub = RESTORE_WORDS, tag = "restore-words") { if (!busy) typing = true }
             return@Sheet
         }
         val words = parsePhrase(text).words

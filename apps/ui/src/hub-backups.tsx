@@ -48,25 +48,41 @@ export function HubBackupsAsk() {
   );
 }
 
-/** The backups at the hubs: the switch, each hub's standing, and the look for this wallet's backup again. */
-export function HubBackupsSheet(props: { close: () => void }) {
+/** The switch of the backups at the hubs, with what they cost: also on the page a new wallet is backed up on. `shown` is what it shows. */
+export function useHubBackupsSwitch(): { shown: boolean; view: preact.JSX.Element } {
   const core = useCore();
-  const host = useHostState();
-  const network = host?.network ?? null;
-  const due = host?.hub_backups_due === true;
   const on = useAnswer<boolean>("hub_backups");
-  const status = useAnswer<HubBackupStatus[]>("hub_backup_status");
   const [wanted, setWanted] = useState<boolean | null>(null);
-  const [stage, setStage] = useState<string | null>(null);
-  const [found, setFound] = useState<HubRestore | null>(null);
   const turning = useAction();
-  const looking = useAction();
   const turn = async (to: boolean) => {
     setWanted(to);
     await turning.run(() => setHubBackups(core, to));
     pokeAnswers();
     setWanted(null);
   };
+  const shown = hubBackupsShown(wanted, on);
+  return {
+    shown,
+    view: (
+      <>
+        <Toggle title="Hub backups" sub={HUB_BACKUPS_SAYS} on={shown} disabled={on === null || wanted !== null} set={(to) => void turn(to)} testid="hub-backups" />
+        {turning.failure ? <Problem title="Couldn't change it" failure={turning.failure} /> : null}
+      </>
+    ),
+  };
+}
+
+/** The backups at the hubs: the switch, each hub's standing, and the look for this wallet's backup again. */
+export function HubBackupsSheet(props: { close: () => void }) {
+  const core = useCore();
+  const host = useHostState();
+  const network = host?.network ?? null;
+  const due = host?.hub_backups_due === true;
+  const { shown, view } = useHubBackupsSwitch();
+  const status = useAnswer<HubBackupStatus[]>("hub_backup_status");
+  const [stage, setStage] = useState<string | null>(null);
+  const [found, setFound] = useState<HubRestore | null>(null);
+  const looking = useAction();
   const look = async () => {
     setFound(null);
     const answer = await looking.run(() => lookForHubBackups(core, network, setStage));
@@ -74,12 +90,10 @@ export function HubBackupsSheet(props: { close: () => void }) {
     if (answer) setFound(answer);
     pokeAnswers();
   };
-  const shown = hubBackupsShown(wanted, on);
   return (
     <Sheet title="Hub backups" close={props.close} busy={stage !== null}>
-      <Toggle title="Hub backups" sub={HUB_BACKUPS_SAYS} on={shown} disabled={on === null || wanted !== null} set={(to) => void turn(to)} testid="hub-backups" />
+      {view}
       {due ? <Say text={HUB_BACKUPS_UNSAVED} /> : null}
-      {turning.failure ? <Problem title="Couldn't change it" failure={turning.failure} /> : null}
       {shown ? (
         (status ?? []).length ? (
           (status ?? []).map((s) => <Line key={s.hub} label={s.hub.replace(/^https?:\/\//, "")} value={hubBackupLine(s, when)} testid="hub-backup" />)
