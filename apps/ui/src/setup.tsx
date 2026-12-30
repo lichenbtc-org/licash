@@ -226,9 +226,9 @@ function BackupFirst(props: { next: () => void }) {
       </Actions>
       {words ? (
         <Phrase
-          close={() => {
+          close={(shown) => {
             setWords(false);
-            setSaved(true);
+            if (shown) setSaved(true);
           }}
         />
       ) : null}

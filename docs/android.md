@@ -1027,7 +1027,7 @@ Technical details reveal the signed note limit, keyset,
 graph version, program identities and the vault's address. Earlier opening
 stages show progress rather than guessed signed details.
 
-An unfolded vault shows its id ("Vault id", shortened in the middle) in every
+An unfolded vault shows its id ("Contract id", shortened in the middle) in every
 mode, and a tap copies the whole id; the funding transaction (advanced mode),
 keyset, hub program and address copy the same way, each saying "Copied"
 under its label for a moment.
@@ -1121,8 +1121,9 @@ waits and its coin returns to her on Bitcoin.
   and the web), that line fills the birthday and is not a word;
   words alone restore as before. They encode the wallet's existing 256-bit seed as BIP39
   entropy (not a BIP39 PBKDF seed, so other wallets do not read them). They
-  bring back the keys and coins on Bitcoin only: notes held at hubs and
-  contracts need the backup file. They are shown with the wallet's birthday, under the words ("Write down the words and the birthday"),
+  bring back the keys and the coins on Bitcoin; notes held at hubs and
+  contracts only with a backup too: the phone's own, the folder's, the one
+  the hubs keep, or the backup file. They are shown with the wallet's birthday, under the words ("Write down the words and the birthday"),
   the first block its payments are looked for from (learned on its first
   scan if not known when it was made); restoring with it scans from there,
   without it from block 1. A restored wallet watches its fallback addresses

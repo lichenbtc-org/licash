@@ -484,7 +484,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
                   {c.funding ? <Copy compact label="Funding" text={c.funding} testid="contract-funding" /> : null}
                 </>
               ) : null}
-              <Copy compact label="Vault id" text={c.id} testid="contract-id" />
+              <Copy compact label="Contract id" text={c.id} testid="contract-id" />
               {c.state.type === "ending" ? (
                 <p class="hint" data-testid="ended-says">
                   {endedSays(heldSat)}
@@ -630,7 +630,7 @@ function Forced(props: { r: Recovery; reserve: number | null; advanced: boolean;
       ) : r.error ? (
         <Line label="Stopped by" value={r.error} />
       ) : null}
-      <Copy compact label="Vault id" text={r.id} testid="contract-id" />
+      <Copy compact label="Contract id" text={r.id} testid="contract-id" />
       {steps ? <RecoverySteps r={r} height={props.height} secs={props.secs} /> : <ForcedRows r={r} advanced={props.advanced} height={props.height} secs={props.secs} />}
       <div class="vault-actions">
         {restored ? <Button label="Continue closing" kind="danger" small onClick={() => props.sheet("force")} testid="continue-recovery" /> : null}

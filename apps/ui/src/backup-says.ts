@@ -22,7 +22,7 @@ export const BACKUP_BOTH = (folder: boolean): string =>
 export const BACKUP_SAVES = "Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your 24 words.";
 
 /** Said where a file holding everything is made or restored (Backup.kt `ONE_COPY`). */
-export const ONE_COPY = "Use it on one phone only: a wallet live on two phones can lose money.";
+export const ONE_COPY = "Use it on one device only: a wallet live on two devices can lose money.";
 
 /** What the hub backups switch says it does (Backup.kt `HUB_BACKUPS_SAYS`). */
 export const HUB_BACKUPS_SAYS = "Keeps a sealed copy of your notes at your hubs, for about 2 sats a day for each. It can be read only with your 24 words.";

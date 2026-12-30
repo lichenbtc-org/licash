@@ -403,7 +403,7 @@ private fun Unfolded(
         Line("Closes at", atBlock(c.closesAt, height, blockSecs, now))
     }
     // Its id and funding: to quote to the hub or to look up, copied whole on a tap.
-    Fact("Vault id", short(c.id), copy, copied = c.id, tag = "contract-id")
+    Fact("Contract id", short(c.id), copy, copied = c.id, tag = "contract-id")
     if (developer) c.funding?.let { Fact("Funding transaction", it, copy, tag = "contract-funding") }
     if (state == ContractState.Ending) {
         Text(
@@ -495,7 +495,7 @@ private fun Forced(
             r.fold?.let { Line("Fold", it.take(16) + "…") }
         }
     }
-    Fact("Vault id", short(r.id), copy, copied = r.id, tag = "contract-id")
+    Fact("Contract id", short(r.id), copy, copied = r.id, tag = "contract-id")
     if (r.error?.startsWith("Restored backup:") == true) {
         TextButton(onClick = continueClosing, modifier = Modifier.testTag("continue-recovery")) { Text("Continue closing") }
     }

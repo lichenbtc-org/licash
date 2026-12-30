@@ -55,7 +55,7 @@ import org.licash.wallet.msat
 import org.licash.wallet.parsePhrase
 import org.licash.wallet.phraseCopy
 
-private const val ONE_COPY = "Use it on one phone only: a wallet live on two phones can lose money."
+private const val ONE_COPY = "Use it on one device only: a wallet live on two devices can lose money."
 
 /** Settings' backup page: the recovery words, automatic backups, and a file of everything. */
 @Composable

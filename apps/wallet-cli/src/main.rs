@@ -220,8 +220,10 @@ enum Command {
     },
     /// Create a wallet, with a new seed.
     ///
-    /// Create a wallet, with a new seed. Back up its file: the seed alone
-    /// does not restore its notes.
+    /// Create a wallet, with a new seed. Back up its file, which holds
+    /// everything. The recovery words (`backup words`) bring back its keys
+    /// and its coins on Bitcoin; its notes and contracts only with a backup
+    /// its hubs keep (`backup hub status`).
     Init {
         /// The network of the hubs it trusts: bitcoin, regtest, signet or
         /// mutinynet.
@@ -1269,7 +1271,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             match contract::unprotected(&wallet, &path) {
                 Ok(found) => lines.extend(found.iter().map(|u| {
                     format!(
-                        "not protected  {} of {} at {}: contract open to protect it, or payout part of it",
+                        "not protected  {} of {} at {}: `contract open` protects it, `pay` to a Bitcoin address takes it out",
                         say::sat(u.missing()),
                         say::sat(u.held),
                         u.hub
