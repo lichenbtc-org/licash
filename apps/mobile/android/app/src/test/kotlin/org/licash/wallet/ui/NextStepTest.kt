@@ -7,12 +7,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.Balance
 import org.licash.core.Contract
+import org.licash.core.ContractExit
 import org.licash.core.ContractQuote
 import org.licash.core.ContractState
 import org.licash.core.DepositCoin
+import org.licash.core.ExitStep
 import org.licash.core.Hub
 import org.licash.core.NoOffer
 import org.licash.core.Rate
+import org.licash.core.Recovery
+import org.licash.core.RecoveryStage
 import org.licash.wallet.ChainStatus
 import org.licash.wallet.Ui
 
@@ -96,6 +100,68 @@ class NextStepTest {
         assertEquals(Next.Renew(one, 100u), nextStep(ending, false, null, false, protect))
         assertEquals(protect, nextStep(held, false, null, false, protect))
         assertNull(nextStep(held, false, null, false, null))
+    }
+
+    @Test
+    fun a_vault_to_renew_comes_before_the_words_to_back_up() {
+        val ending = held.copy(contracts = listOf(contract(one, 10_100u)))
+        assertEquals(Next.Renew(one, 100u), nextStep(ending, false, null, true, null))
+    }
+
+    private fun exit(id: String, step: ExitStep, error: String? = null) = ContractExit(
+        id = id, hub = one, step = step, cashAt = 900u, forceAt = 1_188u, uncovered = 3_000uL, error = error,
+    )
+
+    private fun forced(id: String, stage: RecoveryStage, capped: Boolean = false) = Recovery(
+        id = id, stage = stage, irrevocable = true, claimed = 4_000uL, notes = 7u, request = null,
+        publication = null, timeout = null, sweep = null, nextAt = null, error = null, feeCapped = capped,
+    )
+
+    @Test
+    fun a_contract_that_needs_her_by_a_deadline_comes_before_everything() {
+        val ending = held.copy(contracts = listOf(contract(one, 10_100u)))
+        fun step(vararg exits: ContractExit) = nextStep(ending.copy(exits = exits.toList()), true, 1_000uL, true, null)
+        assertEquals(Next.Urgent(Need.CONSENT, one, 3_000uL), step(exit("c10100", ExitStep.NEEDS_CONSENT)))
+        assertEquals(Next.Urgent(Need.TOO_SHORT, one, 3_000uL), step(exit("c10100", ExitStep.NEVER_FITTED)))
+        assertEquals(Next.Urgent(Need.FORCE_FAILED, one, 3_000uL), step(exit("c10100", ExitStep.FORCE_CLOSING, "no fee coin")))
+        // What goes on by itself needs nothing of her.
+        for (quiet in listOf(ExitStep.WAITING, ExitStep.COVERED, ExitStep.PAYING, ExitStep.CASHING_OUT, ExitStep.FOLDING, ExitStep.FORCE_CLOSING)) {
+            assertEquals(quiet.name, Next.Fund, step(exit("c10100", quiet)))
+        }
+    }
+
+    @Test
+    fun the_last_look_at_a_contract_over_since_asks_for_nothing() {
+        val stale = listOf(exit("c10100", ExitStep.NEEDS_CONSENT))
+        assertNull(urgent(held.copy(exits = stale)))
+        assertNull(urgent(held.copy(exits = stale, contracts = listOf(contract(one, 10_100u, ContractState.Ending)))))
+        // Forced closed by her meanwhile.
+        val live = held.copy(exits = stale, contracts = listOf(contract(one, 10_100u)))
+        assertNull(urgent(live.copy(recoveries = listOf(forced("c10100", RecoveryStage.REQUESTED)))))
+    }
+
+    @Test
+    fun of_several_the_one_that_loses_money_soonest_is_said() {
+        val ui = held.copy(
+            contracts = listOf(contract(one, 10_100u), contract(two, 10_200u), contract(two, 10_300u)),
+            exits = listOf(exit("c10100", ExitStep.NEEDS_CONSENT)),
+            recoveries = listOf(forced("c10200", RecoveryStage.ANSWERED)),
+        )
+        assertEquals(Next.Urgent(Need.DISPUTE, two, 4_000uL), urgent(ui))
+        val capped = ui.copy(recoveries = ui.recoveries + forced("c10300", RecoveryStage.REQUESTING, capped = true))
+        assertEquals(Next.Urgent(Need.FEE, two, 4_000uL), urgent(capped))
+        // Over: neither.
+        assertNull(urgent(held.copy(recoveries = listOf(forced("c1", RecoveryStage.LOST, capped = true), forced("c2", RecoveryStage.DONE)))))
+    }
+
+    @Test
+    fun only_missing_consent_is_said_to_need_her_ok() {
+        for (need in Need.entries) {
+            val words = stepWords(Next.Urgent(need, one, 3_000uL), "one.example")!!
+            assertEquals(need.name, need == Need.CONSENT, words.line.contains("needs your OK"))
+        }
+        // Its hub not known: not named.
+        assertEquals("Your contract ends soon", stepWords(Next.Urgent(Need.CONSENT, null, 3_000uL))!!.title)
     }
 
     @Test

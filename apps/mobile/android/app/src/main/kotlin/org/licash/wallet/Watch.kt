@@ -137,6 +137,14 @@ internal val DISPUTED = setOf(
 internal data class ExitNotice(val key: String, val urgent: Boolean, val text: String)
 
 /**
+ * The keys told once each of `notices` not `told` yet is posted (`post`
+ * says whether it could be shown): one that could not is not told, so it
+ * is tried again, and shown once notifications are allowed.
+ */
+internal fun telling(notices: List<ExitNotice>, told: Set<String>, post: (ExitNotice) -> Boolean): Set<String> =
+    told + notices.filter { it.key !in told && post(it) }.map { it.key }
+
+/**
  * What to tell of the contracts' `exits` this round and of the forced
  * closes `recoveries` disputed or held back by their claim's fee: what the
  * exit did, what she must do, and when to keep the app online. Amounts
@@ -158,11 +166,11 @@ internal fun exitNotices(
                 key,
                 true,
                 if (e.owed == 0uL) {
-                    "The contract protecting ${sat(e.uncovered)} ends soon. Allow exits in Settings, Recovery safety, " +
+                    "The contract protecting ${sat(e.uncovered)} ends soon. Allow exits on Home, " +
                         "or pay that money out yourself."
                 } else {
                     "The contract protecting ${sat(e.uncovered)}, and ${sat(e.owed)} of payments owed to you that only " +
-                        "forcing it closed recovers, ends soon. Allow exits in Settings, Recovery safety."
+                        "forcing it closed recovers, ends soon. Allow exits on Home."
                 },
             )
             ExitStep.NEVER_FITTED -> ExitNotice(

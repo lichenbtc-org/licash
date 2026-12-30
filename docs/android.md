@@ -198,7 +198,7 @@ needs Tor while Tor is off), and offers turning Tor off once Tor keeps the app f
 3 minutes (not connected, or no node answering through it, not counting
 the minutes importing pinned headers before any node is asked), or says
 it is stuck. Notifications are asked for once a wallet
-is made or restored. A hub, or any host, that did not answer is passed
+is made or restored, for payments and contracts' deadlines. A hub, or any host, that did not answer is passed
 over by what the app does by itself (looking for payments, finishing what
 is under way, the inbox, learning what each hub serves) for 30 s, then 1,
 2 and 5 minutes while it keeps not answering, rather than waited on again
@@ -1076,14 +1076,20 @@ A late hub answer remains possible until the holder's timeout wins on
 chain, so the margin requires online monitoring and prompt confirmation.
 
 Below it, Exits asks for the holder's consent, given once a contract
-protects her notes, with a Bitcoin address. With it, as a contract nears
+protects her notes, with a Bitcoin address, this wallet's own until she types
+another. With it, as a contract nears
 its end (three days before its request should confirm) and no other
 contract at its hub protects her notes there, the app pays those notes out
 to that address through the first provider the market ranks within 1% and 1,000 sat,
 then closes the contract early. Not paid out a day before, the contract is
 forced closed. Without consent, including on upgraded installs and after
 a restore (consent is not carried in a backup bundle), nothing is done:
-a high-priority notification asks her to act. Revoking stops new steps;
+a high-priority notification asks her to act, and Home's step, before any
+other, asks for the consent there. Home's step also says a contract that ends
+sooner than the margin allows, a forced close that failed, was answered by
+its hub or needs a higher fee, so that nothing depends on notifications being
+allowed. A notice that could not be shown (notifications or their channel
+off) is not counted as told, and is shown once it can be. Revoking stops new steps;
 those under way are finished. The consent keeps the exit margin given with
 it; saving a new margin gives it again. While any contract protects notes
 the periodic job looks every 15 minutes or so, and a disputed forced close

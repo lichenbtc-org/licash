@@ -32,20 +32,28 @@ import androidx.compose.ui.unit.dp
 import org.licash.core.Balance
 import org.licash.core.Contract
 import org.licash.core.ContractState
+import org.licash.core.ExitStep
 import org.licash.core.Kind
 import org.licash.core.State
 import org.licash.core.NoOffer
+import org.licash.core.Recovery
+import org.licash.wallet.DISPUTED
 import org.licash.wallet.Ui
+import org.licash.wallet.carriedOn
 import org.licash.wallet.sat
 import org.licash.wallet.total
 
 /**
- * The one thing Home suggests doing next, the most pressing first: fund a
- * first vault; open one for bitcoin that arrived; back up a wallet made
- * here; renew a vault about to end; protect what a hub holds beyond its
- * vaults; send what is held onchain. Nothing if all is well.
+ * The one thing Home suggests doing next, the most pressing first: act on a
+ * vault whose deadline is near; fund a first vault; open one for bitcoin
+ * that arrived; renew a vault about to end; back up a wallet made here;
+ * protect what a hub holds beyond its vaults; send what is held onchain.
+ * Nothing if all is well.
  */
 internal sealed interface Next {
+    /** The vault at `hub` (none if not known) needs her by a deadline, as `need` says, for `amount` sat. */
+    data class Urgent(val need: Need, val hub: String?, val amount: ULong = 0uL) : Next
+
     /** No vault yet: Home guides the first funding. */
     data object Fund : Next
 
@@ -89,6 +97,50 @@ internal fun heldOnchain(ui: Ui): Next.Onchain? {
     if (b.onchain == 0uL || b.moving != 0uL || ui.opening != null || !protection(b).onchainOnly) return null
     val returned = ui.history.firstOrNull { it.state == State.DONE && (it.kind == Kind.CLOSED || it.kind == Kind.ONCHAIN) }
     return Next.Onchain(b.onchain).takeIf { b.onchain <= b.kept || returned?.kind == Kind.CLOSED }
+}
+
+/** What a vault needs of her by a deadline, the most pressing first. */
+internal enum class Need {
+    /** A forced close's claim needs a higher fee than she allowed. */
+    FEE,
+
+    /** A forced close due failed: tried again while the app is open. */
+    FORCE_FAILED,
+
+    /** A hub answered a forced close: the app is to stay online to check it. */
+    DISPUTE,
+
+    /** Its money is to be paid out as it ends, and she did not allow it. */
+    CONSENT,
+
+    /** It ends sooner than her exit margin: nothing is done by itself, allowed or not. */
+    TOO_SHORT,
+}
+
+/**
+ * The most pressing [Need] of `ui`'s vaults, if any: what [exitNotices]
+ * tells her in a notification, which she may have turned off.
+ */
+internal fun urgent(ui: Ui): Next.Urgent? {
+    fun of(r: Recovery, need: Need) = Next.Urgent(need, ui.contracts.find { it.id == r.id }?.hub, r.claimed)
+    val closing = ui.recoveries.mapNotNull {
+        when {
+            it.feeCapped && carriedOn(it) -> of(it, Need.FEE)
+            it.stage in DISPUTED -> of(it, Need.DISPUTE)
+            else -> null
+        }
+    }
+    // As last looked at, while any protects: not of one ended or being forced closed since.
+    val live = ui.contracts.filter { it.state == ContractState.Protecting }.map { it.id } - ui.recoveries.map { it.id }.toSet()
+    val exiting = ui.exits.filter { it.id in live }.mapNotNull {
+        when (it.step) {
+            ExitStep.NEEDS_CONSENT -> Next.Urgent(Need.CONSENT, it.hub, it.uncovered + it.owed)
+            ExitStep.NEVER_FITTED -> Next.Urgent(Need.TOO_SHORT, it.hub, it.uncovered + it.owed)
+            ExitStep.FORCE_CLOSING -> if (it.error != null) Next.Urgent(Need.FORCE_FAILED, it.hub, it.uncovered + it.owed) else null
+            else -> null
+        }
+    }
+    return (closing + exiting).minByOrNull { it.need }
 }
 
 /** The block a vault is to be renewed by: where its terms are not read, the block it stops protecting. */
@@ -139,13 +191,14 @@ internal fun nextStep(
     backupDue: Boolean,
     unprotected: Next.Protect?,
     room: ULong = 0uL,
-): Next? = when {
+): Next? = urgent(ui) ?: when {
     guided -> Next.Fund
     heldOnchain(ui) != null && !hasVault(ui.contracts) -> if (backupDue) Next.Backup else unprotected ?: heldOnchain(ui)
     ui.offer != null && !ui.offerDeclined && ui.opening == null && !roomFor(ui.balance, room) -> Next.Confirm
     onBitcoin != null -> Next.OnBitcoin(onBitcoin, ui.noOffer, roomFor(ui.balance, room))
-    backupDue && ui.balance.total > 0uL -> Next.Backup
-    else -> renewing(ui.contracts, ui.chain.height.toUInt(), ui.opening) ?: unprotected ?: heldOnchain(ui)
+    else -> renewing(ui.contracts, ui.chain.height.toUInt(), ui.opening)
+        ?: Next.Backup.takeIf { backupDue && ui.balance.total > 0uL }
+        ?: unprotected ?: heldOnchain(ui)
 }
 
 /** What a step says: its title and a line under it, and its button. */
@@ -154,6 +207,7 @@ internal data class StepWords(val title: String, val line: String, val action: S
 /** The words of `next`, at `hub` as named to her, `blockSecs` a block. */
 internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_BLOCK_SECONDS): StepWords? = when (next) {
     Next.Fund -> null
+    is Next.Urgent -> urgentWords(next, hub)
     Next.Confirm -> StepWords("Your bitcoin arrived", "Open a contract with it to use it in Licash.", "Review")
     is Next.OnBitcoin -> StepWords("${sat(next.coin)} not in Licash yet", if (next.roomy) ROOMY else notOffered(next.why), "Open a contract")
     Next.Backup -> StepWords(
@@ -172,6 +226,18 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
         "Protect",
     )
     is Next.Onchain -> StepWords("${sat(next.coin)} held onchain", "Yours to send. Open a contract only when you want it in Licash.", "Send")
+}
+
+/** The words of a vault needing her, at `hub` as named to her (empty if not known). */
+private fun urgentWords(next: Next.Urgent, hub: String): StepWords {
+    val at = if (hub.isEmpty()) "" else " at $hub"
+    return when (next.need) {
+        Need.FEE -> StepWords("Closing your contract$at needs a higher fee", "Allow it now, or ${sat(next.amount)} may be lost.", "Review")
+        Need.FORCE_FAILED -> StepWords("Your contract$at could not be closed", "Keep Licash open: it tries again.", "Review")
+        Need.DISPUTE -> StepWords("Keep Licash online", "The hub answered your forced close$at. Licash checks its proof in time only while online.", "Review")
+        Need.CONSENT -> StepWords("Your contract$at ends soon", "${sat(next.amount)} there needs your OK to be paid out to you.", "Review")
+        Need.TOO_SHORT -> StepWords("Your contract$at ends soon", "Pay out ${sat(next.amount)} there, or force the contract closed.", "Review")
+    }
 }
 
 /** What is said of bitcoin onchain that the live contracts have room to cover. */

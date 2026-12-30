@@ -611,19 +611,27 @@ private fun ExitMargin(engine: Engine) {
     }
 }
 
+/** What her consent to exits is called where it is asked on its own. */
+internal const val EXITS_TITLE = "Allow exits?"
+
 /**
  * Her consent to exit contracts ending, with the address their notes are
- * paid out to: given, shown and revoked here only, never assumed.
+ * paid out to, this wallet's own until she types another: given, shown and
+ * revoked here only (in Settings, and from Home once a contract needs it),
+ * never assumed. `title`: headed as a row of Settings.
  */
 @Composable
-private fun ExitConsentEntry(engine: Engine, contracts: Boolean) {
+internal fun ExitConsentEntry(engine: Engine, contracts: Boolean, title: Boolean = true) {
     val scope = rememberCoroutineScope()
     var consent by remember { mutableStateOf<ExitConsent?>(null) }
     var address by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(contracts) { consent = engine.exitConsent().getOrNull() }
+    LaunchedEffect(contracts) {
+        consent = engine.exitConsent().getOrNull()
+        if (contracts && address.isEmpty()) engine.bitcoinAddress().onSuccess { if (address.isEmpty()) address = it }
+    }
     Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Exits", style = MaterialTheme.typography.bodyLarge)
+        if (title) Text("Exits", style = MaterialTheme.typography.bodyLarge)
         Say(
             "Allowed, as a contract nears its end and no other at its hub protects your money there, Licash pays " +
                 "that money out to your address for at most 1% and 1,000 sat, then closes the contract early. " +
@@ -639,7 +647,7 @@ private fun ExitConsentEntry(engine: Engine, contracts: Boolean) {
         } else if (!contracts) {
             Say("Asked once a contract protects your money.")
         } else {
-            Field(address, { address = it; error = null }, "Onchain address", error ?: "Where your money is paid out to", failed = error != null)
+            Field(address, { address = it; error = null }, "Onchain address", error ?: "Where your money is paid out to. This wallet's own, unless you change it.", failed = error != null)
             FilledTonalButton(enabled = address.isNotBlank(), onClick = {
                 scope.launch {
                     engine.consentToExit(address.trim()).onSuccess { consent = it }.onFailure { error = explain(it) }

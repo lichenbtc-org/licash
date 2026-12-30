@@ -52,7 +52,7 @@ class Notifier(private val context: Context) {
                 channel(PAYMENTS, NotificationManagerCompat.IMPORTANCE_DEFAULT, "Payments",
                     "Money received, and payments finished or failed while the app was out of sight."),
                 channel(DEADLINES, NotificationManagerCompat.IMPORTANCE_HIGH, "Deadlines",
-                    "A payment under way that needs the app open soon to finish."),
+                    "A payment or a contract that needs the app open soon."),
             ),
         )
     }
@@ -100,13 +100,14 @@ class Notifier(private val context: Context) {
         }
     }
 
-    /** Money in, or a payment finished: `key` names it, each told once. */
-    fun payment(key: String, text: String) = post(key, PAYMENT_ID, builder(PAYMENTS).setContentTitle(text))
+    /** Money in, or a payment finished: `key` names it, each told once. Whether it could be shown. */
+    fun payment(key: String, text: String): Boolean = post(key, PAYMENT_ID, PAYMENTS, builder(PAYMENTS).setContentTitle(text))
 
-    /** A payment needing the app open soon. */
-    fun deadline(key: String, text: String) = post(
+    /** A payment or a contract needing the app open soon. Whether it could be shown. */
+    fun deadline(key: String, text: String): Boolean = post(
         key,
         DEADLINE_ID,
+        DEADLINES,
         builder(DEADLINES)
             .setContentTitle("Open Licash soon")
             .setContentText(text)
@@ -125,17 +126,22 @@ class Notifier(private val context: Context) {
     private fun opening(): PendingIntent? = context.packageManager.getLaunchIntentForPackage(context.packageName)
         ?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE) }
 
-    private fun post(tag: String, id: Int, notification: NotificationCompat.Builder) {
+    /** Whether it could be shown: not with the app's notifications refused or turned off, nor its `channel`'s. */
+    private fun post(tag: String, id: Int, channel: String, notification: NotificationCompat.Builder): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return false
         }
-        try {
+        if (!manager.areNotificationsEnabled()) return false
+        if (manager.getNotificationChannelCompat(channel)?.importance == NotificationManagerCompat.IMPORTANCE_NONE) return false
+        return try {
             manager.notify(tag, id, notification.build())
+            true
         } catch (e: SecurityException) {
             AppLog.warn("a notification", e)
+            false
         }
     }
 

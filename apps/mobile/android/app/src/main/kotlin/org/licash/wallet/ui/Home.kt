@@ -298,6 +298,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
     when (sheet) {
         Next.Confirm -> ui.offer?.let { q -> OfferSheet(engine, q, toHub = money) { sheet = null } }
         Next.Backup -> Phrase(engine) { sheet = null }
+        is Next.Urgent -> Sheet(EXITS_TITLE, dismiss = { sheet = null }) { ExitConsentEntry(engine, contracts = true, title = false) }
         else -> {}
     }
     val unprotected = holdings.firstNotNullOfOrNull { h ->
@@ -325,12 +326,14 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
         return
     }
     val hub = when (next) {
+        is Next.Urgent -> next.hub?.let { name(it) }.orEmpty()
         is Next.Renew -> name(next.hub)
         is Next.Protect -> name(next.hub)
         else -> ""
     }
     val words = stepWords(next, hub, LocalBlockSeconds.current) ?: return
     val (icon, tag) = when (next) {
+        is Next.Urgent -> Icons.Default.Warning to "urgent"
         Next.Confirm -> Glyphs.vault to "offer"
         is Next.OnBitcoin -> Glyphs.bitcoin to "waiting"
         Next.Backup -> Glyphs.key to "backup-due"
@@ -343,6 +346,8 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
         when (next) {
             // Its coin to move, here; else its page lists what is onchain.
             is Next.OnBitcoin -> if (coins.isEmpty()) money(ON_BITCOIN) else moving = true
+            // Allowed here; anything else is done on its hub's page.
+            is Next.Urgent -> if (next.need == Need.CONSENT) sheet = next else money(next.hub)
             is Next.Renew -> money(next.hub)
             is Next.Protect -> protect(next.hub)
             is Next.Onchain -> money(ON_BITCOIN)

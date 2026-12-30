@@ -1577,24 +1577,21 @@ class Engine(context: Context) {
             for (activity in look.finished) news(activity)?.let { notifier.payment(activity.key, it) }
             for ((key, by) in near) {
                 if (key in warned) continue
-                notifier.deadline(
+                val shown = notifier.deadline(
                     key,
                     "An onchain payment must be claimed by block ${digits(by.toULong())}, or it fails. " +
                         "Licash claims it once open with a connection.",
                 )
-                warned = warned + key
+                if (shown) warned = warned + key
             }
         }
         prefs.warned = warned
-        // In sight or not: nothing else shows them. Each told once.
-        var told = prefs.exitsTold
+        // In sight or not: Home shows only those needing her. Each told once.
         val at = System.currentTimeMillis() / 1000
-        for (notice in exitNotices(ui.exits, ui.recoveries, ui.chain.height, blockSeconds(ui.network), at)) {
-            if (notice.key in told) continue
-            if (notice.urgent) notifier.deadline(notice.key, notice.text) else notifier.payment(notice.key, notice.text)
-            told = told + notice.key
-        }
-        prefs.exitsTold = told
+        prefs.exitsTold = telling(
+            exitNotices(ui.exits, ui.recoveries, ui.chain.height, blockSeconds(ui.network), at),
+            prefs.exitsTold,
+        ) { if (it.urgent) notifier.deadline(it.key, it.text) else notifier.payment(it.key, it.text) }
     }
 
     /**

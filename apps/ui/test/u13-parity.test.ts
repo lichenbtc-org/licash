@@ -99,12 +99,12 @@ describe("the backup step (NextStep.kt)", () => {
   const bal = (over: Partial<Balance> = {}): Balance => ({ ...balance, onchain: 0, ...over });
   const base = { contracts: [], offered: false, why: null, height: 0, protect: null };
   const protect = { type: "protect", hub: "https://h", missing: 5_000, first: false } as const;
-  test("before a vault is renewed or what a hub holds is protected", () => {
+  test("after a vault to renew, before what a hub holds is protected", () => {
     expect(vaultStep({ ...base, balance: bal(), protect, backup: true })).toEqual({ type: "backup" });
     expect(vaultStep({ ...base, balance: bal(), protect, backup: false })).toEqual(protect);
     expect(vaultStep({ ...base, balance: bal(), protect })).toEqual(protect);
-    const ending = { ...contract, state: { type: "protecting" as const }, protects_until: 1_500 };
-    expect(vaultStep({ ...base, contracts: [ending], height: 1_000, balance: bal(), backup: true })).toEqual({ type: "backup" });
+    const ending = { ...contract, state: { type: "protecting" as const }, protects_until: 1_500, renew_by: 1_500 };
+    expect(vaultStep({ ...base, contracts: [ending], height: 1_000, balance: bal(), backup: true })).toEqual({ type: "renew", hub: contract.hub, blocks: 500 });
   });
   test("after bitcoin that arrived", () => {
     expect(vaultStep({ ...base, balance: bal({ onchain: 5_000 }), backup: true })).toMatchObject({ type: "onchain" });

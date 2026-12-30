@@ -15,7 +15,7 @@ import androidx.core.content.ContextCompat
 
 /** The reason for notifications, said before the system asks for them. */
 internal const val NOTIFY_TITLE = "Know when money arrives"
-internal const val NOTIFY_SAYS = "Licash can tell you when a payment arrives or it finishes catching up."
+internal const val NOTIFY_SAYS = "Licash can tell you when a payment arrives, and warn you when a contract needs you before its deadline."
 
 /** Why notifications are asked for: `allow` goes on to the system's question, `later` leaves it. */
 @Composable

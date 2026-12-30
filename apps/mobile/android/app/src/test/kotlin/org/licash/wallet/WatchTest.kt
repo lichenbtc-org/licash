@@ -226,6 +226,21 @@ class WatchTest {
     }
 
     @Test
+    fun a_notice_that_could_not_be_shown_is_told_once_it_can_be() {
+        val notices = listOf(ExitNotice("exit a", true, "a"), ExitNotice("exit b", false, "b"))
+        // Notifications refused: none told, though tried.
+        assertEquals(setOf("old"), telling(notices, setOf("old")) { false })
+        // Only one channel off: the other's told, this one tried again.
+        val some = telling(notices, setOf("old")) { !it.urgent }
+        assertEquals(setOf("old", "exit b"), some)
+        val posted = mutableListOf<String>()
+        val all = telling(notices, some) { posted += it.key; true }
+        assertEquals(listOf("exit a"), posted)
+        assertEquals(setOf("old", "exit a", "exit b"), all)
+        assertEquals(all, telling(notices, all) { error("told twice") })
+    }
+
+    @Test
     fun a_forced_close_held_back_by_its_fee_asks_her_to_allow_more() {
         fun forced(capped: Boolean, stage: RecoveryStage = RecoveryStage.REQUESTING) = Recovery(
             id = "c0", stage = stage, irrevocable = true, claimed = 3_000uL, notes = 7u, request = null,
