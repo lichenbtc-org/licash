@@ -69,6 +69,9 @@
                 <data android:mimeType="application/json" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".LockActivity"
+            android:exported="false" />
         <service
             android:name=".WatchService"
             android:exported="false"

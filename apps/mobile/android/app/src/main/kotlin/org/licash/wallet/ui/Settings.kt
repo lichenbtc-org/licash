@@ -65,6 +65,8 @@ import org.licash.wallet.explain
 import org.licash.wallet.msat
 import org.licash.wallet.exportLogs
 import org.licash.wallet.percent
+import org.licash.wallet.rememberOwner
+import org.licash.wallet.screenLocked
 import org.licash.wallet.storage
 import org.licash.wallet.total
 
@@ -215,6 +217,10 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
             icon = Glyphs.globe,
             tag = "network",
         ) { open(Page.Network) }
+        if (ui.wallet) {
+            Divider()
+            AskToOpen(engine)
+        }
     }
     Group("") {
         Toggle("Advanced mode", ui.developer, icon = Glyphs.code) { engine.setDeveloper(it) }
@@ -224,6 +230,32 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
         }
     }
 }
+
+/** Whether opening the app asks for the phone's screen lock, which turning it on or off asks for too. */
+@Composable
+private fun AskToOpen(engine: Engine) {
+    val owner = rememberOwner()
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(engine.prefs.appLock) }
+    // Looked at as shown: set in the phone's settings.
+    val secure = screenLocked(context)
+    Toggle(
+        "Ask to open Licash",
+        on && secure,
+        sub = askToOpenSays(secure),
+        icon = Icons.Filled.Lock,
+        enabled = secure,
+    ) { to ->
+        owner(if (to) "Unlock to ask each time Licash opens" else "Unlock to stop asking") {
+            engine.prefs.appLock = to
+            on = to
+        }
+    }
+}
+
+/** What [AskToOpen] says it does, or lacks on a phone without a screen lock (`secure` not). */
+internal fun askToOpenSays(secure: Boolean): String =
+    if (secure) "With your phone's screen lock, after a minute away" else "Needs a screen lock set on your phone"
 
 /** What the Network row says: whether Tor is on, which is not seen elsewhere on the first page. */
 internal fun networkValue(ui: Ui): String = if (torShown(ui)) "Tor on" else "Tor off"

@@ -208,6 +208,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if ((application as LicashApp).lock.asks()) startActivity(Intent(this, LockActivity::class.java))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Nothing of it seen before the lock covers it.
+        window.decorView.alpha = if ((application as LicashApp).lock.closed()) 0f else 1f
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Locked, the recent apps do not show what it held either.
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!(application as LicashApp).engine.prefs.appLock)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         take(intent)

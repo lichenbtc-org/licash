@@ -1109,9 +1109,23 @@ claims it, with 15 blocks left at least and its checkpoint found of the
 chain the app sees; where her contracts there cannot claim it, the lock
 waits and its coin returns to her on Bitcoin.
 
+## Asking to open
+
+Settings, "Ask to open Licash", off unless turned on (`Prefs.appLock`), asks
+for the phone's screen lock (its PIN, pattern, password or what the phone
+takes for them) as the app starts and when it comes back after a minute out
+of sight. Turning it on or off asks for it too. It covers the app with a
+screen of its own (`LockActivity`), so that what was being done stays as it
+was, and the recent apps show no picture of it (Android 13 on). It guards
+what is on the screen: payments, contracts, notifications and backups go on
+under it, and a link opened waits under it. The app has no PIN of its own to
+forget. On a phone without a screen lock it can't be turned on, and one
+removed later opens the app unasked.
+
 ## Backup and restore
 
-- **Recovery words**: 24 words, shown after a warning, kept out of
+- **Recovery words**: 24 words, shown after a warning and the phone's
+  screen lock (none asked on a phone without one), kept out of
   screenshots, with a button copying them past a second warning (who can
   read a copy, and paper or a copy kept offline as safest), marked
   sensitive (no clipboard preview), which then says why and how to clear
@@ -1136,7 +1150,7 @@ waits and its coin returns to her on Bitcoin.
   instances a contract's recovery needs, contacts), in a checksummed,
   unencrypted tar (format 2: a backup of an earlier format, which kept the
   contracts in a database of their own, is refused) the user saves through the
-  system file picker. Tor state, proofs made on the phone and the light
+  system file picker, after the phone's screen lock as for the words. Tor state, proofs made on the phone and the light
   client's blocks are left out. Payments after it are not in it. Restore a
   backup on one phone only: two live copies can reuse one-time recovery
   keys and lose money. A restored contract therefore waits for its Force

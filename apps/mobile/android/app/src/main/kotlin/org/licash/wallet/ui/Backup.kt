@@ -54,6 +54,7 @@ import org.licash.wallet.explain
 import org.licash.wallet.msat
 import org.licash.wallet.parsePhrase
 import org.licash.wallet.phraseCopy
+import org.licash.wallet.rememberOwner
 
 private const val ONE_COPY = "Use it on one device only: a wallet live on two devices can lose money."
 
@@ -241,7 +242,8 @@ internal fun AutoBackupSheet(engine: Engine, ui: Ui, first: Boolean = false, dis
 }
 
 /**
- * The 24 words, behind a warning and a tap; out of screenshots while shown.
+ * The 24 words, behind a warning, a tap and the phone's screen lock if it
+ * has one; out of screenshots while shown.
  * Copied only past a second warning, recommending paper or a copy kept
  * offline.
  */
@@ -255,6 +257,7 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
     var copied by remember { mutableStateOf(false) }
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
+    val owner = rememberOwner()
     Sheet(if (copying) "Copy the words?" else "Recovery words", dismiss, secure = true) {
         val shown = words
         if (shown == null) {
@@ -263,11 +266,13 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
             error?.let { Problem(it) }
             BigButton("Show words", Modifier.fillMaxWidth().testTag("show-words")) {
                 error = null
-                scope.launch {
-                    engine.backupPhrase().onSuccess {
-                        words = it
-                    }.onFailure { error = explain(it) }
-                    birthday = engine.birthday().getOrNull()
+                owner("Unlock to show your recovery words") {
+                    scope.launch {
+                        engine.backupPhrase().onSuccess {
+                            words = it
+                        }.onFailure { error = explain(it) }
+                        birthday = engine.birthday().getOrNull()
+                    }
                 }
             }
         } else if (copying) {
@@ -382,13 +387,14 @@ private fun WordList(words: List<String>) {
     }
 }
 
-/** A file of everything the wallet holds, saved where the user picks. */
+/** A file of everything the wallet holds, saved where the user picks, past the phone's screen lock if it has one: it is not encrypted. */
 @Composable
 private fun BackupFile(engine: Engine, ui: Ui, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val owner = rememberOwner()
     val saving = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
         uri ->
         if (uri != null) {
@@ -413,7 +419,7 @@ private fun BackupFile(engine: Engine, ui: Ui, dismiss: () -> Unit) {
             if (busy) "Saving…" else "Save file",
             Modifier.fillMaxWidth().testTag("save-backup"),
             enabled = !busy,
-        ) { saving.launch(backupName(ui.network, LocalDate.now())) }
+        ) { owner("Unlock to save a backup file") { saving.launch(backupName(ui.network, LocalDate.now())) } }
     }
 }
 

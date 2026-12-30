@@ -138,6 +138,11 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("notify_explained", false)
         set(said) = prefs.edit().putBoolean("notify_explained", said).apply()
 
+    /** Whether opening the app asks for the phone's screen lock ([AppLock]): only if turned on. */
+    var appLock: Boolean
+        get() = prefs.getBoolean("app_lock", false)
+        set(on) = prefs.edit().putBoolean("app_lock", on).apply()
+
     /** The coin on Bitcoin (`txid:vout`) whose offer of protection was last declined, if any. */
     var offerDeclined: String?
         get() = prefs.getString("offer_declined", null)
