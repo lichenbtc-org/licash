@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { bytesWord, DELETE_WORD } from "../src/settings-device";
-import { logLines, storage } from "./fixtures";
+import { deleteHolds } from "../src/home-logic";
+import { balance, contract, logLines, storage } from "./fixtures";
 
 describe("sizes kept on the computer", () => {
   test("are worded as Android's short file sizes", () => {
@@ -25,5 +26,16 @@ describe("deleting the wallet", () => {
 
   test("the log's lines are text, one each", () => {
     expect(logLines.every((l) => !l.includes("\n"))).toBe(true);
+  });
+});
+
+describe("what deleting the wallet says it holds (Settings.kt `deleteHolds`)", () => {
+  const empty = { ...balance, notes_msat: 0, notes_pending_msat: 0, onchain: 0, moving: 0, opening: 0, reserved: 0, returning: 0 };
+  const of = (...types: ("opening" | "confirming" | "protecting" | "ending" | "closed")[]) => types.map((type) => ({ ...contract, state: { type } }));
+  test("its balance and the contracts not over, nothing of an empty one", () => {
+    expect(deleteHolds(empty, of("closed"))).toBeNull();
+    expect(deleteHolds({ ...empty, onchain: 100 }, of("closed"))).toBe("This wallet holds 100 sat.");
+    expect(deleteHolds({ ...empty, onchain: 100 }, of("closed", "protecting"))).toBe("This wallet holds 100 sat and 1 contract.");
+    expect(deleteHolds(null, of("opening", "confirming", "protecting", "ending"))).toBe("This wallet holds 4 contracts.");
   });
 });

@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +52,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.licash.core.Bridge
+import org.licash.core.ContractState
 import org.licash.core.ExitConsent
 import org.licash.core.Hub
 import org.licash.wallet.AppLog
@@ -60,9 +62,11 @@ import org.licash.wallet.Storage
 import org.licash.wallet.Ui
 import org.licash.wallet.digits
 import org.licash.wallet.explain
+import org.licash.wallet.msat
 import org.licash.wallet.exportLogs
 import org.licash.wallet.percent
 import org.licash.wallet.storage
+import org.licash.wallet.total
 
 /**
  * A page of Settings, behind a row of its first, or of its [parent]'s:
@@ -548,14 +552,32 @@ private fun Advanced(engine: Engine, ui: Ui, balance: () -> Unit) {
         Entry("Delete wallet", tag = "delete-wallet", color = MaterialTheme.colorScheme.error) { deleting = true }
     }
     if (deleting) {
+        var typed by remember { mutableStateOf("") }
         Sheet("Delete this wallet?", dismiss = { deleting = false; eraseError = null }, dismissable = !erasing) {
-            Say("What it holds is lost for good, unless you saved a backup file.")
+            deleteHolds(ui)?.let { Say(it) }
+            Say(DELETE_SAYS)
+            OutlinedTextField(
+                value = typed,
+                onValueChange = { typed = it },
+                modifier = Modifier.fillMaxWidth().testTag("delete-confirm"),
+                enabled = !erasing,
+                singleLine = true,
+                label = { Text("Type $DELETE_WORD to confirm") },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    imeAction = ImeAction.Done,
+                ),
+                shape = RoundedCornerShape(14.dp),
+            )
+            Spacer(Modifier.height(12.dp))
             // Stays while it is done: then the first screen shows in its place.
             BigButton(
                 if (erasing) "Deleting…" else "Delete",
                 Modifier.fillMaxWidth().testTag("delete"),
                 danger = true,
                 busy = erasing,
+                enabled = typedWord(typed, DELETE_WORD),
             ) {
                 erasing = true
                 eraseError = null
@@ -575,6 +597,25 @@ private fun Advanced(engine: Engine, ui: Ui, balance: () -> Unit) {
             BigButton("Cancel", Modifier.fillMaxWidth(), enabled = !erasing, quiet = true) { deleting = false; eraseError = null }
         }
     }
+}
+
+/** What is typed before the wallet is deleted. */
+internal const val DELETE_WORD = "delete"
+
+/** Said before the wallet is deleted: what brings it back, never more than is sure. */
+internal const val DELETE_SAYS = "Only a backup brings it back. The recovery words alone may not bring back everything."
+
+/** Whether `typed` is `word`, as asked for before what nothing undoes. */
+internal fun typedWord(typed: String, word: String): Boolean = typed.trim().lowercase() == word
+
+/** What the wallet about to be deleted holds, its contracts not over counted: nothing said of an empty one. */
+internal fun deleteHolds(ui: Ui): String? {
+    val contracts = ui.contracts.count { it.state !is ContractState.Closed && it.state !is ContractState.Failed }
+    val held = listOfNotNull(
+        msat(ui.balance.total).takeIf { ui.balance.total > 0uL },
+        if (contracts == 1) "1 contract" else "$contracts contracts".takeIf { contracts > 0 },
+    )
+    return held.takeIf { it.isNotEmpty() }?.let { "This wallet holds ${it.joinToString(" and ")}." }
 }
 
 /**

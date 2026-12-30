@@ -81,11 +81,11 @@ internal fun coinRow(coin: SendableCoin) = CoinRow(sat(coin.value), if (coin.hei
 
 internal data class QuoteRow(val label: String, val value: String, val tag: String)
 
-/** What the quote shows, in order: what they get, the fee with its share of the coin, and where to. */
+/** What the quote shows, in order: what they get, the fee with its share of the coin, and where to, whole: to check against what was given. */
 internal fun coinQuoteRows(quote: CoinSendQuote): List<QuoteRow> = listOf(
     QuoteRow("They get", sat(quote.pays), "coin-pays"),
     QuoteRow("Fee", feeOf(quote.fee, quote.pays + quote.fee), "coin-fee"),
-    QuoteRow("To", shortAddress(quote.to), "coin-to"),
+    QuoteRow("To", quote.to, "coin-to"),
 )
 
 /** How sending ended: `done` with the amount, or under way (not a failure) while the network has not taken it. */

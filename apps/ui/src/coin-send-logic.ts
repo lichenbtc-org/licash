@@ -3,7 +3,7 @@
 // or asks. Also when the Send page points to it instead of failing.
 
 import { feeOf, sat } from "./format";
-import { noNotesHeld, noPayout, shortAddress } from "./send-logic";
+import { noNotesHeld, noPayout } from "./send-logic";
 import type { CoinSendQuote, CoinSent, Failure, SendableCoin } from "./types";
 
 export const COIN_SEND_TITLE = "Send this coin onchain";
@@ -28,12 +28,12 @@ export const COINS_GROUP = "Coins";
 /** A coin's row: its amount, and under it "Arriving" while it is in no block (none is shown then, as the core lists only coins found in one). */
 export const coinRow = (c: SendableCoin): { title: string; sub: string | null } => ({ title: sat(c.value), sub: c.height > 0 ? null : "Arriving" });
 
-/** What the quote shows, in order: what they get, the fee with its share of the coin, and where to. */
+/** What the quote shows, in order: what they get, the fee with its share of the coin, and where to, whole: to check against what was given. */
 export function coinQuoteRows(q: CoinSendQuote): { label: string; value: string; tag: string }[] {
   return [
     { label: "They get", value: sat(q.pays), tag: "coin-pays" },
     { label: "Fee", value: feeOf(q.fee * 1000, (q.pays + q.fee) * 1000), tag: "coin-fee" },
-    { label: "To", value: shortAddress(q.to), tag: "coin-to" },
+    { label: "To", value: q.to, tag: "coin-to" },
   ];
 }
 

@@ -19,6 +19,13 @@ class SendTest {
         Activity(id = id, kind = kind, state = state, amountMsat = 100_000uL, feeMsat = 0uL, detail = "", at = null)
 
     @Test
+    fun a_payout_is_confirmed_with_the_whole_address() {
+        val address = "bcrt1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qzf4jry"
+        assertEquals(address, payoutTo(address, own = false))
+        assertEquals("This wallet", payoutTo(address, own = true))
+    }
+
+    @Test
     fun a_payment_under_way_is_followed_as_the_history_has_it_else_the_swap_it_waits_for() {
         val paying = line("ln", Kind.LIGHTNING)
         val now = paying.copy(state = State.DONE)

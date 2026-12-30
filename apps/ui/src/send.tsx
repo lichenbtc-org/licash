@@ -13,11 +13,11 @@ import { FeeLine } from "./fee-sheet";
 import { highFee, invoiceFee, payoutFee, usualFeeMsat } from "./fees";
 import { PickFile } from "./files";
 import { compared, feeOf, msat, msatOf, parseSats, satsOf, shortHost } from "./format";
-import { COINS_INSTEAD_ACTION, COINS_INSTEAD_SAYS, COINS_INSTEAD_TITLE, coinsInstead } from "./coin-send-logic";
+import { COIN_SEND_FINAL, COINS_INSTEAD_ACTION, COINS_INSTEAD_SAYS, COINS_INSTEAD_TITLE, coinsInstead } from "./coin-send-logic";
 import { ContactPicker, SaveContact } from "./contacts";
 import { HandoverActions } from "./handover";
 import { ShareWhich, codeName, hasIdentities, useCodes } from "./identities";
-import { Actions, AmountField, Button, Copy, Entry, Field, Figures, Group, Host, Line, Outcome, Problem, Qr, Segmented, TopBar, Toggle } from "./parts";
+import { Actions, AmountField, Button, Copy, Entry, Field, Figures, Group, Host, Line, Outcome, Problem, Qr, Say, Segmented, TopBar, Toggle } from "./parts";
 import { Providers } from "./providers";
 import { NO_QR, readImage } from "./qr-decode";
 import { NOT_LICASH } from "./receive-logic";
@@ -767,7 +767,8 @@ export function Send() {
           feeMsat={q.fee_msat}
           arrives={arrives(q.depth, secs).replace(/^./, (c) => c.toUpperCase())}
           parts={payoutFee(q.amount * 1000, q.fee_msat, q.lock_fee_msat, q.provider_fee_msat, q.claim_fee * 1000, true)}
-          to={q.address === own ? "This wallet" : shortAddress(q.address)}
+          to={q.address === own ? "This wallet" : q.address}
+          foot={q.address === own ? null : <Say text={COIN_SEND_FINAL} />}
           rows={
             <>
               {several ? <Line label="From" value={<Host url={q.hub} />} /> : null}

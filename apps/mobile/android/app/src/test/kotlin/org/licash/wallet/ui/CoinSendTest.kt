@@ -62,7 +62,7 @@ class CoinSendTest {
             listOf(
                 QuoteRow("They get", "120,000 sat", "coin-pays"),
                 QuoteRow("Fee", "3,456 sat · 2.8%", "coin-fee"),
-                QuoteRow("To", "bcrt1qrp33…3qzf4jry", "coin-to"),
+                QuoteRow("To", quote.to, "coin-to"),
             ),
             coinQuoteRows(quote),
         )

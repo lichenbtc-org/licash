@@ -173,11 +173,8 @@ describe("what sending it shows", () => {
     expect(coinQuoteRows(quote)).toEqual([
       { label: "They get", value: "120,000 sat", tag: "coin-pays" },
       { label: "Fee", value: "3,456 sat · 2.8%", tag: "coin-fee" },
-      { label: "To", value: "bcrt1qrp33…3qzf4jry", tag: "coin-to" },
+      { label: "To", value: quote.to, tag: "coin-to" },
     ]);
-  });
-  test("a short address is shown whole", () => {
-    expect(coinQuoteRows({ ...quote, to: "bc1qshort" })[2]!.value).toBe("bc1qshort");
   });
   test("sent says the amount; not taken yet is under way, not a failure", () => {
     expect(coinSentOutcome({ txid: "t", sent: true }, quote)).toEqual({ mark: "done", title: "Sent", line: "120,000 sat" });

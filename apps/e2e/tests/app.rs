@@ -2003,6 +2003,7 @@ async fn deleted(phone: &Phone) -> anyhow::Result<()> {
     phone.tap_id("advanced").await?;
     let delete = phone.scroll_to_id("delete-wallet").await?;
     phone.tap_view(&delete).await?;
+    phone.fill_id("delete-confirm", "delete").await?;
     phone.tap_id("delete").await?;
     phone.past_tour().await
 }

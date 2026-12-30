@@ -5,10 +5,11 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { useAction } from "./action";
-import { useCore } from "./app";
+import { useAnswer, useCore } from "./app";
 import { saveFile } from "./files";
+import { DELETE_SAYS, deleteHolds } from "./home-logic";
 import { Button, Entry, Group, Line, Problem, Say, Sheet, Toggle, typedWord, WordField } from "./parts";
-import type { Staged, Storage } from "./types";
+import type { Balance, Contract, Staged, Storage } from "./types";
 
 /** A size as Android's `formatShortFileSize` words it: "812 B", "1.2 MB", "34 MB". */
 export function bytesWord(bytes: number): string {
@@ -110,6 +111,7 @@ export function DeleteWallet() {
   const [typed, setTyped] = useState("");
   const [deleting, setDeleting] = useState(false);
   const { failure, run, clear } = useAction();
+  const holds = deleteHolds(useAnswer<Balance>("balance"), useAnswer<Contract[]>("contracts") ?? []);
   const close = () => (setAsking(false), setTyped(""), clear());
   return (
     <>
@@ -118,7 +120,8 @@ export function DeleteWallet() {
       </Group>
       {asking ? (
         <Sheet title="Delete this wallet?" close={close} busy={deleting}>
-          <Say text="What it holds is lost for good, unless you saved a backup file." />
+          {holds ? <Say text={holds} /> : null}
+          <Say text={DELETE_SAYS} />
           <WordField word={DELETE_WORD} value={typed} set={setTyped} testid="delete-confirm" />
           {failure ? <Problem title="Couldn't delete the wallet" failure={failure} /> : null}
           <Button

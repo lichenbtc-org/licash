@@ -167,6 +167,7 @@ describe("the meanings behind an (i) are Android's", () => {
     ["Backup.kt", "WORDS_COPIED", "secret-copy.ts"],
     ["Backup.kt", "WRITE_DOWN", "backup-says.ts"],
     ["Backup.kt", "ONE_COPY", "backup-says.ts"],
+    ["Settings.kt", "DELETE_SAYS", "home-logic.ts"],
     ["Backup.kt", "HUB_BACKUPS_SAYS", "backup-says.ts"],
   ] as const) {
     test(`${name}`, async () => expect(await viewSource(view)).toContain(flat(await androidWords(file, name))));

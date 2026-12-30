@@ -995,7 +995,7 @@ internal fun arrives(depth: UInt, blockSecs: UInt = BITCOIN_BLOCK_SECONDS): Stri
 /**
  * A payment to confirm: how much, then what there is to know before
  * agreeing, a fact a line, and one button. `head` goes under the amount,
- * `more` under the button.
+ * `last` is said over the button, `more` goes under it.
  */
 @Composable
 private fun Confirm(
@@ -1004,6 +1004,7 @@ private fun Confirm(
     action: String,
     act: () -> Unit,
     head: @Composable () -> Unit = {},
+    last: String? = null,
     more: @Composable () -> Unit = {},
     enabled: Boolean = true,
 ) {
@@ -1012,6 +1013,7 @@ private fun Confirm(
         Text(figureFraction(compared(amount)), modifier = Modifier.testTag("paying"), style = Heading)
         head()
         Facts(facts)
+        last?.let { Say(it) }
         Waited(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         Spacer(Modifier.height(24.dp))
         BigButton(action, Modifier.fillMaxWidth().testTag("confirm"), enabled = enabled, onClick = act)
@@ -1441,7 +1443,7 @@ private fun Payout(quote: PayoutQuote, own: Boolean, several: Boolean, pay: () -
     val amount = satToMsat(quote.amount)
     Confirm(
         amount,
-        listOf(Fact("To", if (own) "This wallet" else shortAddress(quote.address), "to")) +
+        listOf(Fact("To", payoutTo(quote.address, own), "to")) +
             costs(
                 amount,
                 quote.feeMsat,
@@ -1454,9 +1456,13 @@ private fun Payout(quote: PayoutQuote, own: Boolean, several: Boolean, pay: () -
             ),
         "Send",
         pay,
+        last = if (own) null else COIN_SEND_FINAL,
         more = more,
     )
 }
+
+/** Where a payout goes, as confirmed: another's `address` whole, to check against what was given. */
+internal fun payoutTo(address: String, own: Boolean): String = if (own) "This wallet" else address
 
 /** What the address gets should fees spike before the claim confirms, when less than the quote, else nothing. */
 internal fun spikeLeast(quote: PayoutQuote): String? =

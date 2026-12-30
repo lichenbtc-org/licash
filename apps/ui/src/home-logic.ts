@@ -11,6 +11,16 @@ import type { Activity, Balance, Connection, Contract, Scan, TorStatus } from ".
 /** All the wallet holds, in msat: notes, bitcoin, and its reserves in vaults (Format.kt `Balance.total`). */
 export const totalMsat = (b: Balance): number => b.notes_msat + b.notes_pending_msat + (b.onchain + b.moving + b.opening + b.reserved + b.returning) * 1000;
 
+/** Said before the wallet is deleted: what brings it back, never more than is sure (Settings.kt `DELETE_SAYS`). */
+export const DELETE_SAYS = "Only a backup brings it back. The recovery words alone may not bring back everything.";
+
+/** What the wallet about to be deleted holds, its contracts not over counted; null of an empty one (Settings.kt `deleteHolds`). */
+export function deleteHolds(b: Balance | null, contracts: Contract[]): string | null {
+  const open = contracts.filter((c) => c.state.type !== "closed" && c.state.type !== "failed").length;
+  const held = [b && totalMsat(b) > 0 ? msat(totalMsat(b)) : null, open ? `${open} ${open === 1 ? "contract" : "contracts"}` : null].filter((x) => x !== null);
+  return held.length ? `This wallet holds ${held.join(" and ")}.` : null;
+}
+
 /** Of the total, what hubs owe on their word alone: the notes no vault covers (Format.kt `Balance.credit`). */
 export const creditMsat = (b: Balance): number => Math.max(0, b.notes_msat + b.notes_pending_msat - b.covered_msat);
 
