@@ -27,7 +27,7 @@ const makeWebWallet = async (page: Page) => {
   await page.getByTestId("create").click();
 };
 
-const made = { create: {}, words: "abandon ".repeat(23) + "art", discover_hubs: [] };
+const made = { create: {}, words: "abandon ".repeat(11) + "about", discover_hubs: [] };
 
 export const scenariosU28: Record<string, Scenario> = {
   // A wallet just made where it stays (the desktop's): Android's page, the words and the backup to choose, or later.

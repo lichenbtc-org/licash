@@ -4,7 +4,7 @@ import java.time.LocalDate
 import org.licash.core.Network
 
 /** Words a recovery phrase is made of. */
-const val PHRASE_WORDS = 24
+const val PHRASE_WORDS = 12
 
 /**
  * The words of a phrase as typed or pasted: lowercase, in order, numbers

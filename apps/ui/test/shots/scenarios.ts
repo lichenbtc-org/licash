@@ -112,7 +112,7 @@ const wallet = {
   provider_takes_lightning: true,
   payment_code: { ...code, text: LICASH, qr: LICASH.toUpperCase() },
   bitcoin_code: { ...code, text: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", qr: "bitcoin:bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh" },
-  words: Array.from({ length: 24 }, (_, i) => ["abandon", "ability", "able", "about", "above", "absent"][i % 6]).join(" "),
+  words: Array.from({ length: 12 }, (_, i) => ["abandon", "ability", "able", "about", "above", "absent"][i % 6]).join(" "),
 };
 
 /** Click each of `ids` in turn (a path through Settings). */

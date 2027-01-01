@@ -7,7 +7,7 @@ import { catchSaid, catchStages, firstCatchingUp, fractionOf, type CatchStage } 
 import { amountOf, feeRose, moveFee, tried } from "../src/move-logic";
 import { HUB_MEANS, HUB_PROTECTS, interestOf } from "../src/settings-hubs";
 import { stepWords } from "../src/vaults";
-import { AFTER_OPENING, CASH_OUT_LEAST, canCashOut, incomingMsat, protectLabel, vaultStep } from "../src/vault-logic";
+import { AFTER_OPENING, CASH_OUT_LEAST, asRow, canCashOut, incomingMsat, protectLabel, vaultStep } from "../src/vault-logic";
 import type { Balance, Connection, MoveQuote, Scan, TorStatus } from "../src/types";
 import { balance, contract } from "./fixtures";
 
@@ -102,6 +102,9 @@ describe("the backup step (NextStep.kt)", () => {
   test("after a vault to renew, before what a hub holds is protected", () => {
     expect(vaultStep({ ...base, balance: bal(), protect, backup: true })).toEqual({ type: "backup" });
     expect(vaultStep({ ...base, balance: bal(), protect, backup: false })).toEqual(protect);
+    // A wallet with no words has none to save: to move from, held or not.
+    expect(vaultStep({ ...base, balance: bal(), protect, backup: true, wordless: true })).toEqual({ type: "wordless" });
+    expect(asRow({ type: "wordless" })).toBe(true);
     expect(vaultStep({ ...base, balance: bal(), protect })).toEqual(protect);
     const ending = { ...contract, state: { type: "protecting" as const }, protects_until: 1_500, renew_by: 1_500 };
     expect(vaultStep({ ...base, contracts: [ending], height: 1_000, balance: bal(), backup: true })).toEqual({ type: "renew", hub: contract.hub, blocks: 500 });
@@ -117,7 +120,7 @@ describe("the backup step (NextStep.kt)", () => {
     expect(vaultStep({ ...base, balance: coin, looking: false })).toMatchObject({ type: "onchain" });
   });
   test("in Android's words", () => {
-    expect(stepWords({ type: "backup" })).toEqual({ title: "Back up your wallet", line: "Save your 24 recovery words. Without them, a lost phone is lost money.", action: "Back up" });
+    expect(stepWords({ type: "backup" })).toEqual({ title: "Back up your wallet", line: "Save your recovery words. Without them, a lost phone is lost money.", action: "Back up" });
   });
 });
 

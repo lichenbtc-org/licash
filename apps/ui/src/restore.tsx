@@ -5,7 +5,7 @@
 
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
-import { ONE_COPY, RESTORE_WORDS, birthdayHint, birthdayOk, parsePhrase } from "./backup-says";
+import { ONE_COPY, PHRASE_WORDS, RESTORE_WORDS, birthdayHint, birthdayOk, parsePhrase } from "./backup-says";
 import { NetworkChoices } from "./network-choices";
 import { PasswordFields, validPassword } from "./browser-controls";
 import { failureOf } from "./core";
@@ -93,8 +93,8 @@ export function Restore(
   };
   const phraseField = (
     <>
-      <textarea rows={step === "words" ? 6 : 4} value={text} onInput={(e) => typed(e.currentTarget.value)} placeholder="24 words" aria-label="24 words" spellcheck={false} autoComplete="off" data-testid="phrase" />
-      <p class={count > 24 ? "hint error" : "hint"} data-testid="phrase-count">{count} of 24</p>
+      <textarea rows={step === "words" ? 6 : 4} value={text} onInput={(e) => typed(e.currentTarget.value)} placeholder={`${PHRASE_WORDS} words`} aria-label={`${PHRASE_WORDS} words`} spellcheck={false} autoComplete="off" data-testid="phrase" />
+      <p class={count > PHRASE_WORDS ? "hint error" : "hint"} data-testid="phrase-count">{count} of {PHRASE_WORDS}</p>
     </>
   );
   const passwords = core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null;
@@ -116,10 +116,10 @@ export function Restore(
       {step === "words" ? (
         <>
           <p class="hint">{props.reset
-            ? "Use this wallet's 24 words to set a new password."
+            ? "Use this wallet's recovery words to set a new password."
             : core.kind === "web"
-              ? "The 24 words bring back the wallet's keys. Onchain coins received before come back only if you name a block to look from; with none, it looks from now. Balances at hubs come back from a backup only: your hubs are asked for one next."
-              : "The 24 words bring back the wallet's coins onchain. Balances at hubs come back from a backup only: your hubs are asked for one next."}</p>
+              ? "The recovery words bring back the wallet's keys. Onchain coins received before come back only if you name a block to look from; with none, it looks from now. Balances at hubs come back from a backup only: your hubs are asked for one next."
+              : "The recovery words bring back the wallet's coins onchain. Balances at hubs come back from a backup only: your hubs are asked for one next."}</p>
           {props.reset && !props.reset.network ? <NetworkChoices network={network} select={setNetwork} /> : null}
           {phraseField}
           {core.caps.onchain ? (
@@ -132,7 +132,7 @@ export function Restore(
           <Actions>
             <Button
               label={props.reset ? "Set a new password" : "Restore"}
-              disabled={count !== 24 || badBirthday || !passwordOk}
+              disabled={count !== PHRASE_WORDS || badBirthday || !passwordOk}
               onClick={() =>
                 restoreWith(
                   () => core.call("restore", { ...target(), words: phrase, ...(birthday.trim() ? { birthday: Number(birthday.trim()) } : {}), ...(core.caps.lock ? { password } : {}) }),
@@ -169,7 +169,7 @@ export function Restore(
       {step === "folder" ? (
         <>
           {passwords}
-          <Say text={folderRead ? "Your 24 words open the backups in the folder." : "Your 24 words open the backup files."} />
+          <Say text={folderRead ? "Your recovery words open the backups in the folder." : "Your recovery words open the backup files."} />
           {canFolder ? (
             <Button
               label="Choose the backup folder"
@@ -220,7 +220,7 @@ export function Restore(
             ) : (
               <Button
                 label="Find backup"
-                disabled={!files.length || count !== 24}
+                disabled={!files.length || count !== PHRASE_WORDS}
                 onClick={async () => {
                   setFailure(null);
                   try {

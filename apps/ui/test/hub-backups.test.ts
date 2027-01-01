@@ -43,7 +43,7 @@ describe("what a hub's backups say", () => {
   });
   test("the switch says what it does", () => {
     expect(HUB_BACKUPS_SAYS).toContain("sealed copy of your notes at your hubs");
-    expect(HUB_BACKUPS_SAYS).toContain("24 words");
+    expect(HUB_BACKUPS_SAYS).toContain("your recovery words");
   });
 });
 

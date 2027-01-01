@@ -1,4 +1,4 @@
-// Backup, after Android's Backup.kt: the 24 words behind their warning
+// Backup, after Android's Backup.kt: the recovery words behind their warning
 // (`Phrase`, the one view of them), the backup file saved as a download, and
 // the encrypted backup in files.
 
@@ -7,7 +7,7 @@ import { useAction } from "./action";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
 import { useAnswer, useCore, useHostState } from "./app";
 import { HubBackupsSheet, hubBackupsState } from "./hub-backups";
-import { BACKUP_BOTH, ONE_COPY, WORDS_NOT_VAULT, WRITE_DOWN, phraseCopy } from "./backup-says";
+import { BACKUP_BOTH, NO_WORDS, ONE_COPY, WORDS_NOT_VAULT, WRITE_DOWN, phraseCopy } from "./backup-says";
 import { canShare, saveFile, shareFile } from "./files";
 import { COPY_ADVICE, COPY_WARNING, WORDS_COPIED, copySecret } from "./secret-copy";
 import { Button, Entry, Group, Notice, Problem, Say, Sheet } from "./parts";
@@ -52,7 +52,7 @@ export function Backup() {
   );
 }
 
-/** The 24 words behind a warning; `close` is told whether they were shown. */
+/** The recovery words behind a warning; `close` is told whether they were shown. */
 export function Phrase(props: { close: (shown: boolean) => void }) {
   const core = useCore();
   const [words, setWords] = useState<string[] | null>(null);
@@ -61,6 +61,15 @@ export function Phrase(props: { close: (shown: boolean) => void }) {
   // The second warning, before the words are copied (Android's `copying`).
   const [copying, setCopying] = useState(false);
   const { failure, run } = useAction();
+  const wordless = useAnswer<boolean>("has_words") === false;
+  if (wordless) {
+    return (
+      <Sheet title="Recovery words" close={() => props.close(false)}>
+        <Say text={NO_WORDS} />
+        <Button label="Done" onClick={() => props.close(false)} testid="no-words-done" />
+      </Sheet>
+    );
+  }
   return (
     <Sheet title={words && copying ? "Copy the words?" : "Recovery words"} close={() => props.close(words !== null)}>
       {words && copying ? (
@@ -181,7 +190,7 @@ function EncryptedBackup(props: { close: () => void }) {
       ) : (
         <>
           <Say text="Everything this wallet holds, encrypted with your recovery words, as files to keep in a folder you sync." />
-          <Say text="Restoring needs the files and your 24 words." />
+          <Say text="Restoring needs the files and your recovery words." />
           {failure ? <Problem title="Couldn't make the backup" failure={failure} /> : null}
           <Button
             label="Save files"

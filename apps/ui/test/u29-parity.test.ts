@@ -51,13 +51,13 @@ describe("the page after a wallet is made (Setup.kt BackupFirst)", () => {
   test("the folder says two short facts: sync it off the device, and restoring takes it and the words", async () => {
     // Android's, in Setup.kt, with its "phone".
     expect(BACKUP_SYNC("phone")).toBe("Save a backup to a folder that syncs off your phone (a cloud or another device).");
-    expect(BACKUP_BOTH(true)).toBe("To restore you need the backup and your 24 words.");
+    expect(BACKUP_BOTH(true)).toBe("To restore you need the backup and your recovery words.");
     const kotlin = await Bun.file(`${ANDROID}/Setup.kt`).text();
     expect(kotlin).toContain('BACKUP_SYNC = "Save a backup to a folder that syncs off your phone (a cloud or another device)."');
-    expect(kotlin).toContain('BACKUP_BOTH = "To restore you need the backup and your 24 words."');
+    expect(kotlin).toContain('BACKUP_BOTH = "To restore you need the backup and your recovery words."');
   });
   test("without a folder to back up to, names the backup file", () => {
-    expect(BACKUP_BOTH(false)).toBe("To restore you need the backup file and your 24 words.");
+    expect(BACKUP_BOTH(false)).toBe("To restore you need the backup file and your recovery words.");
   });
   test("leads with the words, then the hub backups with their switch, and a folder that is optional", async () => {
     const page = (await Bun.file("src/setup.tsx").text()).split("function BackupFirst")[1]!.split("function WordsFirst")[0]!;

@@ -462,7 +462,7 @@ test("a vault survives losing the browser's storage: its backups restore it, and
     await first.getByTestId("to-backup").click();
     await first.getByTestId("backup-words").click();
     await first.getByTestId("show-words").click();
-    await expect(first.getByTestId("words").locator("li")).toHaveCount(24);
+    await expect(first.getByTestId("words").locator("li")).toHaveCount(12);
     const words = (await first.getByTestId("words").locator("li").allTextContents()).join(" ");
     await first.getByTestId("words-done").click();
     await first.getByTestId("backup-files").click();

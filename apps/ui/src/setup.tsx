@@ -1,5 +1,5 @@
 // The first run, a page a step (apps/DESIGN.md, principle 11): made or
-// restored, the 24 words written down, a hub added.
+// restored, the recovery words written down, a hub added.
 
 import { useEffect, useState } from "preact/hooks";
 import { pokeAnswers, useCore, useHostState } from "./app";
@@ -61,7 +61,7 @@ export function StoredWallet(props: { state: HostState; page: "unlock" | "partia
         {upgrade ? <UpgradeWallet summary={upgrade} /> : <Problem title="Couldn't open the wallet" failure={props.state.problem ?? "Part of the saved wallet is missing."} />}
         {upgrade && !core.caps.lock ? null : (
           <Actions>
-            <Button label="Restore with the 24 words" kind={upgrade ? "quiet" : "primary"} onClick={restore} />
+            <Button label="Restore with your recovery words" kind={upgrade ? "quiet" : "primary"} onClick={restore} />
           </Actions>
         )}
         {core.caps.lock ? <EraseWallet /> : null}
@@ -77,7 +77,7 @@ export function StoredWallet(props: { state: HostState; page: "unlock" | "partia
       {failure ? <Problem title="Couldn't unlock the wallet" failure={failure} /> : null}
       <Actions>
         <Button label="Unlock" onClick={unlock} disabled={!password} testid="unlock-button" />
-        <Button label="Forgot the password? Restore with the 24 words" kind="quiet" onClick={restore} />
+        <Button label="Forgot the password? Restore with your recovery words" kind="quiet" onClick={restore} />
       </Actions>
     </main>
   );
@@ -217,7 +217,7 @@ function BackupFirst(props: { next: () => void }) {
         <h1 data-testid="setup-backup">Back up your wallet</h1>
         <p class="say">{BACKUP_FIRST}</p>
         <Group>
-          <Entry title="Recovery words" sub={saved ? "Shown" : "24 words, on paper"} icon="key" onClick={() => setWords(true)} testid="setup-words" />
+          <Entry title="Recovery words" sub={saved ? "Shown" : "On paper"} icon="key" onClick={() => setWords(true)} testid="setup-words" />
         </Group>
         <Group>
           {hubBackups.view}
@@ -251,10 +251,10 @@ function WordsFirst(props: { onDone: () => void }) {
   const [shown, setShown] = useState(false);
   return (
     <main class="page" data-testid="words-first">
-      <TopBar title="Your 24 words" />
+      <TopBar title="Your recovery words" />
       <p class="hint">Write them down, in order, and keep them offline. Anyone with them takes the coins onchain.</p>
       <Group>
-        <Entry title="Recovery words" sub={shown ? "Shown" : "24 words, on paper"} icon="key" onClick={() => setSheet(true)} testid="setup-words" />
+        <Entry title="Recovery words" sub={shown ? "Shown" : "On paper"} icon="key" onClick={() => setSheet(true)} testid="setup-words" />
       </Group>
       <Group>{hubBackups.view}</Group>
       <Actions>

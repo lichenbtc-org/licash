@@ -3,13 +3,13 @@
 import { msat } from "./format";
 import type { HubBackupStatus, HubRestore } from "./types";
 
-/** A vault is not in the 24 words: what they bring back is the keys and the coins onchain (docs/web.md, docs/desktop.md). */
-export const WORDS_NOT_VAULT = "The 24 words don't restore a contract. A backup file does: keep one.";
+/** A vault is not in the recovery words: what they bring back is the keys and the coins onchain (docs/web.md, docs/desktop.md). */
+export const WORDS_NOT_VAULT = "The recovery words don't restore a contract. A backup file does: keep one.";
 
 // ---- The page after a wallet is made (Setup.kt `BackupFirst`) ----
 
 /** What the page says: the words first, and why the backups under them are needed too (Setup.kt `BACKUP_FIRST`). */
-export const BACKUP_FIRST = "Write down your 24 words. They bring back your keys and open the backups below, which hold your balance at hubs as last saved.";
+export const BACKUP_FIRST = "Write down your recovery words. They bring back your keys and open the backups below, which hold your balance at hubs as last saved.";
 
 /** The row of the folder while none is chosen: for those who sync one, never needed to go on (Setup.kt `FOLDER_FIRST`). */
 export const FOLDER_FIRST = "Optional: a folder you sync elsewhere";
@@ -22,16 +22,16 @@ export const BACKUP_SYNC = (where: string): string => `Save a backup to a folder
 
 /** ...and that restoring takes it and the words (Setup.kt `BACKUP_BOTH`). */
 export const BACKUP_BOTH = (folder: boolean): string =>
-  `To restore you need the ${folder ? "backup" : "backup file"} and your 24 words.`;
+  `To restore you need the ${folder ? "backup" : "backup file"} and your recovery words.`;
 
 /** What the automatic backup sheet says it does: what is saved, when, and that the words are still needed (Setup.kt `BACKUP_SAVES`). */
-export const BACKUP_SAVES = "Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your 24 words.";
+export const BACKUP_SAVES = "Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your recovery words.";
 
 /** Said where a file holding everything is made or restored (Backup.kt `ONE_COPY`). */
 export const ONE_COPY = "Use it on one device only: a wallet live on two devices can lose money.";
 
 /** What the hub backups switch says it does (Backup.kt `HUB_BACKUPS_SAYS`). */
-export const HUB_BACKUPS_SAYS = "Keeps a sealed copy of your notes at your hubs, for about 2 sats a day for each. It can be read only with your 24 words.";
+export const HUB_BACKUPS_SAYS = "Keeps a sealed copy of your notes at your hubs, for about 2 sats a day for each. It can be read only with your recovery words.";
 
 /** Said on Home while a wallet's owner has yet to choose: what is not on, and what it would do (`HUB_BACKUPS_SAYS`). */
 export const HUB_BACKUPS_DUE = "Hub backups are not on for this wallet.";
@@ -99,6 +99,12 @@ export const WRITE_DOWN = "Write down the words and the birthday.";
 
 /** What copying the words puts on the clipboard: the words, then a line `birthday BLOCK` when it is known (Backup.kt `phraseCopy`). */
 export const phraseCopy = (words: string[], birthday: number | null): string => words.join(" ") + (birthday ? `\nbirthday ${birthday}` : "");
+
+/** Words a recovery phrase is made of (Backup.kt `PHRASE_WORDS`). */
+export const PHRASE_WORDS = 12;
+
+/** Said in place of the words of a wallet with none, made before they were 12 (Backup.kt `NO_WORDS`). */
+export const NO_WORDS = "This wallet is from an older version, and its 24 words no longer restore it. Send what it holds to a new wallet. Until then, only a backup file restores it.";
 
 const BIRTHDAY_LINE = /birthday[\s:=#-]*(?:block\s*)?(\d+(?:,\d{3})*)?/;
 

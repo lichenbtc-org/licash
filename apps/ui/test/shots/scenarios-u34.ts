@@ -43,7 +43,7 @@ export const scenariosU34: Record<string, Scenario> = {
       await page.getByTestId("restore-folder-pick").waitFor();
       await page.getByTestId("restore-folder-pick").click();
       await page.getByText("2 files chosen").waitFor();
-      await page.getByText("Your 24 words open the backups in the folder.").waitFor();
+      await page.getByText("Your recovery words open the backups in the folder.").waitFor();
     },
   }),
   // The desktop app: the system's dialog names the folder, the host reads it (the view makes no read of its own).
@@ -101,7 +101,7 @@ export const scenariosU34: Record<string, Scenario> = {
       await page.getByText("The words are now on your clipboard").waitFor();
       if (!(await page.getByTestId("copy-words").isDisabled())) throw new Error("Copied is not tapped again");
       const copied = await page.evaluate(() => (globalThis as unknown as { __clip: string }).__clip);
-      // The 24 words, then the birthday on a line of its own.
+      // The recovery words, then the birthday on a line of its own.
       if (!/^(\S+ ){23}\S+\nbirthday \d+$/.test(copied)) throw new Error(`copied: ${copied}`);
     },
   }),

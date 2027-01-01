@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -94,11 +95,11 @@ internal fun autoBackupState(backup: AutoBackup?): String = when {
 
 /** What the phone's own backup switch says it does, and when. */
 internal const val SYSTEM_BACKUP_SAYS = "Keeps a sealed copy in your phone's system backup (Google's or your phone " +
-    "maker's), about once a day. It can be read only with your 24 words."
+    "maker's), about once a day. It can be read only with your recovery words."
 
 /** What the hub backups switch says it does. */
 internal const val HUB_BACKUPS_SAYS = "Keeps a sealed copy of your notes at your hubs, for about 2 sats a day for each. " +
-    "It can be read only with your 24 words."
+    "It can be read only with your recovery words."
 
 /** Where the backups at one hub stand, in a line: when last saved, how the last check went, why a later write was not saved and why a contract's record was not. */
 internal fun hubBackupLine(status: HubBackupStatus): String {
@@ -242,7 +243,7 @@ internal fun AutoBackupSheet(engine: Engine, ui: Ui, first: Boolean = false, dis
 }
 
 /**
- * The 24 words, behind a warning, a tap and the phone's screen lock if it
+ * The recovery words, behind a warning, a tap and the phone's screen lock if it
  * has one; out of screenshots while shown.
  * Copied only past a second warning, recommending paper or a copy kept
  * offline.
@@ -258,8 +259,14 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val owner = rememberOwner()
+    val wordless by produceState(false) { value = engine.wordless() }
     Sheet(if (copying) "Copy the words?" else "Recovery words", dismiss, secure = true) {
         val shown = words
+        if (wordless) {
+            Say(NO_WORDS)
+            BigButton("Done", Modifier.fillMaxWidth().testTag("no-words-done"), onClick = dismiss)
+            return@Sheet
+        }
         if (shown == null) {
             Say("Anyone with these words can take your money. Write them on paper and never share them.")
             Say(BACKUP_BOTH)
@@ -318,6 +325,9 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
         }
     }
 }
+
+/** Said in place of the words of a wallet with none, made before they were 12. */
+internal const val NO_WORDS = "This wallet is from an older version, and its 24 words no longer restore it. Send what it holds to a new wallet. Until then, only a backup file restores it."
 
 /** Said under the words and the birthday shown: both are written down. */
 internal const val WRITE_DOWN = "Write down the words and the birthday."
@@ -426,7 +436,7 @@ private fun BackupFile(engine: Engine, ui: Ui, dismiss: () -> Unit) {
 /** What restoring from the words alone brings back: the backups are looked for, none promised. */
 internal const val RESTORE_WORDS = "Your keys, and any sealed backup found"
 
-/** No wallet yet: one brought back from a backup file, or from its 24 words. */
+/** No wallet yet: one brought back from a backup file, or from its recovery words. */
 @Composable
 internal fun Restore(engine: Engine, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -517,7 +527,7 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
         }
         Say(
             if (chosen != null) {
-                "Your 24 words open the backups in the folder."
+                "Your recovery words open the backups in the folder."
             } else {
                 "Brings back your keys and onchain coins, then looks for a backup of your notes at your hubs. Finding coins can take hours."
             },
@@ -536,7 +546,7 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
                 error = null
             },
             modifier = Modifier.fillMaxWidth().height(160.dp).testTag("phrase"),
-            label = { Text("24 words") },
+            label = { Text("$PHRASE_WORDS words") },
             supportingText = { Text("${words.size} of $PHRASE_WORDS") },
             isError = words.size > PHRASE_WORDS,
             keyboardOptions = KeyboardOptions(

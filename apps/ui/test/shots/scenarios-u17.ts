@@ -64,7 +64,7 @@ const toHub = async (page: Page) => {
   await page.getByTestId("setup-backup").waitFor();
   await click(page, "backup-later");
 };
-const made = { create: {}, words: "abandon ".repeat(23) + "art", find_hubs: { hubs: [], silent: 0, silent_onion: 0 } };
+const made = { create: {}, words: "abandon ".repeat(11) + "about", find_hubs: { hubs: [], silent: 0, silent_onion: 0 } };
 
 export const scenariosU17: Record<string, Scenario> = {
   // A first hub: its address typed on one row with its button, Find hubs under as text.

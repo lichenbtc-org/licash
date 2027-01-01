@@ -171,7 +171,7 @@ export const scenariosU26: Record<string, Scenario> = {
       if (await page.getByTestId("setting-up-open").count()) throw new Error("Android is asked to keep the app open while it sets up");
     },
   }),
-  // The 24 words do not restore a vault: the backup page says it while the wallet holds one.
+  // The recovery words do not restore a vault: the backup page says it while the wallet holds one.
   "web-backup-vault": from("settings-backup", {
     caps: "web-vaults",
     answers: withVault,

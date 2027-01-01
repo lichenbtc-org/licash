@@ -1124,7 +1124,7 @@ removed later opens the app unasked.
 
 ## Backup and restore
 
-- **Recovery words**: 24 words, shown after a warning and the phone's
+- **Recovery words**: 12 words (none of a wallet made when they were 24: it opens and spends, and Home says to move to a new one, `wordless`), shown after a warning and the phone's
   screen lock (none asked on a phone without one), kept out of
   screenshots, with a button copying them past a second warning (who can
   read a copy, and paper or a copy kept offline as safest), marked
@@ -1132,11 +1132,11 @@ removed later opens the app unasked.
   the clipboard: other apps can read it, and copying any other text
   replaces them there. The button then rests as "Copied" (the warning is not
   asked again), and the clipboard is cleared a minute later if it still holds
-  the copy. The copy is the 24 words and, on a line after them,
+  the copy. The copy is the recovery words and, on a line after them,
   `birthday BLOCK` (plain digits): pasted into the restore's words field (on Android
   and the web), that line fills the birthday and is not a word;
-  words alone restore as before. They encode the wallet's existing 256-bit seed as BIP39
-  entropy (not a BIP39 PBKDF seed, so other wallets do not read them). They
+  words alone restore as before. The seed comes from their BIP39
+  entropy ([spec/16-codes.md](spec/16-codes.md#the-words); not a BIP39 PBKDF seed, so other wallets do not read them). They
   bring back the keys and the coins on Bitcoin; notes held at hubs and
   contracts only with a backup too: the phone's own, the folder's, the one
   the hubs keep, or the backup file. They are shown with the wallet's birthday, under the words ("Write down the words and the birthday"),

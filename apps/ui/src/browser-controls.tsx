@@ -5,7 +5,7 @@ import { Button, Entry, Field, Group, Notice, Problem, Say, Sheet, typedWord, Wo
 
 export function NotSaved() {
   return (
-    <Notice title="Not saved" text="This wallet lives in this tab only. Close it and it is gone, unless you wrote down the 24 words." testid="not-saved" />
+    <Notice title="Not saved" text="This wallet lives in this tab only. Close it and it is gone, unless you wrote down the recovery words." testid="not-saved" />
   );
 }
 
@@ -22,7 +22,7 @@ export function PasswordFields(props: {
   return (
     <Group title="Password">
       <div class="stack">
-        <p class="hint">This password unlocks the wallet in this browser. Only your 24 words can reset it.</p>
+        <p class="hint">This password unlocks the wallet in this browser. Only your recovery words can reset it.</p>
         <Field label="Password (at least 8 characters)">
           <input type="password" autoComplete="new-password" value={props.password} onInput={(e) => props.setPassword(e.currentTarget.value)} data-testid="password" />
         </Field>

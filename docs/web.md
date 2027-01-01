@@ -134,7 +134,7 @@ In the browser's origin private file system (OPFS), through SQLite:
 
 - `licash/wallet.sqlite`: the wallet's database, as on Android, but
   without its seed.
-- `licash/web.sqlite`: the seed, sealed with the password (Argon2id, then
+- `licash/web.sqlite`: the entropy of the recovery words (the seed, for a wallet made when they were 24, which has none now), sealed with the password (Argon2id, then
   XChaCha20-Poly1305 bound to the format and network), and the settings
   kept beside it (the chain source, the filter CDN, the birthday).
 
@@ -142,12 +142,12 @@ In the browser's origin private file system (OPFS), through SQLite:
 | --- | --- | --- |
 | neither file | Welcome | nothing kept here yet |
 | sealed seed, wallet or not | Unlock | ours; an interrupted create resumes on unlock |
-| wallet without a sealed seed | Restore with the 24 words | the seed was never sealed, or lost; the words bring it back, nothing lost |
+| wallet without a sealed seed | Restore with your recovery words | the seed was never sealed, or lost; the words bring it back, nothing lost |
 | a `web.sqlite` this version does not read | the problem, and Erase | nothing is written over; only Erase removes it |
 
 Nothing is deleted or written over except by "Erase this wallet from this
 browser", which asks for the word `erase` to be typed. Restoring with the
-24 words over a kept wallet resets its password, if the words are that
+The recovery words over a kept wallet reset its password, if the words are that
 wallet's; other words are refused.
 
 Where OPFS is missing (Tor Browser, private windows, some Firefox
@@ -186,7 +186,7 @@ The view asks the browser (`storageRisk`: `persisted()`, the standalone display 
 
 A contract restored from a backup file is held as Android's is: its Close fails with the hold (`close_contract` without `confirm_unused`), the sheet says it in Android's words and offers "Backup is the only copy: close", which asks again with `confirm_unused: true`, the one word that no other copy closed it or started closing it. Force close confirms by itself: before signing the request the wallet looks for one pending at its chain source, which cannot find one that never reached that source or left it, so force close only when no other copy closed or started closing the contract, else continue from that copy or a newer backup.
 
-A contract in a tab is watched only while the tab is open. The sheet before opening one says to keep the tab open until it is ready and to come back now and then, with no date (what happens otherwise, and exits, behind its (i)); while it is set up, the Fund page and its card say closing the tab pauses it; once open, its detail says the date and time to come back by (its request's `request_by`, the block only in advanced mode). The 24 words do not restore a contract: while the wallet holds one, Backup says so, and a backup file does. A trouble the core tells on the Bitcoin connection, such as "Contracts aren't watched: no chain source", is shown whole in Settings, Network and in Connections.
+A contract in a tab is watched only while the tab is open. The sheet before opening one says to keep the tab open until it is ready and to come back now and then, with no date (what happens otherwise, and exits, behind its (i)); while it is set up, the Fund page and its card say closing the tab pauses it; once open, its detail says the date and time to come back by (its request's `request_by`, the block only in advanced mode). The recovery words do not restore a contract: while the wallet holds one, Backup says so, and a backup file does. A trouble the core tells on the Bitcoin connection, such as "Contracts aren't watched: no chain source", is shown whole in Settings, Network and in Connections.
 
 A contract's opening garbles its instances in workers of their own (`garble-worker.js`, beside the wallet's worker). Before an opening begins one is started, and if none starts (its script not found, as under a deploy replaced beneath an open tab, or blocked by a policy or the network, or no word of it within 30 seconds) the opening fails at once, saying a garbling worker did not start and to reload the page, as other refusals do; a worker that stops later is dropped and the next job starts another.
 
@@ -234,7 +234,7 @@ A small code scanned or pasted into Send asks nothing of any relay: it names the
 
 Sending everything and a bridge's "Withdraw all" (the most its account can pay out, its fee within the balance) leave nothing behind. A bridge's withdrawal shows its balance and that maximum, and an amount above the maximum says "At most" and is not sent. What a hub or a bridge holds that is too small to pay out at all is listed on Balance under "Too small to send", each with its exact amount. "Donate" gives it to the hub, or to the bridge's operator, only on a confirmation that shows to whom, the exact amount, no fee and nothing left there, and says it can't be undone; each is asked separately and nothing is ever donated by itself. It is recorded in Activity as a "Dust donation" (a bridge's also in its own account activity), pending until a bridge that could not be reached takes it. A hub or bridge too old to take donations lists nothing, and its funds stay as they are.
 
-## What the 24 words bring back
+## What the recovery words bring back
 
 The wallet's keys. Its balance at hubs (notes) comes back only from a
 backup: the one the hubs keep (on for a new wallet), as last saved, or the
@@ -293,7 +293,7 @@ and what it cannot:
   relays do, and the network's default relays are `wss://`. Hubs that name
   only onion relays are mailed and read from the onion page.
 - Tor Browser keeps no OPFS: the wallet is "Not saved" there. Write the
-  24 words down before receiving anything.
+  recovery words down before receiving anything.
 
 ## Building and serving
 

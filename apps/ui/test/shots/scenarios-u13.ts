@@ -70,7 +70,7 @@ const toMove = async (page: Page) => {
 const common = { holdings, move_offers: record("move_offers", offers) };
 
 // A wallet made here, its words never shown, holding something: the card, and its sheet.
-const due = { words_due: true, words: "abandon ".repeat(23) + "art", birthday: 899_000 };
+const due = { words_due: true, words: "abandon ".repeat(11) + "about", birthday: 899_000 };
 
 const catching = (scan: unknown, connections: unknown[], extra: Partial<HostState> = {}) => ({ scan, connections, ...extra }) as Partial<HostState>;
 const bitcoin = (over: Record<string, unknown>) => ({ kind: "bitcoin", name: "Bitcoin", state: "trying", detail: "Catching up: block 898,950 of 899,000", ms: null, url: null, ...over });
@@ -125,6 +125,12 @@ export const scenariosU13: Record<string, Scenario> = {
   }),
   // The backup reminder: a card before a vault to protect, its sheet on a tap.
   "home-backup-due": over("vault-next-protect", due),
+  // One made when the words were 24: no words to save, a new wallet to move to, and why.
+  "home-wordless": over("vault-next-protect", { has_words: false }),
+  "home-wordless-why": over("vault-next-protect", { has_words: false }, async (page) => {
+    await click(page, "next-step-go");
+    await page.getByTestId("no-words-done").waitFor();
+  }),
   "home-backup-words": over("vault-next-protect", due, async (page) => {
     await click(page, "next-step-go");
     await click(page, "show-words");

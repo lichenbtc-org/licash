@@ -94,6 +94,7 @@ class NextStepTest {
             nextStep(held.copy(noOffer = NoOffer.TooLittle), false, 1_000uL, true, protect),
         )
         assertEquals(Next.Backup, nextStep(held, false, null, true, protect))
+        assertEquals(Next.Wordless, nextStep(held, false, null, true, protect, wordless = true))
         // Nothing held: no backup to nag about yet.
         assertEquals(protect, nextStep(held.copy(balance = Balance(0uL, 0uL, 0uL, 0uL, 0uL, 0uL, 0uL)), false, null, true, protect))
         val ending = held.copy(contracts = listOf(contract(one, 10_100u)))
@@ -251,6 +252,7 @@ class NextStepTest {
         )
         assertEquals("Back up", stepWords(Next.Backup)?.action)
         assertTrue(asRow(Next.Backup))
+        assertTrue(asRow(Next.Wordless))
         assertFalse(asRow(Next.Confirm))
         assertFalse(asRow(Next.Fund))
         assertEquals("5,000 sat at One not protected", stepWords(Next.Protect(one, 5_000uL), "One")?.title)

@@ -712,13 +712,15 @@ export type Next =
   | { type: "onchain"; coin: number; why: NoOffer | null; roomy?: boolean }
   /** A wallet made here, never backed up, holding something (NextStep.kt `Backup`). */
   | { type: "backup" }
+  /** A wallet with no recovery words, made before they were 12: to move from. */
+  | { type: "wordless" }
   | { type: "renew"; hub: string; blocks: number }
   | { type: "protect"; hub: string; missing: number; first: boolean }
   /** A wallet made here whose words were shown before its birthday was known: `block` to write down with them. */
   | { type: "birthday"; block: number };
 
 /** Whether `next` is shown as a line rather than a card: a warning that asks one thing (NextStep.kt `asRow`). */
-export const asRow = (next: Next): boolean => next.type === "backup";
+export const asRow = (next: Next): boolean => next.type === "backup" || next.type === "wordless";
 
 /** The vault to renew: one protecting that is to be renewed within `within` blocks, at a hub with no other protecting longer nor one being opened (NextStep.kt `renewing`). */
 export function renewing(contracts: Contract[], height: number, within = RENEW_BLOCKS): Extract<Next, { type: "renew" }> | null {
@@ -765,11 +767,12 @@ export function notOffered(why: NoOffer | null, name: (hub: string) => string): 
 /**
  * Home's next step about vaults, the most pressing first: a vault offered
  * for bitcoin that arrived; bitcoin no vault is offered for; a vault to
- * renew; the recovery words of a wallet made here, `backup` while due and
+ * renew; a wallet with no recovery words, to move from (`wordless`); the
+ * recovery words of a wallet made here, `backup` while due and
  * something is held; what a hub holds beyond its vaults (`protect`, as {@link suggestProtecting}
  * says). The first funding is guided on the Vaults page, not a step here.
  */
-export function vaultStep(input: { contracts: Contract[]; balance: Balance | null; offered: boolean; why: NoOffer | null; height: number; protect: Extract<Next, { type: "protect" }> | null; backup?: boolean; opening?: boolean; room?: number; looking?: boolean }): Next | null {
+export function vaultStep(input: { contracts: Contract[]; balance: Balance | null; offered: boolean; why: NoOffer | null; height: number; protect: Extract<Next, { type: "protect" }> | null; backup?: boolean; wordless?: boolean; opening?: boolean; room?: number; looking?: boolean }): Next | null {
   const { balance } = input;
   if (!balance) return null;
   const coin = coinWaiting(balance);
@@ -778,7 +781,7 @@ export function vaultStep(input: { contracts: Contract[]; balance: Balance | nul
   // Nor before the wallet looked for an offer for this coin: a card saying none is offered would be taken back as it arrives (Words.kt `waiting`).
   if (coin > 0 && !input.opening && !input.looking) return input.offered && !roomy ? { type: "confirm" } : { type: "onchain", coin, why: input.why, roomy: roomy || undefined };
   // A vault about to end first, its deadline being what loses money; then backing up a wallet made here that holds something, before what a hub holds is protected.
-  return renewing(input.contracts, input.height) ?? (input.backup ? { type: "backup" } : input.protect);
+  return renewing(input.contracts, input.height) ?? (input.wordless ? { type: "wordless" } : input.backup ? { type: "backup" } : input.protect);
 }
 
 /**

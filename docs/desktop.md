@@ -148,7 +148,7 @@ A small code scanned or pasted into Send asks nothing of any relay: it names the
 
 Sending everything and a bridge's "Withdraw all" (the most its account can pay out, its fee within the balance) leave nothing behind. A bridge's withdrawal shows its balance and that maximum, and an amount above the maximum says "At most" and is not sent. What a hub or a bridge holds that is too small to pay out at all is listed on Balance under "Too small to send", each with its exact amount. "Donate" gives it to the hub, or to the bridge's operator, only on a confirmation that shows to whom, the exact amount, no fee and nothing left there, and says it can't be undone; each is asked separately and nothing is ever donated by itself. It is recorded in Activity as a "Dust donation" (a bridge's also in its own account activity), pending until a bridge that could not be reached takes it. A hub or bridge too old to take donations lists nothing, and its funds stay as they are.
 
-## What the 24 words bring back
+## What the recovery words bring back
 
 The same as on Android: the wallet's keys and what it holds on Bitcoin,
 but not its balance at hubs (notes), which only a backup holds, or the

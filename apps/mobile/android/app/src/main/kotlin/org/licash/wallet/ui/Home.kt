@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -297,7 +298,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
     LaunchedEffect(ui.offer == null) { if (ui.offer == null && sheet == Next.Confirm) sheet = null }
     when (sheet) {
         Next.Confirm -> ui.offer?.let { q -> OfferSheet(engine, q, toHub = money) { sheet = null } }
-        Next.Backup -> Phrase(engine) { sheet = null }
+        Next.Backup, Next.Wordless -> Phrase(engine) { sheet = null }
         is Next.Urgent -> Sheet(EXITS_TITLE, dismiss = { sheet = null }) { ExitConsentEntry(engine, contracts = true, title = false) }
         else -> {}
     }
@@ -312,6 +313,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
     // What the live vaults have room for is moved to Licash, not given a contract: no offer is said for it.
     val room = liveRoom(ui.contracts, holdings)
     val offered = ui.offer != null && (ui.offerDeclined || !roomFor(ui.balance, room))
+    val wordless by produceState(false) { value = engine.wordless() }
     val next = nextStep(
         ui,
         guided = due,
@@ -319,6 +321,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
         backupDue = engine.prefs.wordsDue,
         unprotected = unprotected,
         room = room,
+        wordless = wordless,
     ) ?: return
     if (next == Next.Fund) {
         val at = stage(ui)
@@ -337,6 +340,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
         Next.Confirm -> Glyphs.vault to "offer"
         is Next.OnBitcoin -> Glyphs.bitcoin to "waiting"
         Next.Backup -> Glyphs.key to "backup-due"
+        Next.Wordless -> Glyphs.key to "wordless"
         is Next.Renew -> Glyphs.shield to "renew"
         is Next.Protect -> Glyphs.shieldOff to "unprotected"
         is Next.Onchain -> Glyphs.bitcoin to "held-onchain"

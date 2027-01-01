@@ -137,7 +137,7 @@ export function FindHubBackups(props: { network: Network | null; done: (found: b
   return (
     <main class="page" data-testid="find-hub-backups">
       <TopBar title="Hub backups" />
-      <Say text="Your hubs may keep a sealed copy of your notes, readable only with your 24 words. Looking for it brings back the notes and the hubs you had." />
+      <Say text="Your hubs may keep a sealed copy of your notes, readable only with your recovery words. Looking for it brings back the notes and the hubs you had." />
       {stage ? <Waited stage={stage} /> : null}
       {found ? <Say text={hubRestoreSays(found, when)} /> : null}
       {found ? hubRestoreContractLines(found).map((line) => <Say key={line} text={line} />) : null}

@@ -1889,7 +1889,7 @@ async fn toured(phone: &Phone, offered: bool) -> anyhow::Result<()> {
 }
 
 /// Backed up from Settings, deleted and brought back from the first
-/// screen: from its backup file, all it held; from its 24 words, past the
+/// screen: from its backup file, all it held; from its 12 words, past the
 /// phone's own backup they find, its keys, the same silent payment address.
 async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> {
     phone.launch().await?;
@@ -1898,9 +1898,9 @@ async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> 
     phone.tap_id("backup").await?;
     phone.tap_id("backup-words").await?;
     phone.tap_id("show-words").await?;
-    phone.by_id("word 24", 30).await?;
+    phone.by_id("word 12", 30).await?;
     let views = phone.views().await?;
-    let words = (1..=24)
+    let words = (1..=12)
         .map(|i| {
             let word = views.iter().find(|v| v.id == format!("word {i}"));
             Ok(word.with_context(|| format!("no word {i}"))?.text.clone())
@@ -1968,7 +1968,7 @@ async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> 
     }
     // The keyboard left as it is: the words are in a sheet, which Escape
     // closes, back to the first screen, unless a keyboard shown takes it.
-    phone.wait("24 of 24", 10).await?;
+    phone.wait("12 of 12", 10).await?;
     phone.tap_id("restore").await?;
     // The phone's own backup, which deleting the wallet leaves, is found
     // first and offered whole: its keys only are taken instead, and no hub

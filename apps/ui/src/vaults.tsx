@@ -23,7 +23,7 @@ import { KeepOpenBanner } from "./keep-open";
 import { openVault, useStorageAsk } from "./storage-banner";
 import { AddHub } from "./setup";
 import { openBefore, settingUpSays, unwatchedDetail } from "./keep-open-logic";
-import { WORDS_NOT_VAULT } from "./backup-says";
+import { NO_WORDS, WORDS_NOT_VAULT } from "./backup-says";
 import { pageStore, readUnprotectedDismissed, useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { Phrase } from "./settings-backup";
@@ -155,6 +155,8 @@ export function useVaultStep(): Next | null {
   const [declined] = useDeclined();
   // A wallet made here whose words were never shown (the host's `words_due`): none asked of one that cannot say.
   const wordsDue = useAnswer<boolean>("words_due");
+  // None of a core that cannot say, nor of one still asked.
+  const wordless = useAnswer<boolean>("has_words") === false;
   const host = useHostState();
   const coming = (host?.incoming.length ?? 0) > 0;
   // Asked again as the wallet first looks at Bitcoin (its scan starts at the birthday), as Settings reads it; a core that cannot say is none.
@@ -177,7 +179,7 @@ export function useVaultStep(): Next | null {
   const offered = offer?.type === "quoted" && !offerDeclined(offer.quote, declined);
   // What the live contracts have room for is moved to Licash, not given a contract (NextStep.kt `roomFor`).
   const room = liveRoom(contracts, holdings ?? []);
-  const step = vaultStep({ contracts, balance, offered, why, height, protect, backup: wordsDue === true && totalMsat(balance) > 0, opening: openingHub(contracts) !== null, room, looking: offerLooked !== balance.onchain });
+  const step = vaultStep({ contracts, balance, offered, why, height, protect, backup: wordsDue === true && totalMsat(balance) > 0, wordless, opening: openingHub(contracts) !== null, room, looking: offerLooked !== balance.onchain });
   if (step) return step;
   // The birthday, if it is still to be written down; else, with no vault yet and nothing held, Home guides the first funding.
   const fund = hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0;
@@ -203,7 +205,9 @@ export function stepWords(next: Next): { title: string; line: string; action: st
         action: "I wrote it down",
       };
     case "backup":
-      return { title: "Back up your wallet", line: "Save your 24 recovery words. Without them, a lost phone is lost money.", action: "Back up" };
+      return { title: "Back up your wallet", line: "Save your recovery words. Without them, a lost phone is lost money.", action: "Back up" };
+    case "wordless":
+      return { title: "Move to a new wallet", line: NO_WORDS, action: "Why" };
     case "renew":
       return { title: next.blocks === 0 ? `Renew your contract at ${shortHost(next.hub)} now` : `Renew your contract at ${shortHost(next.hub)} within ${blocksSpanOf(next.blocks)}`, line: "Open a new one so what you hold there stays protected.", action: "Renew" };
     case "protect":
@@ -218,7 +222,7 @@ export function stepWords(next: Next): { title: string; line: string; action: st
 const blocksSpanOf = (blocks: number) => blocksSpan(blocks);
 
 /** The glyph of a step's card (Home.kt: the vault for the first funding and an offer, Bitcoin's sign, a key, a shield, one empty). */
-export const stepIcon = (next: Next): IconName => ({ fund: "vault", confirm: "vault", onchain: "bitcoin", backup: "key", birthday: "key", renew: "shield", protect: "shieldOff" } as const)[next.type];
+export const stepIcon = (next: Next): IconName => ({ fund: "vault", confirm: "vault", onchain: "bitcoin", backup: "key", wordless: "key", birthday: "key", renew: "shield", protect: "shieldOff" } as const)[next.type];
 
 /** Home's card for a vault step, its button going where the step says. */
 export function VaultStepCard(props: { next: Next }) {
@@ -264,7 +268,7 @@ export function VaultStepCard(props: { next: Next }) {
       else router.push({ page: "money", sub: "onchain" });
     }
     else if (n.type === "confirm") setOffering(true);
-    else if (n.type === "backup") setBackingUp(true);
+    else if (n.type === "backup" || n.type === "wordless") setBackingUp(true);
     else if (n.type === "renew") router.push({ page: "money", sub: heldSub(n.hub) });
     else if (n.type === "protect") router.push({ page: "money", sub: heldSub(n.hub, true) });
   };

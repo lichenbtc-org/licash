@@ -87,19 +87,19 @@ internal fun setupPage(ui: Ui, backup: Boolean, another: Boolean, choosing: Bool
 }
 
 /** What a new wallet's backup page says: the words first, and why the backups under them are needed too. */
-internal const val BACKUP_FIRST = "Write down your 24 words. They bring back your keys and open the backups below, which hold your balance at hubs as last saved."
+internal const val BACKUP_FIRST = "Write down your recovery words. They bring back your keys and open the backups below, which hold your balance at hubs as last saved."
 
 /** Two facts of a backup, each said once, where it is made: its folder must leave the phone... */
 internal const val BACKUP_SYNC = "Save a backup to a folder that syncs off your phone (a cloud or another device)."
 
 /** ...and restoring takes it and the words. */
-internal const val BACKUP_BOTH = "To restore you need the backup and your 24 words."
+internal const val BACKUP_BOTH = "To restore you need the backup and your recovery words."
 
 /** The row of the folder while none is chosen: for those who sync one, never needed to go on. */
 internal const val FOLDER_FIRST = "Optional: a folder you sync elsewhere"
 
 /** What the automatic backup sheet says it does: what is saved, when, and that the words are still needed. */
-internal const val BACKUP_SAVES = "Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your 24 words."
+internal const val BACKUP_SAVES = "Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your recovery words."
 
 /** Said of a deposit before it is in a block. */
 internal const val ONE_BLOCK = "One block is enough."
@@ -343,7 +343,7 @@ private fun ColumnScope.BackupFirst(engine: Engine, ui: Ui, saved: Boolean, seen
         )
         Say(BACKUP_FIRST)
         Group("") {
-            Entry("Recovery words", sub = if (saved) "Written down" else "24 words, on paper", icon = Glyphs.key, tag = "setup-words") {
+            Entry("Recovery words", sub = if (saved) "Written down" else "On paper", icon = Glyphs.key, tag = "setup-words") {
                 words = true
             }
         }

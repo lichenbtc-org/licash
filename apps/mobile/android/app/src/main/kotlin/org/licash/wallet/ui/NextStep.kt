@@ -46,7 +46,8 @@ import org.licash.wallet.total
 /**
  * The one thing Home suggests doing next, the most pressing first: act on a
  * vault whose deadline is near; fund a first vault; open one for bitcoin
- * that arrived; renew a vault about to end; back up a wallet made here;
+ * that arrived; renew a vault about to end; move from a
+ * wallet with no recovery words; back up a wallet made here;
  * protect what a hub holds beyond its vaults; send what is held onchain.
  * Nothing if all is well.
  */
@@ -69,6 +70,9 @@ internal sealed interface Next {
 
     /** A wallet made here, never backed up, holding something. */
     data object Backup : Next
+
+    /** A wallet with no recovery words, made before they were 12: to move from. */
+    data object Wordless : Next
 
     /** The vault at `hub` is to be renewed within `blocks` blocks: 0 if that is past. */
     data class Renew(val hub: String, val blocks: UInt) : Next
@@ -182,7 +186,7 @@ internal fun roomFor(balance: Balance, room: ULong): Boolean = coinWaiting(balan
  * while [guiding], `onBitcoin` a coin no vault is offered for ([waiting]),
  * `backupDue` for a wallet made here not backed up yet, `unprotected` what
  * a hub holds beyond its vaults, if suggested. `room` is what the live
- * vaults could still cover ([liveRoom]).
+ * vaults could still cover ([liveRoom]), `wordless` a wallet with no recovery words.
  */
 internal fun nextStep(
     ui: Ui,
@@ -191,12 +195,14 @@ internal fun nextStep(
     backupDue: Boolean,
     unprotected: Next.Protect?,
     room: ULong = 0uL,
+    wordless: Boolean = false,
 ): Next? = urgent(ui) ?: when {
     guided -> Next.Fund
-    heldOnchain(ui) != null && !hasVault(ui.contracts) -> if (backupDue) Next.Backup else unprotected ?: heldOnchain(ui)
+    heldOnchain(ui) != null && !hasVault(ui.contracts) -> if (wordless) Next.Wordless else if (backupDue) Next.Backup else unprotected ?: heldOnchain(ui)
     ui.offer != null && !ui.offerDeclined && ui.opening == null && !roomFor(ui.balance, room) -> Next.Confirm
     onBitcoin != null -> Next.OnBitcoin(onBitcoin, ui.noOffer, roomFor(ui.balance, room))
     else -> renewing(ui.contracts, ui.chain.height.toUInt(), ui.opening)
+        ?: Next.Wordless.takeIf { wordless }
         ?: Next.Backup.takeIf { backupDue && ui.balance.total > 0uL }
         ?: unprotected ?: heldOnchain(ui)
 }
@@ -212,9 +218,10 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
     is Next.OnBitcoin -> StepWords("${sat(next.coin)} not in Licash yet", if (next.roomy) ROOMY else notOffered(next.why), "Open a contract")
     Next.Backup -> StepWords(
         "Back up your wallet",
-        "Save your 24 recovery words. Without them, a lost phone is lost money.",
+        "Save your recovery words. Without them, a lost phone is lost money.",
         "Back up",
     )
+    Next.Wordless -> StepWords("Move to a new wallet", NO_WORDS, "Why")
     is Next.Renew -> StepWords(
         if (next.blocks == 0u) "Renew your contract at $hub now" else "Renew your contract at $hub within ${span(next.blocks.toLong(), blockSecs)}",
         "Open a new one so what you hold there stays protected.",
@@ -295,7 +302,7 @@ internal fun StepCard(words: StepWords, icon: ImageVector, tag: String, progress
 }
 
 /** Whether `next` is shown as a line ([StepRow]) rather than a card: a warning that asks one thing. */
-internal fun asRow(next: Next): Boolean = next == Next.Backup
+internal fun asRow(next: Next): Boolean = next == Next.Backup || next == Next.Wordless
 
 /**
  * A step that warns, on one line: its title and its action beside it, tagged

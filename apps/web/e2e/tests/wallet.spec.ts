@@ -77,7 +77,7 @@ async function createWallet(page: Page) {
   await page.getByTestId("show-words").click();
   await expect(page.getByTestId("words")).toBeVisible({ timeout: MINUTE });
   const words = await page.getByTestId("words").locator("li").allTextContents();
-  expect(words).toHaveLength(24);
+  expect(words).toHaveLength(12);
   expect(words.every((w) => /^[a-z]+$/.test(w))).toBe(true);
   await page.getByTestId("words-done").click();
   // The words seen: Continue, not Later.
@@ -1108,9 +1108,9 @@ test("13. the wallet is saved as an encrypted backup file, erased, and restored 
   await a.getByTestId("to-backup").click();
   await a.getByTestId("backup-words").click();
   await a.getByTestId("show-words").click();
-  await expect(a.getByTestId("words").locator("li")).toHaveCount(24);
+  await expect(a.getByTestId("words").locator("li")).toHaveCount(12);
   const words = (await a.getByTestId("words").locator("li").allTextContents()).join(" ");
-  expect(words.split(" ")).toHaveLength(24);
+  expect(words.split(" ")).toHaveLength(12);
   await a.getByTestId("words-done").click();
   // The full backup file is offered beside it (test 14 saves it).
   await expect(a.getByTestId("backup-file")).toBeVisible();

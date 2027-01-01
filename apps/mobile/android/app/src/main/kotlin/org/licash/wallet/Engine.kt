@@ -1674,8 +1674,11 @@ class Engine(context: Context) {
     /** The adding of the hubs recommended to the wallet just made, while it runs. */
     private var startingHubs: Job? = null
 
-    /** The 24 words restoring this wallet's keys: secret, shown only when asked, never logged. */
+    /** The recovery words restoring this wallet's keys: secret, shown only when asked, never logged. */
     suspend fun backupPhrase(): Result<List<String>> = io { local { it.backupPhrase() }.split(" ") }
+
+    /** Whether the wallet has no recovery words, made before they were 12: false while it cannot be said. */
+    suspend fun wordless(): Boolean = io { local { !it.hasWords() } }.getOrDefault(false)
 
     /**
      * Everything this wallet holds as it is now, saved `to` a file the user
@@ -1695,7 +1698,7 @@ class Engine(context: Context) {
     }
 
     /**
-     * A wallet of the network chosen from its 24 words: its keys, and its
+     * A wallet of the network chosen from its recovery words: its keys, and its
      * coins once Bitcoin is looked through from `birthday`, the block
      * written down with them, or from the first block if none.
      */

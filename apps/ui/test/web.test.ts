@@ -126,7 +126,7 @@ describe("the web wallet's payment details", () => {
     const calls = [
       "bitcoin_address", "move_largest_to_licash", "move_coin_to_licash", "move_coin_fee", "pay_all_quote", "pay_offers", "choose_pay_offer",
       "relearn_hub", "hub_resting_ms", "hub_answers_ms",
-      "fees_raised", "approve_fees", "words_due", "words",
+      "fees_raised", "approve_fees", "words_due", "has_words", "words",
     ];
     for (const call of calls) {
       const flag = host.match(new RegExp(`"${call}" (true|false) \\(`))?.[1];
