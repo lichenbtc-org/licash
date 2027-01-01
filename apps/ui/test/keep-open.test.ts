@@ -144,6 +144,11 @@ describe("what is told out of sight (Watch.kt exitNotices)", () => {
     expect(at(600)).toContain("until about Dec 6, 1:00 PM.");
     expect(at(30)).toContain("until about Dec 6, 12:03 PM.");
   });
+  test("the time named says its year only when it is not the year it is told in", () => {
+    const at = (now: Date) => closingNotices([], [recovery("claimed", { fee_capped: true, publish_by: 1_006 })], false, { height: 1_000, blockSecs: 600, now: Math.floor(now.getTime() / 1000) })[0]!.text;
+    expect(at(new Date(2031, 11, 31, 22, 0))).toContain("until about Dec 31, 11:00 PM.");
+    expect(at(new Date(2031, 11, 31, 23, 30))).toContain("until about Jan 1, 2032, 12:30 AM.");
+  });
   test("a claim's time never names an hour that goes stale, or says a span", () => {
     for (const publish_by of [1_006, null, 990]) {
       const text = closingNotices([], [recovery("claimed", { fee_capped: true, publish_by })], false, { height: 1_000, blockSecs: 30, now: 0 })[0]!.text;
@@ -190,7 +195,7 @@ describe("Android says a claim's time as the view does (Watch.kt, Protect.kt, Wo
     for (const fragment of [
       "A forced close needs a higher fee than the one set for it to get its claim onchain, paid from your coins.",
       "A forced close needs a higher fee than its reserve pays to get its claim onchain.",
-      "Open Licash and allow it now: it has until about ${dateOf(chain.now + window.blocks * chain.blockSecs)}.",
+      "Open Licash and allow it now: it has until about ${dateOf(chain.now + window.blocks * chain.blockSecs, chain.now)}.",
       "Open Licash and allow it now: how long it has left is not known.",
       "Open Licash and allow it now: its time has run out, and the close fails if the hub takes back what it claimed first.",
     ]) {

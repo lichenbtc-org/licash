@@ -56,9 +56,9 @@ export function closeAsks(forced: KeepOpen | null, opening: boolean): string | n
 /** The line shown when someone asks to close the app while a forced close needs it open. */
 export const CLOSE_ASKS = "A forced close is under way. If Licash is closed, a hub's false proof may go unchallenged in time, and money can be lost.";
 
-function dateOf(seconds: number): string {
+function dateOf(seconds: number, now: number): string {
   const at = new Date(seconds * 1000);
-  const sameYear = at.getFullYear() === new Date().getFullYear();
+  const sameYear = at.getFullYear() === new Date(now * 1000).getFullYear();
   const date = at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
   return `${date}, ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
 }
@@ -91,7 +91,7 @@ function feeCappedSays(reserve: number | null | undefined, publishBy: number | n
   const window = publishWindow(publishBy, chain.height, chain.blockSecs);
   switch (window.kind) {
     case "left":
-      return `${lead} Open Licash and allow it now: it has until about ${dateOf(chain.now + window.blocks * chain.blockSecs)}.`;
+      return `${lead} Open Licash and allow it now: it has until about ${dateOf(chain.now + window.blocks * chain.blockSecs, chain.now)}.`;
     case "unknown":
       return `${lead} Open Licash and allow it now: how long it has left is not known.`;
     case "passed":
@@ -134,7 +134,7 @@ export function unwatchedDetail(plan: ContractSafety | null, height: number, blo
     return { title: "Its date to come back by has passed", text: `It may end on its own: your balance stays at the hub, not protected${reserve === 0 ? "." : ", and the reserve comes back to you."}` };
   }
   if (height <= 0) return { title: advanced ? `Come back before ${block}` : "Come back now and then", text };
-  const date = dateOf(now + (plan.request_by - height) * blockSecs);
+  const date = dateOf(now + (plan.request_by - height) * blockSecs, now);
   return { title: `Come back before ${date}${advanced ? ` (${block})` : ""}`, text };
 }
 
@@ -153,7 +153,7 @@ export function openBefore(plan: ContractSafety | null, height: number, blockSec
   const left = plan.request_by - height;
   if (left > plan.exit_margin) return null;
   if (left <= 0) return "Open Licash now: this contract may end on its own, its notes unprotected";
-  return `Open Licash before ${dateOf(now + left * blockSecs)} (block ${plan.request_by.toLocaleString("en-US")})`;
+  return `Open Licash before ${dateOf(now + left * blockSecs, now)} (block ${plan.request_by.toLocaleString("en-US")})`;
 }
 
 export interface Notice {
