@@ -56,7 +56,6 @@ Every value in `output` is computed by the reference implementation's own functi
 | `licash-contract` | `regtest/` | `crates/licash-contract/tests/vectors/` | 07, 08, 09 (carriers), 11 |
 | `licash-contracts` | `apps/` | `apps/contracts/tests/vectors/` | 08 (hub), 10 (hub), 17 (contracts, the unit test `holder::backup::vectors`) |
 | `licash-nostr` | `apps/` | `apps/nostr/tests/vectors/` | 14, 15 |
-| `licash-wallet-cli` | `apps/` | `apps/wallet-cli/src/restore/vectors.rs` | 16 (words, the unit test `restore::vectors` of the binary `licash-wallet`) |
 | `licash-mobile` | `apps/` | `apps/mobile/core/tests/vectors/` | 17 (folder) |
 | `licash-bridge` | `apps/` | `apps/bridge/tests/vectors/` | 19 |
 
@@ -72,8 +71,6 @@ cargo test --locked --manifest-path apps/Cargo.toml --test vectors \
   -p licash-contracts -p licash-nostr -p licash-bridge -p licash-mobile
 cargo test --locked --manifest-path apps/Cargo.toml --lib \
   -p licash-contracts holder::backup::vectors
-cargo test --locked --manifest-path apps/Cargo.toml --bin licash-wallet \
-  -p licash-wallet-cli restore::vectors
 ```
 
 Rewrite them after a change of the reference implementation by running the same commands with `LICASH_VECTORS=write` set; a failing check prints the command for its own crate.
@@ -107,7 +104,7 @@ A random artifact of a file is read back from the committed file when it still v
 | [15-delivery-wallet.json](15-delivery-wallet.json) | [15-delivery.md](../15-delivery.md) | The receipt secret with `tag`, `key`, `ack` and `commitment`, the inbox bodies and their refusals, the terms, and the text rule of a payment note. |
 | [15-delivery-note.json](15-delivery-note.json) | [15-delivery.md](../15-delivery.md) | The payment note: its key, the plaintext's layout and refusals, the proof of the payer's code, sealing, and what a payee opens of a note (its text and code kept or dropped, and each refusal). |
 | [16-codes.json](16-codes.json) | [16-codes.md](../16-codes.md) | The seed's roots, mailbox, contract seed and silent payment keys, hub ids, payment codes (payload, text, reader refusals, hub locations), the `licash:` URI, Bitcoin URIs, references and memos, LNURL and Lightning Address, bearer notes (bytes, text, identifier, QR frames and their reading) and bearer drops. |
-| [16-codes-words.json](16-codes-words.json) | [16-codes.md](../16-codes.md) | The seed's 24 BIP39 words and how a reader reads them. |
+| [16-codes-words.json](16-codes-words.json) | [16-codes.md](../16-codes.md) | The 12 BIP39 words of a seed and how a reader reads them. |
 | [17-backups.json](17-backups.json) | [17-backups.md](../17-backups.md) | Terms, route ids and bodies, keys and object ids, the sealed object (recipes and refusals), the checkpoint document and its refusals, and joining the parts of a write. |
 | [17-backups-folder.json](17-backups-folder.json) | [17-backups.md](../17-backups.md) | The folder backup: keys, folder, blob and snapshot names and how names are read, the sealed file's header, sealing and opening with their refusals, the snapshot archive's allowed paths and bytes, the manifest and its reader, detached states and their blobs, and reading a snapshot whole with every refusal of its checks. |
 | [17-backups-contracts.json](17-backups-contracts.json) | [17-backups.md](../17-backups.md) | The keys of a contract's and a recovery's records, the contract body (encodings, refusals, one real funded record), the status (variants, fees JSON, reads and refusals, urgency), the recovery body and its refusals, and the framing refusals of the compact holder state. |

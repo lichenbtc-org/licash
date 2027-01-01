@@ -18,7 +18,7 @@ This chapter specifies every text a wallet shows, scans or pastes: the payment c
 | Bearer drop | `licash:licashdrop1`, `licash:tlicashdrop1` | The key to a bearer note left on Nostr relays, and the relays | The sender's wallet | The taker's wallet |
 | Receipt offer | `licash:licashreceipt1`, `licash:tlicashreceipt1`; legacy `licash-receipt:` | An invoice, or an order and the lock paying it | The payee's wallet (an invoice), the payer's wallet (an order) | The other party's wallet |
 | Receipt proof | `licash:licashproof1`, `licash:tlicashproof1`; legacy `licash-proof:` | A signature and the offer it signs | The payer's wallet | Anyone |
-| Recovery words | 24 words | The wallet seed | The wallet | The wallet, to restore |
+| Recovery words | 12 words | The wallet seed | The wallet | The wallet, to restore |
 
 After the scheme `licash:` the text is a payment code, a bearer note, a bearer drop, a receipt offer or a receipt proof, told apart by the prefix of the bech32 text that follows (`licash1`, `licashbearer1`, `licashdrop1`, `licashreceipt1`, `licashproof1`, each with a `t` in front on test networks). A reader of one form refuses the others by that prefix. A bech32 text is read in all lowercase or all uppercase, and one with both cases is refused: the bech32 library the reference uses checks the case of the whole text, its prefix included, for payment codes, silent payment addresses, LNURLs, bearer notes and bearer drops alike. The case of the scheme `licash:` and of a URI's parameters is independent of the case of the bech32 text. A writer writes lowercase except for a QR code ([The QR form of a URI](#the-qr-form-of-a-uri)). The limits on the length of a bech32 text (1,023 characters for a payment code or a drop, 8,192 for a bearer note, 1,805 for a receipt offer or proof) count the whole text: prefix, separator `1`, data and checksum.
 
@@ -26,19 +26,23 @@ A reader MUST refuse a code of another network than its own: a payment made on a
 
 ## The wallet seed
 
-**Reference:** `apps/wallet-cli/src/restore.rs` (`words_of`, `seed_of`), `apps/mobile/core/src/wallet/backup.rs` (`seed_of`, `backup_phrase`), `apps/web/core/src/metadata.rs` (`words`, `seed_of`), `crates/licash-wallet/src/code.rs` (`CodeKeys::from_seed`), `crates/licash/src/address.rs` (`OwnerKeys::from_seed`), `crates/licash/src/note.rs` (`HoldRoot::from_seed`), `crates/licash-onchain/src/silent.rs` (`Keys::from_seed`, `Scanner::fallback`), `crates/licash-wallet/src/codes.rs` (`code_seed`), `crates/licash-wallet/src/receive_owners.rs` (`owner_keys`), `crates/licash-wallet/src/bridges.rs` (`bridge_secret`), `crates/licash-wallet/src/checkpoint.rs` (`Keys::new`)
+**Reference:** `crates/licash-wallet/src/phrase.rs` (`Phrase`), `crates/licash-wallet/src/code.rs` (`CodeKeys::from_seed`), `crates/licash/src/address.rs` (`OwnerKeys::from_seed`), `crates/licash/src/note.rs` (`HoldRoot::from_seed`), `crates/licash-onchain/src/silent.rs` (`Keys::from_seed`, `Scanner::fallback`), `crates/licash-wallet/src/codes.rs` (`code_seed`), `crates/licash-wallet/src/receive_owners.rs` (`owner_keys`), `crates/licash-wallet/src/bridges.rs` (`bridge_secret`), `crates/licash-wallet/src/checkpoint.rs` (`Keys::new`)
 
 A wallet has a seed of 32 bytes. Every key of the wallet that must come back after a restore is derived from it, so that the same words restore the same wallet in another implementation.
 
 ### The words
 
-The seed is the entropy of a BIP39 mnemonic of 24 English words ([BIP39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki)): 256 bits of entropy and the 8 checksum bits BIP39 appends. It is not the 64-byte seed BIP39 derives with PBKDF2, and there is no passphrase. The command line, the mobile app and the browser app all write and read the words this way.
+The words are a BIP39 mnemonic of 12 English words ([BIP39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki)): an entropy $`e`$ of 16 bytes and the 4 checksum bits BIP39 appends. The seed is the hash of the entropy:
 
-- A writer writes the 24 words of the 32 seed bytes in lowercase, as the BIP39 list has them, separated by single spaces.
-- A reader splits the text on whitespace, joins the words with single spaces, parses them as a BIP39 English mnemonic (every word in the list, the checksum right) and takes the entropy as the seed. It MUST refuse a mnemonic whose entropy is not 32 bytes, that is, of any length but 24 words. The reference readers do not fold case: a word with a capital letter is not in the list, and is refused.
-- The words restore keys only. Notes, hubs and contracts come back from the backups of [17-backups.md](17-backups.md) and from contract files, which the words cannot rebuild.
+```math
+\mathrm{seed} = \mathrm{TH}(\texttt{"licash/words/seed"}, e)
+```
 
-### What the seed derives
+It is not the 64-byte seed BIP39 derives with PBKDF2, and there is no passphrase. The command line, the mobile app and the browser app all write and read the words this way.
+
+- A writer writes the 12 words of the entropy in lowercase, as the BIP39 list has them, separated by single spaces.
+- A reader splits the text on whitespace, joins the words with single spaces, parses them as a BIP39 English mnemonic (every word in the list, the checksum right) and takes the seed of its entropy. It MUST refuse a mnemonic of any length but 12 words. The reference readers do not fold case: a word with a capital letter is not in the list, and is refused.
+- The entropy cannot be found from the seed, so a wallet that shows its words again keeps the entropy. One that has only a seed has no words.
 
 **Reference default:** the derivations below are the reference wallet's. A wallet may draw its keys any way it likes, but another implementation restores the same wallet from the same words only if it derives the same values, and the codes, the mailbox and the one-time owners below then match. Each $`\mathrm{TH}`$ and $`\mathrm{THs}`$ is as in [01-primitives.md](01-primitives.md#hashes), $`\mathit{seed}`$ is the 32 bytes, and $`\mathrm{BE32}(n)`$ is a number of 4 bytes.
 

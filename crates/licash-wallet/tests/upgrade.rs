@@ -281,8 +281,14 @@ fn the_wallet_is_of_this_build_with_its_coins_and_nothing_else() {
         .unwrap()
         .is_none());
 
+    let owner = "SELECT one, seed, address, network, created_at FROM meta";
+    assert_eq!(rows(&db, owner), rows(&before, owner));
+    assert_eq!(
+        rows(&db, "SELECT words FROM meta"),
+        [[Value::Null]],
+        "its words are the 24 of its seed"
+    );
     for kept in [
-        "meta",
         "silent_scan",
         "silent_blocks",
         "silent_spends",
@@ -531,7 +537,9 @@ fn giving_up_in_place_makes_the_same_wallet_and_moves_nothing() {
         assert_eq!(rows(&here, sql), rows(&there, sql), "{sql}");
     }
     assert_eq!(upgrade_summary(&path(&dir)).unwrap(), None);
-    Wallet::open(&path(&dir), Link(Net::new())).unwrap();
+    let wallet = Wallet::open(&path(&dir), Link(Net::new())).unwrap();
+    assert_eq!(wallet.backup_seed().unwrap(), [7; 32]);
+    assert!(!wallet.has_words().unwrap());
     let again = give_up_notes_in_place(&path(&dir)).unwrap_err().to_string();
     assert!(again.contains("already upgraded"), "{again}");
 }

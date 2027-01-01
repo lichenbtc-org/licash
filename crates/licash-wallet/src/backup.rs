@@ -2,18 +2,33 @@
 
 use std::path::Path;
 
-use crate::{Error, Transport, Wallet};
+use crate::{phrase::NO_WORDS, Error, Phrase, Secret, Transport, Wallet};
 
 impl<T: Transport> Wallet<T> {
-    /// The original seed, only for an explicitly requested private backup.
-    /// A wallet created without a stored seed cannot export one.
+    /// The recovery words, only for an explicitly requested private backup:
+    /// refused of a wallet with none, and of one whose seed is kept apart.
+    pub fn backup_words(&self) -> Result<Phrase, Error> {
+        self.secret()?
+            .words()
+            .cloned()
+            .ok_or_else(|| Error::Setup(NO_WORDS.into()))
+    }
+
+    /// Whether the wallet's file holds its recovery words.
+    pub fn has_words(&self) -> Result<bool, Error> {
+        Ok(self.secret()?.words().is_some())
+    }
+
+    /// The seed, only for a private backup.
     pub fn backup_seed(&self) -> Result<[u8; 32], Error> {
+        Ok(*self.secret()?.seed())
+    }
+
+    fn secret(&self) -> Result<Secret, Error> {
         self.finish_setup();
         self.store.read(|c| {
-            c.query_row("SELECT seed FROM meta", [], |row| {
-                row.get::<_, Option<[u8; 32]>>(0)
-            })?
-            .ok_or_else(|| Error::Setup("this wallet does not store its seed".into()))
+            Secret::in_file(c)?
+                .ok_or_else(|| Error::Setup("this wallet does not store its seed".into()))
         })
     }
 

@@ -5,60 +5,54 @@
       "name": "words/write/ones",
       "section": "The words",
       "input": {
-        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+        "entropy": "01010101010101010101010101010101"
       },
       "output": {
-        "words": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice comic"
-      }
-    },
-    {
-      "name": "words/write/twos",
-      "section": "The words",
-      "input": {
-        "seed": "0202020202020202020202020202020202020202020202020202020202020202"
-      },
-      "output": {
-        "words": "acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount exchange"
+        "seed": "13367e93b0c478faf9a9b960fc81896502308db3c810bb3f029ea36fe0693698",
+        "words": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor adjust"
       }
     },
     {
       "name": "words/write/sequence",
       "section": "The words",
       "input": {
-        "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        "entropy": "000102030405060708090a0b0c0d0e0f"
       },
       "output": {
-        "words": "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware"
+        "seed": "3bb5cadaaf614125f12c5d104469ef085f66ae24af7d90683b9c0b42cb0c9cd3",
+        "words": "abandon amount liar amount expire adjust cage candy arch gather drum buyer"
       }
     },
     {
       "name": "words/write/zeros",
       "section": "The words",
       "input": {
-        "seed": "0000000000000000000000000000000000000000000000000000000000000000"
+        "entropy": "00000000000000000000000000000000"
       },
       "output": {
-        "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+        "seed": "bfe3bd25c2ac05bddca0805a6e834a7df7bfaf3232e7220dd03e8003a4d89ce0",
+        "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
       }
     },
     {
       "name": "words/write/ff",
       "section": "The words",
       "input": {
-        "seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        "entropy": "ffffffffffffffffffffffffffffffff"
       },
       "output": {
-        "words": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote"
+        "seed": "affc28d02f8059d53590f9dfcc5da1748421e9046a172a1120dfce7d22741477",
+        "words": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
       }
     },
     {
       "name": "words/read/single-spaces",
       "section": "The words",
       "input": {
-        "text": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice comic"
+        "text": "alpha deal scrub asthma idea logic bright thought alpha deal scrub autumn"
       },
       "output": {
-        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "seed": "91750f2e1178f60fbc26e4d51cd15ea470accc5f6e4cfe868ca75489279afc15",
         "valid": true
       }
     },
@@ -66,10 +60,10 @@
       "name": "words/read/leading-and-trailing-whitespace",
       "section": "The words",
       "input": {
-        "text": "  absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice comic\n"
+        "text": "  alpha deal scrub asthma idea logic bright thought alpha deal scrub autumn\n"
       },
       "output": {
-        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "seed": "91750f2e1178f60fbc26e4d51cd15ea470accc5f6e4cfe868ca75489279afc15",
         "valid": true
       }
     },
@@ -77,10 +71,10 @@
       "name": "words/read/double-spaces",
       "section": "The words",
       "input": {
-        "text": "absurd  amount  doctor  acoustic  avoid  letter  advice  cage  absurd  amount  doctor  acoustic  avoid  letter  advice  cage  absurd  amount  doctor  acoustic  avoid  letter  advice  comic"
+        "text": "alpha  deal  scrub  asthma  idea  logic  bright  thought  alpha  deal  scrub  autumn"
       },
       "output": {
-        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "seed": "91750f2e1178f60fbc26e4d51cd15ea470accc5f6e4cfe868ca75489279afc15",
         "valid": true
       }
     },
@@ -88,10 +82,10 @@
       "name": "words/read/tabs-and-newlines",
       "section": "The words",
       "input": {
-        "text": "absurd\t\namount\t\ndoctor\t\nacoustic\t\navoid\t\nletter\t\nadvice\t\ncage\t\nabsurd\t\namount\t\ndoctor\t\nacoustic\t\navoid\t\nletter\t\nadvice\t\ncage\t\nabsurd\t\namount\t\ndoctor\t\nacoustic\t\navoid\t\nletter\t\nadvice\t\ncomic"
+        "text": "alpha\t\ndeal\t\nscrub\t\nasthma\t\nidea\t\nlogic\t\nbright\t\nthought\t\nalpha\t\ndeal\t\nscrub\t\nautumn"
       },
       "output": {
-        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "seed": "91750f2e1178f60fbc26e4d51cd15ea470accc5f6e4cfe868ca75489279afc15",
         "valid": true
       }
     },
@@ -99,10 +93,10 @@
       "name": "words/read/one-word-a-line",
       "section": "The words",
       "input": {
-        "text": "absurd\namount\ndoctor\nacoustic\navoid\nletter\nadvice\ncage\nabsurd\namount\ndoctor\nacoustic\navoid\nletter\nadvice\ncage\nabsurd\namount\ndoctor\nacoustic\navoid\nletter\nadvice\ncomic"
+        "text": "alpha\ndeal\nscrub\nasthma\nidea\nlogic\nbright\nthought\nalpha\ndeal\nscrub\nautumn"
       },
       "output": {
-        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "seed": "91750f2e1178f60fbc26e4d51cd15ea470accc5f6e4cfe868ca75489279afc15",
         "valid": true
       }
     },
@@ -110,7 +104,7 @@
       "name": "words/read/upper-case",
       "section": "The words",
       "input": {
-        "text": "ABSURD AMOUNT DOCTOR ACOUSTIC AVOID LETTER ADVICE CAGE ABSURD AMOUNT DOCTOR ACOUSTIC AVOID LETTER ADVICE CAGE ABSURD AMOUNT DOCTOR ACOUSTIC AVOID LETTER ADVICE COMIC"
+        "text": "ALPHA DEAL SCRUB ASTHMA IDEA LOGIC BRIGHT THOUGHT ALPHA DEAL SCRUB AUTUMN"
       },
       "output": {
         "valid": false
@@ -120,7 +114,7 @@
       "name": "words/read/refuse-wrong-checksum",
       "section": "The words",
       "input": {
-        "text": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice abandon"
+        "text": "alpha deal scrub asthma idea logic bright thought alpha deal scrub ability"
       },
       "output": {
         "valid": false
@@ -130,37 +124,27 @@
       "name": "words/read/refuse-word-not-in-the-list",
       "section": "The words",
       "input": {
-        "text": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice licash"
+        "text": "alpha deal scrub asthma idea logic bright thought alpha deal scrub licash"
       },
       "output": {
         "valid": false
       }
     },
     {
-      "name": "words/read/refuse-23-words",
+      "name": "words/read/refuse-11-words",
       "section": "The words",
       "input": {
-        "text": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice"
+        "text": "alpha deal scrub asthma idea logic bright thought alpha deal scrub"
       },
       "output": {
         "valid": false
       }
     },
     {
-      "name": "words/read/refuse-25-words",
+      "name": "words/read/refuse-13-words",
       "section": "The words",
       "input": {
-        "text": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice comic absurd"
-      },
-      "output": {
-        "valid": false
-      }
-    },
-    {
-      "name": "words/read/refuse-12-words-with-a-right-checksum",
-      "section": "The words",
-      "input": {
-        "text": "alpha deal scrub asthma idea logic bright thought alpha deal scrub autumn"
+        "text": "alpha deal scrub asthma idea logic bright thought alpha deal scrub autumn alpha"
       },
       "output": {
         "valid": false
@@ -171,6 +155,16 @@
       "section": "The words",
       "input": {
         "text": "alpha deal scrub asthma idea logic bright thought alpha deal scrub asthma idea logic bright thought alpha differ"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "words/read/refuse-24-words-with-a-right-checksum",
+      "section": "The words",
+      "input": {
+        "text": "alpha deal scrub asthma idea logic bright thought alpha deal scrub asthma idea logic bright thought alpha deal scrub asthma idea logic bright truly"
       },
       "output": {
         "valid": false
@@ -200,7 +194,7 @@
       "name": "words/read/refuse-words-joined-without-spaces",
       "section": "The words",
       "input": {
-        "text": "absurdamountdoctoracousticavoidletteradvicecageabsurdamountdoctoracousticavoidletteradvicecageabsurdamountdoctoracousticavoidletteradvicecomic"
+        "text": "alphadealscrubasthmaidealogicbrightthoughtalphadealscrubautumn"
       },
       "output": {
         "valid": false

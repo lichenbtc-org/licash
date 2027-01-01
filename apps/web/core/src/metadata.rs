@@ -1,11 +1,11 @@
 //! Browser metadata, independent of the VFS used to access it.
 
 use argon2::{Algorithm, Argon2, Params, Version};
-use bip39::{Language, Mnemonic};
 use chacha20poly1305::{
     aead::{AeadInPlace, KeyInit},
     XChaCha20Poly1305,
 };
+use licash_wallet::Secret;
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
@@ -19,28 +19,9 @@ const FORMAT: u32 = 1;
 const KDF: &str = "argon2id";
 const COSTS: (u32, u32, u32) = (19_456, 2, 1);
 
-pub fn words(seed: &[u8; 32]) -> Result<String, Failure> {
-    Mnemonic::from_entropy_in(Language::English, seed)
-        .map(|words| words.to_string())
-        .map_err(Failure::failed)
-}
-
-pub fn seed_of(words: &str) -> Result<Zeroizing<[u8; 32]>, Failure> {
-    let normalized = Zeroizing::new(words.split_whitespace().collect::<Vec<_>>().join(" "));
-    let words =
-        Mnemonic::parse_in_normalized(Language::English, &normalized).map_err(Failure::invalid)?;
-    let (entropy, size) = words.to_entropy_array();
-    let entropy = Zeroizing::new(entropy);
-    let mut seed = Zeroizing::new([0; 32]);
-    if size != seed.len() {
-        return Err(Failure::invalid("a Licash phrase has 24 words"));
-    }
-    seed.copy_from_slice(&entropy[..size]);
-    Ok(seed)
-}
-
-pub const SETTINGS_UNSUPPORTED: &str = "This version cannot read the wallet's settings file. Only \"Erase this wallet from this browser\" removes it. After erasing, your 24 words restore the keys, and Lightning/Licash balance must be collected again from hubs. Balances held only in the old database are lost.";
-pub const WALLET_ONLY: &str = "Restore with your 24 words to bring access back with nothing lost.";
+pub const SETTINGS_UNSUPPORTED: &str = "This version cannot read the wallet's settings file. Only \"Erase this wallet from this browser\" removes it. After erasing, your recovery words restore the keys, and Lightning/Licash balance must be collected again from hubs. Balances held only in the old database are lost.";
+pub const WALLET_ONLY: &str =
+    "Restore with your recovery words to bring access back with nothing lost.";
 pub const NO_SEED: &str = "The wallet settings are incomplete. Use \"Erase this wallet from this browser\" to start again.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -69,6 +50,9 @@ pub fn classify(metadata: &Metadata, wallet: bool) -> (Stored, Option<&'static s
     }
 }
 
+/// The wallet's secret sealed under its password: the 16 bytes of its words'
+/// entropy, or the 32 of its seed if it has no words, as every wallet before
+/// 12 words has it, told apart by their length, which the seal authenticates.
 pub struct Sealed {
     format: u32,
     pub network: String,
@@ -101,7 +85,7 @@ impl Sealed {
     }
 
     pub fn seal(
-        seed: &[u8; 32],
+        secret: &Secret,
         network: Network,
         password: &str,
         created_at: i64,
@@ -124,7 +108,7 @@ impl Sealed {
             .and_then(|()| OsRng.try_fill_bytes(&mut blob.nonce))
             .map_err(Failure::failed)?;
         let cipher = blob.cipher(password)?;
-        let mut bytes = Zeroizing::new(seed.to_vec());
+        let mut bytes = Zeroizing::new(secret.bytes().to_vec());
         cipher
             .encrypt_in_place((&blob.nonce).into(), blob.aad().as_bytes(), &mut *bytes)
             .map_err(|_| Failure::failed("could not seal the wallet seed"))?;
@@ -132,18 +116,13 @@ impl Sealed {
         Ok(blob)
     }
 
-    pub fn unseal(&self, password: &str) -> Result<Zeroizing<[u8; 32]>, Failure> {
+    pub fn unseal(&self, password: &str) -> Result<Secret, Failure> {
         let cipher = self.cipher(password)?;
         let mut bytes = Zeroizing::new(self.ciphertext.clone());
         cipher
             .decrypt_in_place((&self.nonce).into(), self.aad().as_bytes(), &mut *bytes)
             .map_err(|_| Failure::invalid("wrong password"))?;
-        let mut seed = Zeroizing::new([0; 32]);
-        if bytes.len() != seed.len() {
-            return Err(Failure::failed("invalid sealed seed length"));
-        }
-        seed.copy_from_slice(&bytes);
-        Ok(seed)
+        Secret::from_bytes(&bytes).ok_or_else(|| Failure::failed("invalid sealed seed length"))
     }
 }
 
@@ -397,13 +376,27 @@ mod tests {
     }
 
     fn sealed() -> Sealed {
-        Sealed::seal(&[19; 32], Network::Signet, "test password", 42).unwrap()
+        Sealed::seal(
+            &Secret::of_seed(&[19; 32]),
+            Network::Signet,
+            "test password",
+            42,
+        )
+        .unwrap()
     }
 
     #[test]
     fn authenticated_seed() {
         let mut blob = sealed();
-        assert_eq!(*blob.unseal("test password").unwrap(), [19; 32]);
+        assert_eq!(
+            blob.unseal("test password").unwrap(),
+            Secret::of_seed(&[19; 32])
+        );
+        assert_eq!(
+            blob.ciphertext.len(),
+            32 + 16,
+            "as a build before 12 words sealed it"
+        );
         assert_eq!(
             blob.unseal("incorrect").unwrap_err().to_string(),
             "wrong password"
@@ -413,6 +406,22 @@ mod tests {
         blob.network = "signet".into();
         blob.format += 1;
         assert!(blob.unseal("test password").is_err());
+    }
+
+    #[test]
+    fn the_12_words_of_a_wallet_come_back_from_its_settings_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.sqlite");
+        let path = path.to_str().unwrap();
+        let words = Secret::from(licash_wallet::Phrase::generate());
+        let blob = Sealed::seal(&words, Network::Signet, "test password", 42).unwrap();
+        save(path, &blob, true).unwrap();
+        let Metadata::Sealed(mut kept) = inspect(path, true) else {
+            panic!("missing sealed row")
+        };
+        assert_eq!(kept.unseal("test password").unwrap(), words);
+        kept.ciphertext.pop();
+        assert!(kept.unseal("test password").is_err());
     }
 
     #[test]

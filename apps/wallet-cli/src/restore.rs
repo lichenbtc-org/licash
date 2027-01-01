@@ -7,49 +7,31 @@ use std::{
     path::Path,
 };
 
-use anyhow::{bail, Context};
-use bip39::{Language, Mnemonic};
+use anyhow::bail;
 use licash::spend::ChainProfile;
 use licash_contracts::holder::backup::{import_restored, Brought};
 use licash_nostr::{Role, Route};
 use licash_transport::Http;
-use licash_wallet::{Restored, Wallet};
+use licash_wallet::{Phrase, Restored, Wallet};
 use serde_json::{json, Value};
 
 use crate::{backup::now, discovery_relays, encode, recommended_hubs_env, say, show};
 
-/// The most bytes of recovery words read: 24 words are under 300.
+/// The most bytes of recovery words read: 12 are under 150.
 const WORDS_MOST: u64 = 4096;
 
 /// The most announced hubs asked.
 const ANNOUNCED_MOST: usize = 64;
 
-/// The recovery words of a seed: 24 words, as the phone shows them.
-pub fn words_of(seed: &[u8; 32]) -> anyhow::Result<String> {
-    Ok(Mnemonic::from_entropy_in(Language::English, seed)?.to_string())
-}
-
-/// The seed of recovery `words`, as the phone derives it: the 256 bits of
-/// entropy the 24 words encode.
-pub fn seed_of(words: &str) -> anyhow::Result<[u8; 32]> {
-    let normalized = words.split_whitespace().collect::<Vec<_>>().join(" ");
-    let parsed = Mnemonic::parse_in_normalized(Language::English, &normalized)
-        .context("not recovery words")?;
-    parsed
-        .to_entropy()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("a Licash phrase has 24 words"))
-}
-
 /// The words, from stdin: one line typed on a terminal, which is asked on
 /// stderr and not shown, else all that is piped in. Never an argument,
 /// which would stay in the shell's history.
-fn read_words() -> anyhow::Result<String> {
+fn read_words() -> anyhow::Result<Phrase> {
     let stdin = std::io::stdin();
     if !(stdin.is_terminal() && std::io::stderr().is_terminal()) {
-        return Ok(crate::read_limited(stdin, WORDS_MOST)?);
+        return Ok(Phrase::parse(&crate::read_limited(stdin, WORDS_MOST)?)?);
     }
-    eprint!("Recovery words (24): ");
+    eprint!("Recovery words: ");
     std::io::stderr().flush()?;
     let hidden = Hidden::new();
     let mut line = String::new();
@@ -57,7 +39,7 @@ fn read_words() -> anyhow::Result<String> {
     drop(hidden);
     eprintln!();
     read?;
-    Ok(line)
+    Ok(Phrase::parse(&line)?)
 }
 
 /// Terminal echo off while it lives.
@@ -112,15 +94,13 @@ pub async fn init(
     json: bool,
 ) -> anyhow::Result<()> {
     let words = read_words()?;
-    let seed = seed_of(&words)?;
-    drop(words);
     if given.is_empty() && !discover && recommended_hubs_env(network)?.is_empty() {
         bail!(
             "no hub to ask for backups: name one with --hub URL, or look on Nostr with --discover"
         );
     }
     crate::private_parent(path)?;
-    let wallet = Wallet::create(path, &seed, network, transport)?;
+    let wallet = Wallet::create_of(path, &words, network, transport)?;
     let urls = sources(&given, discover, &wallet, &route).await?;
     let restored = wallet.restore_from_hubs(&urls, now()).await?;
     let brought = import_restored(&wallet, &restored.records);
@@ -236,26 +216,8 @@ pub fn told(restored: &Restored, brought: &Brought) -> (Value, String) {
 }
 
 #[cfg(test)]
-mod vectors;
-
-#[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn words_and_seed_are_each_the_others_and_never_a_short_phrase() {
-        let seed = [7; 32];
-        let words = words_of(&seed).unwrap();
-        assert_eq!(words.split(' ').count(), 24);
-        assert_eq!(seed_of(&words).unwrap(), seed);
-        assert_eq!(
-            seed_of(&format!("  {}\n", words.replace(' ', "  "))).unwrap(),
-            seed
-        );
-        let short = Mnemonic::from_entropy_in(Language::English, &[7; 16]).unwrap();
-        assert!(seed_of(&short.to_string()).is_err());
-        assert!(seed_of("not words at all").is_err());
-    }
 
     #[test]
     fn contracts_brought_back_are_told_held_unless_all_have_their_recovery() {

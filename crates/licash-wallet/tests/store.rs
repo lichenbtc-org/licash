@@ -8,7 +8,7 @@ use licash_wallet::Msat;
 use licash::spend::{lock_hash, ChainProfile};
 use licash_api::SpendFee;
 use licash_store::Kind;
-use licash_wallet::Wallet;
+use licash_wallet::{Phrase, Secret, Wallet};
 use net::{Link, Net, HUB};
 use rusqlite::Connection;
 
@@ -34,7 +34,7 @@ fn a_wallet_file_says_what_it_is_and_is_whole() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, 14);
+    assert_eq!(version, 15);
     let broken: Option<String> = db
         .query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
         .ok()
@@ -140,6 +140,7 @@ async fn a_wallet_of_schema_8_steps_to_9_keeping_what_it_holds() {
              DROP TABLE lock_parts;
              ALTER TABLE locks DROP COLUMN point;
              ALTER TABLE swaps DROP COLUMN tweak;
+             ALTER TABLE meta DROP COLUMN words;
              UPDATE schema_versions SET version = 8 WHERE component = 'wallet';",
         )
         .unwrap();
@@ -159,7 +160,7 @@ async fn a_wallet_of_schema_8_steps_to_9_keeping_what_it_holds() {
     let released: i64 = db
         .query_row("SELECT COUNT(*) FROM lock_releases", [], |r| r.get(0))
         .unwrap();
-    assert_eq!((version, released), (14, 0));
+    assert_eq!((version, released), (15, 0));
 }
 
 /// A wallet file of the build before transaction locks (schema 9) is
@@ -208,6 +209,7 @@ async fn a_wallet_of_schema_9_steps_to_10_keeping_what_it_holds() {
              DROP TABLE lock_parts;
              ALTER TABLE locks DROP COLUMN point;
              ALTER TABLE swaps DROP COLUMN tweak;
+             ALTER TABLE meta DROP COLUMN words;
              UPDATE schema_versions SET version = 9 WHERE component = 'wallet';",
         )
         .unwrap();
@@ -235,7 +237,7 @@ async fn a_wallet_of_schema_9_steps_to_10_keeping_what_it_holds() {
         db.query_row("SELECT COUNT(*) FROM owed_tx_locks", [], |r| r.get(0))
             .unwrap(),
     );
-    assert_eq!((version, payees, owed), (14, 0, 0));
+    assert_eq!((version, payees, owed), (15, 0, 0));
 }
 
 /// A wallet file of the build before point locks (schema 10) is brought to
@@ -280,6 +282,7 @@ async fn a_wallet_of_schema_10_steps_to_11_keeping_its_locks_hash_locks() {
                           DROP TABLE lock_parts;
              ALTER TABLE locks DROP COLUMN point;
              ALTER TABLE swaps DROP COLUMN tweak;
+             ALTER TABLE meta DROP COLUMN words;
              UPDATE schema_versions SET version = 10 WHERE component = 'wallet';",
         )
         .unwrap();
@@ -318,7 +321,7 @@ async fn a_wallet_of_schema_10_steps_to_11_keeping_its_locks_hash_locks() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, 14);
+    assert_eq!(version, 15);
     let tweak: Option<Vec<u8>> = db
         .query_row("SELECT tweak FROM swaps", [], |r| r.get(0))
         .unwrap();
@@ -365,6 +368,7 @@ async fn a_wallet_of_schema_12_steps_to_13_keeping_its_locks_unrefused() {
             "ALTER TABLE locks DROP COLUMN refused;
              ALTER TABLE locks DROP COLUMN void_refused;
              ALTER TABLE locks DROP COLUMN legacy;
+             ALTER TABLE meta DROP COLUMN words;
              UPDATE schema_versions SET version = 12 WHERE component = 'wallet';",
         )
         .unwrap();
@@ -392,15 +396,15 @@ async fn a_wallet_of_schema_12_steps_to_13_keeping_its_locks_unrefused() {
         .unwrap();
     assert_eq!(
         (version, refused, void_refused, legacy),
-        (14, None, None, 0)
+        (15, None, None, 0)
     );
 }
 
 /// A wallet file of the build before signed receipts (schema 13) is brought
-/// to 14 at open: the three receipt tables exist, empty, and are what a
+/// forward at open: the three receipt tables exist, empty, and are what a
 /// fresh wallet's are, with no foreign keys.
 #[test]
-fn a_wallet_of_schema_13_steps_to_14_with_empty_receipt_tables() {
+fn a_wallet_of_schema_13_steps_forward_with_empty_receipt_tables() {
     let dir = tempfile::tempdir().unwrap();
     drop(Wallet::create(&path(&dir), &[7; 32], REGTEST, Link(Net::new())).unwrap());
     let fresh = receipt_tables(&Connection::open(path(&dir)).unwrap());
@@ -413,6 +417,7 @@ fn a_wallet_of_schema_13_steps_to_14_with_empty_receipt_tables() {
              DROP TABLE receipt_cursors;
              DROP TABLE receipt_orders;
              DROP TABLE receipt_acceptances;
+             ALTER TABLE meta DROP COLUMN words;
              UPDATE schema_versions SET version = 13 WHERE component = 'wallet';",
         )
         .unwrap();
@@ -426,7 +431,7 @@ fn a_wallet_of_schema_13_steps_to_14_with_empty_receipt_tables() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, 14);
+    assert_eq!(version, 15);
     assert_eq!(receipt_tables(&db), fresh);
     for table in ["receipt_invoices", "receipt_orders", "receipt_acceptances"] {
         let rows: i64 = db
@@ -526,6 +531,7 @@ async fn a_wallet_of_schema_12_with_a_given_up_lock_opens_with_it_unchanged() {
              ALTER TABLE locks DROP COLUMN refused;
              ALTER TABLE locks DROP COLUMN void_refused;
              ALTER TABLE locks DROP COLUMN legacy;
+             ALTER TABLE meta DROP COLUMN words;
              UPDATE schema_versions SET version = 12 WHERE component = 'wallet';",
         )
         .unwrap();
@@ -554,14 +560,14 @@ fn a_wallet_of_a_later_schema_is_refused_and_left_as_it_is() {
     Connection::open(path(&dir))
         .unwrap()
         .execute(
-            "UPDATE schema_versions SET version = 15 WHERE component = 'wallet'",
+            "UPDATE schema_versions SET version = 16 WHERE component = 'wallet'",
             [],
         )
         .unwrap();
     let before = std::fs::read(path(&dir)).unwrap();
     let refused = Wallet::open(&path(&dir), Link(Net::new())).err().unwrap();
     assert!(
-        refused.to_string().contains("wallet schema 15"),
+        refused.to_string().contains("wallet schema 16"),
         "{refused}"
     );
     assert_eq!(std::fs::read(path(&dir)).unwrap(), before);
@@ -681,7 +687,7 @@ fn one_backup_holds_the_tables_of_every_component_in_the_file() {
     assert_eq!(n, 42);
     assert_eq!(
         licash_store::component_version(&copy, "wallet").unwrap(),
-        Some(14)
+        Some(15)
     );
 }
 
@@ -753,4 +759,126 @@ fn a_refusal_makes_the_market_and_the_provider_waits_and_is_not_kept() {
         .rank_offers(ProviderKind::Swap, "a>b", &offers, Msat::sats(1_000))
         .unwrap();
     assert_eq!(other.len(), 2);
+}
+
+fn columns(db: &Connection) -> Vec<(String, String, bool)> {
+    db.prepare("PRAGMA table_info(meta)")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// The wallet's file as the build before 12 words wrote it (schema 14).
+fn before_words(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE meta DROP COLUMN words;
+             UPDATE schema_versions SET version = 14 WHERE component = 'wallet';",
+        )
+        .unwrap();
+}
+
+/// A wallet from before 12 words keeps its seed and address, and has no
+/// words, whether its file holds the seed or its application does.
+#[test]
+fn a_wallet_of_schema_14_opens_as_before_with_no_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = || Link(Net::new());
+    let address = Wallet::create(&path(&dir), &[7; 32], REGTEST, link())
+        .unwrap()
+        .address();
+    let fresh = columns(&Connection::open(path(&dir)).unwrap());
+    before_words(&path(&dir));
+    {
+        let db = Connection::open(path(&dir)).unwrap();
+        assert_eq!(
+            Secret::in_file(&db).unwrap().unwrap(),
+            Secret::of_seed(&[7; 32]),
+            "read as it is"
+        );
+    }
+    let wallet = Wallet::open(&path(&dir), link()).unwrap();
+    assert_eq!(wallet.address(), address);
+    assert_eq!(wallet.backup_seed().unwrap(), [7; 32]);
+    assert!(!wallet.has_words().unwrap());
+    let refused = wallet.backup_words().unwrap_err().to_string();
+    assert!(refused.contains("new wallet"), "{refused}");
+    drop(wallet);
+    assert_eq!(columns(&Connection::open(path(&dir)).unwrap()), fresh);
+
+    let apart = dir.path().join("apart.sqlite");
+    drop(Wallet::create_without_seed(&apart, &[7; 32], REGTEST, link()).unwrap());
+    before_words(&apart);
+    let wallet = Wallet::open_with_seed(&apart, &[7; 32], link()).unwrap();
+    assert_eq!(wallet.address(), address);
+    assert!(wallet.backup_seed().is_err());
+}
+
+#[test]
+fn a_wallet_shows_its_words_again_and_opens_from_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = || Link(Net::new());
+    let words = Phrase::generate();
+    let wallet = Wallet::create_of(&path(&dir), &words, REGTEST, link()).unwrap();
+    let address = wallet.address();
+    let copy = dir.path().join("copy.sqlite");
+    wallet.backup_to(&copy).unwrap();
+    drop(wallet);
+    for file in [path(&dir), copy] {
+        let wallet = Wallet::open(&file, link()).unwrap();
+        assert_eq!(wallet.address(), address);
+        assert!(wallet.has_words().unwrap());
+        assert_eq!(wallet.backup_words().unwrap(), words);
+    }
+    let again = Phrase::parse(&words.words()).unwrap();
+    let wallet = Wallet::create_of(&dir.path().join("again"), &again, REGTEST, link()).unwrap();
+    assert_eq!(wallet.address(), address);
+}
+
+#[test]
+fn words_that_are_not_of_the_seed_are_not_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = || Link(Net::new());
+    drop(Wallet::create_of(&path(&dir), &Phrase::generate(), REGTEST, link()).unwrap());
+    Connection::open(path(&dir))
+        .unwrap()
+        .execute("UPDATE meta SET words = zeroblob(16)", [])
+        .unwrap();
+    let wallet = Wallet::open(&path(&dir), link()).unwrap();
+    assert!(!wallet.has_words().unwrap());
+}
+
+/// A build from before the words takes out the seed alone: refused, so
+/// that the words never stay behind it. This one takes out both, of files
+/// before them too, leaving no byte of either.
+#[test]
+fn the_words_never_outlive_the_seed_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = || Link(Net::new());
+    let words = Phrase::generate();
+    drop(Wallet::create_of(&path(&dir), &words, REGTEST, link()).unwrap());
+    let words = Secret::from(words);
+    let db = Connection::open(path(&dir)).unwrap();
+    assert!(db.execute("UPDATE meta SET seed = NULL", []).is_err());
+    Secret::blank_in_file(&db).unwrap();
+    assert_eq!(Secret::in_file(&db).unwrap(), None);
+    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    let bytes = std::fs::read(path(&dir)).unwrap();
+    for secret in [words.bytes(), words.seed().as_slice()] {
+        assert!(!bytes.windows(secret.len()).any(|w| w == secret));
+    }
+    words.put_in_file(&db).unwrap();
+    assert_eq!(Secret::in_file(&db).unwrap(), Some(words));
+    drop(db);
+
+    let old = dir.path().join("old.sqlite");
+    drop(Wallet::create(&old, &[7; 32], REGTEST, link()).unwrap());
+    before_words(&old);
+    let db = Connection::open(&old).unwrap();
+    Secret::blank_in_file(&db).unwrap();
+    assert_eq!(Secret::in_file(&db).unwrap(), None);
 }

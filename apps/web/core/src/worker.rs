@@ -6,7 +6,8 @@ use licash::{address::OwnerKeys, spend::ChainProfile};
 use licash_blockdn::{self as blockdn, Named};
 use licash_mobile::{bearers, MoveQuote};
 use licash_wallet::{
-    give_up_notes_in_place, upgrade_stamp, upgrade_summary, Msat, UpgradeSummary, Wallet,
+    give_up_notes_in_place, upgrade_stamp, upgrade_summary, Msat, Phrase, Secret, UpgradeSummary,
+    Wallet,
 };
 use rand_core::{OsRng, RngCore};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -126,9 +127,9 @@ struct Worker {
     bearer_scan: licash_mobile::BearerScan,
     storage: Option<Rc<Storage>>,
     wallet: Option<Rc<WebWallet>>,
-    // The persistent wallet database deliberately has no seed column value.
-    // Keep the unsealed seed for the explicit words reveal while unlocked.
-    seed: Option<Zeroizing<[u8; 32]>>,
+    // The persistent wallet database deliberately holds no seed and no words.
+    // Keep them unsealed for the explicit words reveal while unlocked.
+    secret: Option<Secret>,
     deploy_hubs: Vec<String>,
     deploy_providers: Vec<String>,
     // Where Bitcoin is read: the deploy's, the person's (kept in the settings
@@ -188,9 +189,9 @@ struct Worker {
     // settings file says (`BIRTHDAY_DUE`).
     birthday_note: metadata::Note,
     // The wallet did not open because it is of a build before value notes:
-    // what its owner may keep of it, and the seed it was unlocked with, to
+    // what its owner may keep of it, and the words it was unlocked with, to
     // open it once its notes are given up (`give_up_notes`).
-    upgrade: Option<(UpgradeSummary, Zeroizing<[u8; 32]>)>,
+    upgrade: Option<(UpgradeSummary, Secret)>,
 }
 
 impl Worker {
@@ -283,9 +284,9 @@ impl Worker {
         state
     }
 
-    fn opened(&mut self, wallet: WebWallet, seed: Zeroizing<[u8; 32]>) {
+    fn opened(&mut self, wallet: WebWallet, secret: Secret) {
         self.wallet = Some(Rc::new(wallet));
-        self.seed = Some(seed);
+        self.secret = Some(secret);
         self.forget_looks();
         // The times learned in earlier sessions: lines on Bitcoin are dated
         // before the first look in blocks.
@@ -321,7 +322,7 @@ impl Worker {
         self.contacts_in_memory = None;
         self.donations = Rc::default();
         self.wallet = None;
-        self.seed = None;
+        self.secret = None;
         self.chain = None;
         self.birthday = None;
         self.cdn = None;
@@ -778,18 +779,14 @@ fn make_wallet(
     let words = words.map(Zeroizing::new);
     check_closed()?;
     let storage = storage_mode()?;
-    let seed = match words.as_deref() {
-        Some(words) => metadata::seed_of(words)?,
-        None => {
-            let mut seed = Zeroizing::new([0; 32]);
-            OsRng
-                .try_fill_bytes(seed.as_mut())
-                .map_err(Failure::failed)?;
-            seed
-        }
+    let phrase = match words.as_deref() {
+        Some(words) => Phrase::parse(words)?,
+        None => Phrase::generate(),
     };
+    let seed = phrase.seed();
+    let secret = Secret::from(phrase.clone());
     let wallet = match storage.as_ref() {
-        Storage::Memory => Wallet::create(Path::new(WALLET), &seed, network.profile(), Fetch)?,
+        Storage::Memory => Wallet::create_of(Path::new(WALLET), &phrase, network.profile(), Fetch)?,
         Storage::Opfs(pool) => {
             let (metadata, exists) = persisted(pool)?;
             let create_metadata = matches!(metadata, Metadata::Absent);
@@ -823,7 +820,7 @@ fn make_wallet(
                 .as_secs()
                 .try_into()
                 .map_err(Failure::failed)?;
-            let blob = metadata::Sealed::seal(&seed, network, password, created_at)?;
+            let blob = metadata::Sealed::seal(&secret, network, password, created_at)?;
             metadata::save(SETTINGS, &blob, create_metadata)?;
             match existing {
                 Some(wallet) => wallet,
@@ -849,7 +846,7 @@ fn make_wallet(
     } else {
         wallet
     };
-    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed));
+    WORKER.with_borrow_mut(|worker| worker.opened(wallet, secret));
     if words.is_none() {
         words_to_save();
     }
@@ -958,10 +955,11 @@ fn unlock(password: String) -> Result<(), Failure> {
         .parse::<ChainProfile>()
         .map_err(Failure::invalid)?;
     Network::of(profile)?;
-    let seed = blob.unseal(&password)?;
+    let secret = blob.unseal(&password)?;
+    let seed = secret.seed();
     let wallet = if exists {
         check_owner(&seed)?;
-        offer_upgrade(&seed)?;
+        offer_upgrade(&secret)?;
         let wallet = open_seed_wallet(&seed)?;
         if wallet.network() != profile {
             return Err(Failure::invalid(
@@ -972,20 +970,20 @@ fn unlock(password: String) -> Result<(), Failure> {
     } else {
         Wallet::create_without_seed(Path::new(WALLET), &seed, profile, Fetch)?
     };
-    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed));
+    WORKER.with_borrow_mut(|worker| worker.opened(wallet, secret));
     Ok(())
 }
 
 const UPGRADE_DUE: &str = "this wallet is from before value notes: its coins can be kept and its notes given up to open it";
 
 /// If the wallet file is of a build before value notes, keep what it holds
-/// and the `seed` it is opened with for the person to decide
+/// and the secret it is opened with for the person to decide
 /// (`give_up_notes`), and refuse to open it.
-fn offer_upgrade(seed: &Zeroizing<[u8; 32]>) -> Result<(), Failure> {
+fn offer_upgrade(secret: &Secret) -> Result<(), Failure> {
     let Some(summary) = upgrade_summary(Path::new(WALLET)).ok().flatten() else {
         return Ok(());
     };
-    WORKER.with_borrow_mut(|worker| worker.upgrade = Some((summary, seed.clone())));
+    WORKER.with_borrow_mut(|worker| worker.upgrade = Some((summary, secret.clone())));
     changed();
     Err(Failure::invalid(UPGRADE_DUE))
 }
@@ -999,12 +997,12 @@ fn offer_upgrade(seed: &Zeroizing<[u8; 32]>) -> Result<(), Failure> {
 async fn give_up_notes() -> Result<Value, Failure> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     check_closed()?;
-    let (seed, summary) = WORKER
+    let (secret, summary) = WORKER
         .with_borrow(|worker| {
             worker
                 .upgrade
                 .as_ref()
-                .map(|(s, seed)| (seed.clone(), s.clone()))
+                .map(|(s, secret)| (secret.clone(), s.clone()))
         })
         .ok_or_else(|| Failure::invalid("the wallet is of this build already"))?;
     let storage = storage_mode()?;
@@ -1073,8 +1071,8 @@ async fn give_up_notes() -> Result<Value, Failure> {
             tracing::warn!("a wallet of an old code is not removed: {error}");
         }
     }
-    let wallet = open_seed_wallet(&seed)?;
-    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed));
+    let wallet = open_seed_wallet(&secret.seed())?;
+    WORKER.with_borrow_mut(|worker| worker.opened(wallet, secret));
     Ok(json!({
         "aside": aside,
         "copy": backups::Staged {
@@ -1221,11 +1219,11 @@ fn backup_of<T>(
     make: impl FnOnce(&[u8], &backups::Making<'_>) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let wallet = current_wallet()?;
-    let (seed, birthday, session) = WORKER.with_borrow(|worker| {
-        let seed = worker.seed.clone();
-        (seed, worker.birthday, worker.donations.clone())
+    let (secret, birthday, session) = WORKER.with_borrow(|worker| {
+        let secret = worker.secret.clone();
+        (secret, worker.birthday, worker.donations.clone())
     });
-    let seed = seed.ok_or_else(|| Failure::invalid(NO_WALLET))?;
+    let secret = secret.ok_or_else(|| Failure::invalid(NO_WALLET))?;
     let contacts = kept_contacts()?;
     let store = donations::Store {
         file: donations_file()?,
@@ -1241,7 +1239,7 @@ fn backup_of<T>(
         .unwrap_or_default()
         .as_millis();
     let making = backups::Making {
-        seed: &seed,
+        secret: &secret,
         network: wallet.network().name(),
         contacts: contacts.as_deref(),
         birthday,
@@ -1266,9 +1264,9 @@ async fn from_backup(
 ) -> Result<(), Failure> {
     let words = Zeroizing::new(phrase);
     check_closed()?;
-    let seed = metadata::seed_of(&words)?;
-    let restored = backups::restore(&Mem, &files, &seed, network.name(), generation)?;
-    install(seed, network, restored, password, chain).await
+    let phrase = Phrase::parse(&words)?;
+    let restored = backups::restore(&Mem, &files, &phrase.seed(), network.name(), generation)?;
+    install(phrase.into(), network, restored, password, chain).await
 }
 
 /// The wallet of a state bundle (the full backup file, not encrypted: its
@@ -1280,23 +1278,23 @@ async fn from_state_bundle(
     chain: Option<String>,
 ) -> Result<(), Failure> {
     check_closed()?;
-    let (seed, network, restored) = backups::restore_bundle(&Mem, &bundle)?;
-    let seed = Zeroizing::new(seed);
+    let (secret, network, restored) = backups::restore_bundle(&Mem, &bundle)?;
     let profile = network.parse::<ChainProfile>().map_err(Failure::invalid)?;
-    install(seed, Network::of(profile)?, restored, password, chain).await
+    install(secret, Network::of(profile)?, restored, password, chain).await
 }
 
-/// The wallet `restored` installed as a wallet made from the words of `seed`
-/// is: its seed sealed under `password`, its contacts and donation provider
+/// The wallet `restored` installed as a wallet made here is: its `secret`
+/// sealed under `password`, its contacts and donation provider
 /// kept as the web keeps them. Never over a wallet there.
 async fn install(
-    seed: Zeroizing<[u8; 32]>,
+    secret: Secret,
     network: Network,
     restored: backups::Restored,
     password: Option<String>,
     chain: Option<String>,
 ) -> Result<(), Failure> {
     let password = password.map(Zeroizing::new);
+    let seed = secret.seed();
     let storage = storage_mode()?;
     let wallet = match storage.as_ref() {
         Storage::Memory => {
@@ -1322,7 +1320,7 @@ async fn install(
                 .try_into()
                 .map_err(Failure::failed)?;
             let password = password.as_deref().map(String::as_str).unwrap_or_default();
-            let blob = metadata::Sealed::seal(&seed, network, password, created_at)?;
+            let blob = metadata::Sealed::seal(&secret, network, password, created_at)?;
             metadata::save(SETTINGS, &blob, true)?;
             if let Err(error) = pool.import_db(WALLET, &restored.db) {
                 storage.delete(SETTINGS)?;
@@ -1347,7 +1345,7 @@ async fn install(
         storage.delete(SETTINGS)?;
         return Err(Failure::invalid(format!("{error:#}")));
     }
-    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed));
+    WORKER.with_borrow_mut(|worker| worker.opened(wallet, secret));
     // What the backup kept beside the database: apart from it, never failing it.
     if let Some(contacts) = &restored.contacts {
         let _ = keep_contacts(contacts);
@@ -1706,13 +1704,18 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         // Changing: once shown they are no longer due, and the view asks again.
         "words" true () => {
             w()?.finish_setup();
-            let words = WORKER.with_borrow(|worker| {
-                let seed = worker.seed.as_ref().ok_or_else(|| Failure::invalid(NO_WALLET))?;
-                metadata::words(seed)
-            })?;
+            let words = WORKER
+                .with_borrow(|worker| worker.secret.clone())
+                .ok_or_else(|| Failure::invalid(NO_WALLET))?
+                .words()
+                .map(|phrase| phrase.words().to_string())
+                .ok_or_else(|| Failure::invalid(licash_wallet::NO_WORDS))?;
             words_shown();
             words
         };
+        "has_words" false () => WORKER.with_borrow(|worker| {
+            worker.secret.as_ref().is_some_and(|secret| secret.words().is_some())
+        });
         "words_due" false () => WORKER.with_borrow(|worker| worker.words_due);
         // The wallet began looking from a block after the words were shown: the
         // page tells the person once to write it down, then says it did.
@@ -1892,7 +1895,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "backup_published" true (generation: u64) => { let _ = generation; };
         "find_backup" false (phrase: String, network: Network, files: Vec<backups::Staged>) => {
             let phrase = Zeroizing::new(phrase);
-            let seed = metadata::seed_of(&phrase)?;
+            let seed = Phrase::parse(&phrase)?.seed();
             backups::find(&Mem, &files, &seed, network.name())?
         };
         "state_bundle_most" false () => snapshot_most();

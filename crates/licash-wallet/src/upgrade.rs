@@ -27,7 +27,8 @@ use crate::{
 /// The schema this file is upgraded from.
 const FROM: i64 = 7;
 
-/// The tables of the same layout in both schemas, which are kept.
+/// The tables kept, each with every column it had: a column added since is
+/// null.
 const KEPT: [&str; 8] = [
     "meta",
     "silent_scan",
@@ -415,7 +416,7 @@ fn rewrite(conn: &mut Connection) -> Result<(), Error> {
         licash_store::component_in(&tx, COMPONENT, VERSION, SCHEMA).map_err(stored)?;
         for table in KEPT {
             let columns = tx
-                .prepare(&format!("PRAGMA table_info({table})"))?
+                .prepare(&format!("PRAGMA table_info({OLD}{table})"))?
                 .query_map([], |r| r.get::<_, String>(1))?
                 .collect::<Result<Vec<_>, _>>()?
                 .join(", ");

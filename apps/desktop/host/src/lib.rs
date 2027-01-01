@@ -287,7 +287,7 @@ fn write_settings(dir: &Path, settings: &Settings) -> Result<(), Failure> {
 #[serde(deny_unknown_fields)]
 struct Making {
     network: Network,
-    /// The 24 words of the wallet restored.
+    /// The recovery words of the wallet restored.
     #[serde(default)]
     words: Option<String>,
     /// The height from which a wallet restored looks for its coins.
@@ -972,6 +972,8 @@ impl Host {
             // Changing: once shown they are no longer due, and the view asks again.
             "words" true () => self.words(w);
             "words_due" false () => Ok::<_, LicashError>(self.words_due());
+            // Not of a wallet made before the words were 12.
+            "has_words" false () => w.has_words();
             // The web wallet learns its birthday after the words were shown and
             // asks once to write it down. The desktop knows it when the wallet
             // is made (the chain's height, from the source it names or its

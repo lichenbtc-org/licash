@@ -63,6 +63,7 @@ mod market;
 mod parts;
 mod payment_note;
 mod payouts;
+mod phrase;
 pub mod progress;
 mod receive_owners;
 mod remove;
@@ -151,6 +152,7 @@ pub use payouts::{
     checked_block, first_spend, payout_depth, Payout, PayoutPart, PayoutProgress, PayoutQuote,
     PayoutSettlement, PayoutState, CLAIM_ROOM, PAYOUT_WINDOW,
 };
+pub use phrase::{Phrase, Secret, NO_WORDS};
 pub use selection::MAX_INPUTS;
 pub use silent::{
     least_deposited_through, Blocks, Payee, Scanned, SilentCoin, SilentSpend, SilentTweaks,
@@ -850,15 +852,32 @@ struct Held {
 }
 
 impl<T: Transport> Wallet<T> {
-    /// A new wallet file at `path`, holding `seed`, its owner's, for hubs
-    /// on `network`.
+    /// A new wallet file at `path`, holding its owner's words and the seed
+    /// they give, for hubs on `network`.
+    pub fn create_of(
+        path: &Path,
+        words: &Phrase,
+        network: ChainProfile,
+        transport: T,
+    ) -> Result<Self, Error> {
+        Self::created(
+            path,
+            &words.seed(),
+            Some(&words.clone().into()),
+            network,
+            transport,
+        )
+    }
+
+    /// A new wallet file at `path`, holding `seed` and no recovery words: a
+    /// service's.
     pub fn create(
         path: &Path,
         seed: &[u8; 32],
         network: ChainProfile,
         transport: T,
     ) -> Result<Self, Error> {
-        Self::created(path, seed, true, network, transport)
+        Self::created(path, seed, Some(&Secret::of_seed(seed)), network, transport)
     }
 
     /// A new wallet file at `path` for the owner of `seed`, which the
@@ -873,20 +892,20 @@ impl<T: Transport> Wallet<T> {
         network: ChainProfile,
         transport: T,
     ) -> Result<Self, Error> {
-        Self::created(path, seed, false, network, transport)
+        Self::created(path, seed, None, network, transport)
     }
 
     fn created(
         path: &Path,
         seed: &[u8; 32],
-        keep: bool,
+        keep: Option<&Secret>,
         network: ChainProfile,
         transport: T,
     ) -> Result<Self, Error> {
         let owner = OwnerKeys::from_seed(seed)?;
         let address = owner.address().to_bytes();
         let keys = code::CodeKeys::from_seed(seed, network)?;
-        let store = Store::create(path, keep.then_some(seed), &address, network.name())?;
+        let store = Store::create(path, keep, &address, network.name())?;
         Ok(Self {
             store,
             owner,

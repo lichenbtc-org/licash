@@ -2273,6 +2273,7 @@ async fn a_wallet_of_schema_11_steps_to_12_with_no_privacy_keeping_its_cold_stor
              ALTER TABLE locks DROP COLUMN legacy;
              DROP TABLE cold_privacy;
              DROP TABLE cold_plan;
+             ALTER TABLE meta DROP COLUMN words;
              UPDATE schema_versions SET version = 11 WHERE component = 'wallet';
              INSERT INTO cold_coins (txid, vout, idx, value, height)
              VALUES (zeroblob(32), 0, 0, 500, 5);",
@@ -2292,7 +2293,7 @@ async fn a_wallet_of_schema_11_steps_to_12_with_no_privacy_keeping_its_cold_stor
     let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(
         count("SELECT version FROM schema_versions WHERE component = 'wallet'"),
-        14
+        15
     );
     assert_eq!(count("SELECT COUNT(*) FROM cold_privacy"), 0);
     assert_eq!(count("SELECT COUNT(*) FROM cold_plan"), 0);

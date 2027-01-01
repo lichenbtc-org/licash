@@ -360,7 +360,7 @@ fn a_wallet_made_through_calls_finds_its_coins_on_esplora() {
     // Its words, then the same wallet opened again by a new host.
     let words = call(&host, "words", Value::Null);
     let words = words.as_str().unwrap().to_owned();
-    assert_eq!(words.split_whitespace().count(), 24);
+    assert_eq!(words.split_whitespace().count(), 12);
     // Its birthday is known from the start: never asked for after the words.
     assert_eq!(call(&host, "birthday_due", Value::Null), json!(false));
     assert_eq!(call(&host, "birthday_noted", Value::Null), Value::Null);
@@ -1425,8 +1425,9 @@ fn the_words_of_a_wallet_made_here_are_due_until_shown() {
     drop(host);
     let (host, _) = start(dir.path());
     assert_eq!(call(&host, "words_due", Value::Null), json!(true));
+    assert_eq!(call(&host, "has_words", Value::Null), json!(true));
     let words = call(&host, "words", Value::Null);
-    assert_eq!(words.as_str().unwrap().split_whitespace().count(), 24);
+    assert_eq!(words.as_str().unwrap().split_whitespace().count(), 12);
     assert_eq!(call(&host, "words_due", Value::Null), json!(false));
     // Neither an earlier version's settings nor a restore suggest it.
     let earlier = tempfile::tempdir().unwrap();

@@ -18,7 +18,7 @@ use licash::amount::Msat;
 use licash_store::Kind;
 use rusqlite::{Connection, Transaction};
 
-use crate::Error;
+use crate::{Error, Secret};
 
 pub(crate) use licash_store::now;
 
@@ -41,9 +41,11 @@ pub(crate) use licash_store::now;
 /// 13 adds to `locks` the hub's refusal of a lock request and of its void,
 /// and a mark for locks an earlier version gave up: null, null and zero
 /// for every lock before, none of which is touched at open. 14 adds the
-/// signed receipts: three tables, empty for every wallet before.
+/// signed receipts: three tables, empty for every wallet before. 15 adds to
+/// `meta` the entropy of the recovery words ([`crate::Phrase`]): null for
+/// every wallet before, which has none of 12.
 pub(crate) const COMPONENT: &str = "wallet";
-pub(crate) const VERSION: i64 = 14;
+pub(crate) const VERSION: i64 = 15;
 
 /// The table of the early releases of locks, which the fresh schema and
 /// the step from 8 both make.
@@ -247,6 +249,20 @@ CREATE TABLE IF NOT EXISTS receipt_cursors (
     };
 }
 
+/// The entropy of the recovery words a wallet was made of.
+macro_rules! words_ddl {
+    () => {
+        "
+-- The 16 bytes of entropy of the owner's 12 recovery words, which the seed
+-- is the hash of: null for a wallet with none, a service's or one made
+-- before the words were 12. Never
+-- without the seed, so that a build taking out the seed alone is refused.
+ALTER TABLE meta ADD COLUMN words BLOB
+    CHECK (words IS NULL OR (length(words) = 16 AND seed IS NOT NULL));
+"
+    };
+}
+
 /// The steps forward to [`VERSION`], one from each version a build since
 /// value notes wrote (docs/releases.md, Compatibility).
 const STEPS: &[licash_store::Step] = &[
@@ -273,6 +289,10 @@ const STEPS: &[licash_store::Step] = &[
     licash_store::Step {
         from: 13,
         run: licash_store::Run::Sql(receipts_ddl!()),
+    },
+    licash_store::Step {
+        from: 14,
+        run: licash_store::Run::Sql(words_ddl!()),
     },
 ];
 
@@ -697,7 +717,8 @@ CREATE TABLE cold_coins (
     point_locks_ddl!(),
     cold_privacy_ddl!(),
     lock_refusals_ddl!(),
-    receipts_ddl!()
+    receipts_ddl!(),
+    words_ddl!()
 );
 
 /// What a wallet file holds of its owner.
@@ -715,11 +736,11 @@ pub(crate) struct Store {
 
 impl Store {
     /// A new wallet file at `path` of the owner at `address`, on `network`,
-    /// holding its `seed` if given, readable by its owner only. Never over
-    /// an existing file.
+    /// holding `secret` if given, readable by its owner only.
+    /// Never over an existing file.
     pub(crate) fn create(
         path: &Path,
-        seed: Option<&[u8; 32]>,
+        secret: Option<&Secret>,
         address: &[u8],
         network: &str,
     ) -> Result<Self, Error> {
@@ -728,9 +749,15 @@ impl Store {
             licash_store::component_in(tx, COMPONENT, VERSION, SCHEMA)
                 .map_err(|e| Error::Setup(e.to_string()))?;
             tx.execute(
-                "INSERT INTO meta (one, seed, address, network, created_at)
-                 VALUES (1, ?1, ?2, ?3, ?4)",
-                rusqlite::params![seed, address, network, now()],
+                "INSERT INTO meta (one, seed, words, address, network, created_at)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![
+                    secret.map(|s| *s.seed()),
+                    secret.and_then(Secret::entropy),
+                    address,
+                    network,
+                    now()
+                ],
             )?;
             Ok::<_, Error>(())
         });

@@ -14,7 +14,8 @@ const DAY: u64 = 86_400;
 
 #[derive(Subcommand)]
 pub enum BackupCommand {
-    /// Show the 24 recovery words of this wallet's seed.
+    /// Show the recovery words of this wallet: 12, or 24 for one made before
+    /// 12 were.
     ///
     /// Sensitive: whoever has them can restore this wallet and spend what
     /// it holds at its hubs. `init --restore` takes them back on stdin.
@@ -70,7 +71,7 @@ pub async fn run(
     let command = match command {
         BackupCommand::Hub { command } => command,
         BackupCommand::Words => {
-            let words = restore::words_of(&wallet.backup_seed()?)?;
+            let words = wallet.backup_words()?.words().to_string();
             show(json, json!({ "words": words }), words);
             return Ok(());
         }

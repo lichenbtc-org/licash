@@ -18,7 +18,7 @@ use licash_nostr::{wallet::swap_providers, Role, Route};
 use licash_transport::Http;
 use licash_wallet::{
     Deposit, DepositState, Error, Invoice, InvoiceState, Lock, LockState, Msat, PaymentCode,
-    PaymentNote, State, Swap, SwapLimits, SwapState, Wallet,
+    PaymentNote, Phrase, State, Swap, SwapLimits, SwapState, Wallet,
 };
 use rand_core::{OsRng, RngCore};
 use serde_json::json;
@@ -2311,10 +2311,8 @@ async fn init(
     json: bool,
 ) -> anyhow::Result<()> {
     private_parent(path)?;
-    let mut seed = [0; 32];
-    OsRng.fill_bytes(&mut seed);
     let source = chain.map(payout::source).transpose()?;
-    let wallet = Wallet::create(path, &seed, network, transport)?;
+    let wallet = Wallet::create_of(path, &Phrase::generate(), network, transport)?;
     // Its seed new, no coin of its is in an earlier block: looked for from
     // the chain's tip. Unknown, from the first block its hubs serve tweaks
     // of, as before.

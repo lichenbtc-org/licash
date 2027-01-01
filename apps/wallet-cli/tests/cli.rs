@@ -4424,7 +4424,7 @@ fn a_wallet_is_restored_from_its_words_and_the_backup_its_hub_keeps() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(words.split(' ').count(), 24);
+    assert_eq!(words.split(' ').count(), 12);
     json(&alice, &["backup", "hub", "now"]);
     let (balance, _) = available_msat(&alice);
 
@@ -4471,7 +4471,7 @@ fn a_wallet_is_restored_from_its_words_and_the_backup_its_hub_keeps() {
     assert!(text.contains("restored from the backup of"), "{text}");
 }
 
-/// Words that are not 24 words, or a hub keeping nothing of the wallet,
+/// Words that are no recovery words, or a hub keeping nothing of the wallet,
 /// restore nothing and say so; the words are never an argument.
 #[test]
 fn a_restore_refuses_bad_words_and_says_when_no_hub_keeps_a_backup() {

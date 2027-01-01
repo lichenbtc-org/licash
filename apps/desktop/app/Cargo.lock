@@ -919,6 +919,7 @@ dependencies = [
  "bitcoin_hashes 0.14.101",
  "serde",
  "unicode-normalization",
+ "zeroize",
 ]
 
 [[package]]
@@ -4639,6 +4640,7 @@ dependencies = [
 name = "licash-wallet"
 version = "0.0.1"
 dependencies = [
+ "bip39",
  "bitcoin",
  "chacha20poly1305",
  "hex",
@@ -4663,6 +4665,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",
+ "zeroize",
 ]
 
 [[package]]

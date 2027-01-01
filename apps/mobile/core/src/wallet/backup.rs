@@ -1,6 +1,5 @@
-//! Explicit backups. Existing wallets and startup behavior are unchanged.
-//! A phrase encodes the original 256-bit seed as BIP39 entropy, not the
-//! BIP39 PBKDF seed. Only a state bundle also preserves notes and contracts:
+//! Explicit backups. The recovery words give the keys
+//! ([`licash_wallet::Phrase`]). Only a state bundle also preserves notes and contracts:
 //! one snapshot of `wallet.sqlite`, which holds the wallet's tables and the
 //! holder's contracts, and the files kept beside it.
 
@@ -13,7 +12,7 @@ use std::{
 };
 
 use anyhow::{ensure, Context as _, Result};
-use bip39::{Language, Mnemonic};
+use licash_wallet::Phrase;
 use sha2::{Digest, Sha256};
 
 use super::{kept_file, wallet_file, Kept, Wallet};
@@ -40,26 +39,19 @@ pub(super) fn failed(e: anyhow::Error) -> LicashError {
     LicashError::from_any(e, |reason| LicashError::Failed { reason })
 }
 
-pub(super) fn seed_of(phrase: &str) -> Result<[u8; 32]> {
-    let words = Mnemonic::parse_in_normalized(
-        Language::English,
-        &phrase.split_whitespace().collect::<Vec<_>>().join(" "),
-    )?;
-    words
-        .to_entropy()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("a Licash phrase has 24 words"))
-}
-
 #[uniffi::export]
 impl Wallet {
     /// Sensitive: show only after an explicit reveal. This restores keys,
     /// not notes or one-time recovery state. Never log or copy automatically.
+    /// Refused of a wallet with none ([`Wallet::has_words`]).
     pub fn backup_phrase(&self) -> Result<String, LicashError> {
-        let seed = self.wallet.backup_seed()?;
-        Mnemonic::from_entropy(&seed)
-            .map(|words| words.to_string())
-            .map_err(LicashError::failed)
+        Ok(self.wallet.backup_words()?.words().to_string())
+    }
+
+    /// Whether the wallet has recovery words: not one made before they were
+    /// 12, which only a backup file restores.
+    pub fn has_words(&self) -> Result<bool, LicashError> {
+        Ok(self.wallet.has_words()?)
     }
 
     /// Explicit key-only restore, looking for its coins from `birthday`,
@@ -74,7 +66,7 @@ impl Wallet {
         birthday: Option<u32>,
         tor: Option<Arc<TorClient>>,
     ) -> Result<Arc<Self>, LicashError> {
-        let seed = seed_of(&phrase).map_err(failed)?;
+        let words = Phrase::parse(&phrase)?;
         let birthday = birthday.unwrap_or(1).max(1);
         let dir = std::path::PathBuf::from(dir);
         if holds_state(&dir) {
@@ -91,7 +83,7 @@ impl Wallet {
         )
         .map_err(LicashError::failed)?;
         let restored = Self::start(dir, tor, |path, http| {
-            licash_wallet::Wallet::create(path, &seed, network.profile(), http)
+            licash_wallet::Wallet::create_of(path, &words, network.profile(), http)
         })?;
         // Its copy may have handed out fallback addresses, and been paid there.
         restored.wallet.watch_fallbacks()?;
@@ -448,11 +440,11 @@ mod tests {
     }
 
     #[test]
-    fn a_phrase_encodes_the_existing_raw_seed_without_changing_derivation() {
+    fn the_12_words_of_a_new_wallet_restore_it() {
         let dir = tempfile::tempdir().unwrap();
         let original = wallet(&dir.path().join("original"));
         let phrase = original.backup_phrase().unwrap();
-        assert_eq!(phrase.split_whitespace().count(), 24);
+        assert_eq!(phrase.split_whitespace().count(), 12);
         let restored = Wallet::from_phrase(
             dir.path().join("restored").display().to_string(),
             phrase.clone(),
@@ -466,6 +458,7 @@ mod tests {
             restored.wallet.backup_seed().unwrap()
         );
         assert_eq!(original.wallet.address(), restored.wallet.address());
+        assert_eq!(restored.backup_phrase().unwrap(), phrase);
         let kept: Kept =
             serde_json::from_slice(&fs::read(kept_file(&restored.dir)).unwrap()).unwrap();
         assert_eq!(
@@ -484,8 +477,44 @@ mod tests {
         .unwrap();
         assert_eq!(dated.birthday(), Some(42));
         assert_eq!(dated.wallet.address(), original.wallet.address());
-        assert!(seed_of("not a recovery phrase").is_err());
-        assert!(seed_of(&Mnemonic::from_entropy(&[1; 16]).unwrap().to_string()).is_err());
+    }
+
+    #[test]
+    fn a_wallet_from_before_12_words_has_none_and_its_backup_file_restores_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).display().to_string();
+        let made = wallet(&dir.path().join("old"));
+        assert!(made.has_words().unwrap());
+        drop(made);
+        rusqlite::Connection::open(dir.path().join("old").join("wallet.sqlite"))
+            .unwrap()
+            .execute("UPDATE meta SET words = NULL", [])
+            .unwrap();
+        let old = Wallet::open(path("old"), None).unwrap();
+        assert!(!old.has_words().unwrap());
+        assert!(old.backup_phrase().is_err());
+        old.export_state_bundle(path("old.bundle")).unwrap();
+        let restored = Wallet::from_state_bundle(path("new"), path("old.bundle"), None).unwrap();
+        assert!(!restored.has_words().unwrap());
+        assert_eq!(
+            restored.wallet.backup_seed().unwrap(),
+            old.wallet.backup_seed().unwrap()
+        );
+    }
+
+    #[test]
+    fn words_that_are_none_make_no_wallet() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("none");
+        let refused = Wallet::from_phrase(
+            path.display().to_string(),
+            "not a recovery phrase".into(),
+            Network::Regtest,
+            None,
+            None,
+        );
+        assert!(refused.is_err());
+        assert!(!path.exists());
     }
 
     /// The browser's wallet reads and writes state bundles with the functions

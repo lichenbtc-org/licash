@@ -47,13 +47,14 @@ use std::{
 };
 
 use anyhow::{anyhow, ensure, Context as _, Result};
+use licash_wallet::Phrase;
 use rand_core::{OsRng, RngCore};
 use rusqlite::{types::ValueRef, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    backup::{self, failed, seed_of},
+    backup::{self, failed},
     wallet_file, Wallet,
 };
 // The format of the files, which the browser's wallet reads and writes too.
@@ -156,7 +157,7 @@ pub struct BackupFound {
 /// `network` are in, inside the one the user chose.
 #[uniffi::export]
 pub fn backup_folder_name(phrase: String, network: Network) -> Result<String, LicashError> {
-    let seed = seed_of(&phrase).map_err(failed)?;
+    let seed = Phrase::parse(&phrase)?.seed();
     Ok(Keys::of(&seed, network.profile().name()).folder())
 }
 
@@ -175,7 +176,7 @@ pub fn find_backup(
     network: Network,
     files: String,
 ) -> Result<Option<BackupFound>, LicashError> {
-    let seed = seed_of(&phrase).map_err(failed)?;
+    let seed = Phrase::parse(&phrase)?.seed();
     let keys = Keys::of(&seed, network.profile().name());
     let files = Path::new(&files);
     let mut newer_unusable = 0;
@@ -312,7 +313,7 @@ impl Wallet {
     ) -> Result<Arc<Self>, LicashError> {
         let dir = std::path::PathBuf::from(dir);
         let install = || -> Result<()> {
-            let seed = seed_of(&phrase)?;
+            let seed = Phrase::parse(&phrase)?.seed();
             let keys = Keys::of(&seed, network.profile().name());
             let files = Path::new(&files);
             let (_, name, _) = snapshots(&keys, files)?
@@ -1141,7 +1142,7 @@ mod tests {
         let bytes = fs::read(&path).unwrap();
         fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
         // And one of a newer app, from another phone: told, not used.
-        let keys = Keys::of(&seed_of(&phrase).unwrap(), "regtest");
+        let keys = Keys::of(&Phrase::parse(&phrase).unwrap().seed(), "regtest");
         let mut future = keys.seal(SNAPSHOT, u64::MAX, [9; 4], b"later").unwrap();
         future[4] = VERSION + 1;
         fs::write(folder.join("s-future.lcb"), future).unwrap();
@@ -1180,7 +1181,7 @@ mod tests {
         let phrase = w.backup_phrase().unwrap();
         fs::write(w.dir.join("contacts.json"), b"[]").unwrap();
         let run = publish(&w, &outbox, &folder, 1_000).unwrap();
-        let seed = seed_of(&phrase).unwrap();
+        let seed = Phrase::parse(&phrase).unwrap().seed();
         let keys = Keys::of(&seed, "regtest");
 
         // Written here, read by the shared functions: its database whole.

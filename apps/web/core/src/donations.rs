@@ -212,7 +212,13 @@ mod tests {
 
     fn settings(dir: &tempfile::TempDir) -> String {
         let path = dir.path().join("web.sqlite").display().to_string();
-        let blob = Sealed::seal(&[1; 32], Network::Regtest, "a password", 1).unwrap();
+        let blob = Sealed::seal(
+            &licash_wallet::Phrase::generate().into(),
+            Network::Regtest,
+            "a password",
+            1,
+        )
+        .unwrap();
         metadata::save(&path, &blob, true).unwrap();
         path
     }

@@ -17,7 +17,6 @@ use licash_wallet::{
     in_lane, BearerDrop, DepositState, Lane, Msat, PaymentCode, PaymentNote, SilentCoin,
     REFERENCE_AMOUNT,
 };
-use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -232,10 +231,9 @@ impl Wallet {
         };
         let kept = serde_json::to_vec(&kept).map_err(LicashError::failed)?;
         std::fs::write(kept_file(&dir), kept).map_err(LicashError::failed)?;
-        let mut seed = [0; 32];
-        OsRng.fill_bytes(&mut seed);
+        let words = licash_wallet::Phrase::generate();
         Self::start(dir, tor, |path, http| {
-            licash_wallet::Wallet::create(path, &seed, network.profile(), http)
+            licash_wallet::Wallet::create_of(path, &words, network.profile(), http)
                 .map(licash_wallet::Wallet::with_new_seed)
         })
     }

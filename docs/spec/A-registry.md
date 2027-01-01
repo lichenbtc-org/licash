@@ -108,6 +108,7 @@ Each tag is passed to $`\mathrm{TH}`$ or $`\mathrm{THs}`$ of [01-primitives.md](
 | `licash/value/show` | Challenge of the showing of a credential | [03-note-proofs.md](03-note-proofs.md#showing-a-credential) |
 | `licash/value/u` | Issuance nonce $`u`$ of a commitment (reference default) | [03-note-proofs.md](03-note-proofs.md#issuance) |
 | `licash/value/u-key` | Key of a keyset's issuance nonces, from its value seed | [02-notes.md](02-notes.md#how-a-hub-derives-its-secrets) |
+| `licash/words/seed` | A wallet's seed, from the entropy of its 12 words | [16-codes.md](16-codes.md#the-words) |
 | `lichen/hp/contract` | Digest of a contract's deposit, checkpoint and work | [11-statement.md](11-statement.md#public-values) |
 
 ## Tags of TH340
@@ -506,7 +507,7 @@ A URL appears only where a chapter gives one for that document.
 | Specification | Used for | Chapters |
 | --- | --- | --- |
 | [BIP32](https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki) | The seed's master key, from which the silent payment keys derive | [16-codes.md](16-codes.md#what-the-seed-derives), [18-chain-data.md](18-chain-data.md#from-a-tweak-to-candidate-output-scripts) |
-| [BIP39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) | The 24 words of the wallet seed | [16-codes.md](16-codes.md#the-words) |
+| [BIP39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) | The 12 words of the wallet seed | [16-codes.md](16-codes.md#the-words) |
 | BIP68 | The relative timelocks of the contract's terminals | [10-recovery.md](10-recovery.md#overview), [07-contract.md](07-contract.md#the-table) |
 | BIP125 | Replacing a transaction that races a deadline | [13-swaps-onchain.md](13-swaps-onchain.md#fee-rates-against-a-deadline) |
 | BIP157 | The phone's light client; the reference's hub, desktop and web readers do not check filters against it | [18-chain-data.md](18-chain-data.md#overview) |

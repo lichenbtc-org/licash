@@ -75,9 +75,8 @@ impl File {
         if std::env::var("LICASH_VECTORS").as_deref() == Ok("write") {
             return fs::write(&self.path, self.render()).expect("write the file");
         }
-        let target = match (env!("CARGO_CRATE_NAME"), option_env!("CARGO_BIN_NAME")) {
-            (name, _) if name.starts_with("vectors") => format!("--test {name}"),
-            (_, Some(bin)) => format!("--bin {bin} vectors"),
+        let target = match env!("CARGO_CRATE_NAME") {
+            name if name.starts_with("vectors") => format!("--test {name}"),
             _ => "--lib vectors".to_string(),
         };
         let rewrite = format!(
